@@ -57,8 +57,8 @@ assert.ok(quickOcrNative.includes("Get-Process -Name 'PixPin'"));
 assert.ok(quickOcrNative.includes("Start-Process -FilePath $pixpin | Out-Null"));
 assert.ok(quickOcrNative.includes("pixpin.screenShot(ShotAction.Copy)"));
 assert.ok(quickOcrNative.includes('"clipboard" | "system-screenshot"'));
-// the shared menu lists the app's capture modes (src/platform/quickOcr.ts)
-assert.ok(editorWorkspace.includes("data-quick-ocr-mode-option={item.id}"));
+// the shared 识别▾ menu lists the app's capture modes (src/platform/quickOcr.ts)
+assert.ok(editorWorkspace.includes("id: `capture-${item.id}`"));
 for (const mode of ['id: "windows"', 'id: "pixpin"', 'id: "clipboard"']) assert.ok(quickOcr.includes(mode), mode);
 
 // Silent OCR must be a native closed loop: global hotkey -> screenshot -> OCR
@@ -135,9 +135,9 @@ assert.ok(app.includes("handleOcrRecognizerChange"));
 assert.ok(officeDialog.includes("handleOcrRecognizerChange"));
 assert.ok(app.includes("setActiveOcrProvider(parsed.provider)"));
 assert.ok(officeDialog.includes("setActiveOcrProvider(parsed.provider)"));
-assert.ok(editorWorkspace.includes('aria-label={isEn ? "OCR recognizer" : "OCR 识别器"}'));
-assert.ok(editorWorkspace.includes('label={isEn ? "Local models" : "本地模型"}'));
-assert.ok(editorWorkspace.includes('label={isEn ? "OCR APIs" : "OCR API"}'));
+// the recognisers are radio groups in 识别▾ (2026-11-27)
+assert.ok(editorWorkspace.includes('[localOcrRecognizers, isEn ? "Local models" : "本地模型"]'));
+assert.ok(editorWorkspace.includes('[apiOcrRecognizers, isEn ? "OCR APIs" : "OCR API"]'));
 assert.ok(!app.includes("await getOcrRuntimeStatus("));
 assert.ok(!officeDialog.includes("await getOcrRuntimeStatus("));
 assert.ok(tauriLib.includes("recognize_with_local_fallback"));
@@ -222,6 +222,7 @@ assert.ok(officeDialog.includes("settings.formulaChineseFont"));
 
 // Current macOS editor features that must exist on Windows too.
 assert.ok(app.includes("data-keypad-mode-toggle"));
+assert.ok(app.includes("onKeypadToggle="));
 assert.ok(app.includes("handleKeypadCopy"));
 assert.ok(app.includes('key === "k" && event.shiftKey'));
 assert.ok(

@@ -2,8 +2,7 @@
 // mode puts there (docs/document-editor/DESIGN.md §6.4). In the text: alignment, section, lists, indent, table,
 // size, bold / italic / underline / strike, colours. While a formula is open: its display style, its colours and
 // its LaTeX. Undo / redo are the header's (DocumentHistoryButtons), as in formula mode. They read the editor through the document store and run the shared commands.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import type { Command, EditorState } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
 import { redo, redoDepth, undo, undoDepth } from "prosemirror-history";
@@ -13,8 +12,6 @@ import {
   AlignLeft,
   AlignRight,
   Bold,
-  ChevronDown,
-  ClipboardCopy,
   IndentDecrease,
   IndentIncrease,
   Italic,
@@ -32,12 +29,27 @@ import {
   FileCog,
   Hash,
   Superscript,
+  Pilcrow,
+  Heading1,
+  Heading2,
+  Heading3,
+  TextQuote,
+  ListChecks,
+  Sigma,
+  SeparatorHorizontal,
+  SquarePlus,
+  FileText,
+  Type,
 } from "lucide-react";
 import {
   FONT_SIZES,
   currentAlign,
   lineListKind,
   toggleLineList,
+  toggleLineQuote,
+  cycleLineTask,
+  insertDisplayFormula,
+  insertDivider,
   indentLines,
   outdentLines,
   insertCodeFence,
@@ -77,7 +89,8 @@ import { useEditorStore } from "../stores/editorStore";
 import { openDocumentFormula } from "./openDocumentFormula";
 import { ColorMenuButton } from "./ColorPalette";
 import { setMathLivePersistentTypingStyle, type MathLivePersistentTypingStyle } from "../editor/mathLiveKernelCommands";
-import { portableFormulaLatex } from "./DocumentEditor";
+import { onPlatform } from "../runtime/platformConventions";
+import { HeaderMenu, type HeaderMenuItem } from "../components/HeaderMenu";
 
 type Lang = "en" | "zh";
 const t = (lang: Lang, en: string, zh: string) => (lang === "en" ? en : zh);
@@ -154,81 +167,6 @@ function Button(props: {
 }
 
 const Divider = () => <span className="formula-formatting-divider" aria-hidden="true" />;
-
-/**
- * A button with a panel: the panel is placed on the page (no bar clips it), under the button or above it when the
- * window has no room below, and kept inside the window.
- */
-function Popover(props: {
-  label: string;
-  button: ReactNode;
-  disabled?: boolean;
-  className?: string;
-  style?: CSSProperties;
-  wide?: boolean;
-  children: (close: () => void) => ReactNode;
-}) {
-  const [open, setOpen] = useState(false);
-  const buttonRef = useRef<HTMLButtonElement>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
-  const [place, setPlace] = useState<{ left: number; top: number } | null>(null);
-  const close = () => setOpen(false);
-  useLayoutEffect(() => {
-    if (!open) {
-      setPlace(null);
-      return;
-    }
-    const button = buttonRef.current?.getBoundingClientRect();
-    const panel = panelRef.current;
-    if (!button || !panel) return;
-    const width = panel.offsetWidth;
-    const height = panel.offsetHeight;
-    const below = window.innerHeight - button.bottom - 6;
-    const top = below >= height || button.top < height + 6 ? button.bottom + 4 : button.top - height - 4;
-    const left = Math.max(4, Math.min(button.left, window.innerWidth - width - 4));
-    setPlace({ left, top: Math.max(4, Math.min(top, window.innerHeight - height - 4)) });
-  }, [open]);
-  return (
-    <>
-      <button
-        ref={buttonRef}
-        type="button"
-        className={
-          "icon-button compact formula-formatting-button document-control-popover-button" +
-          (props.wide ? " is-wide" : "") +
-          (open ? " is-active" : "") +
-          (props.className ? ` ${props.className}` : "")
-        }
-        style={props.style}
-        title={props.label}
-        aria-label={props.label}
-        aria-expanded={open}
-        disabled={props.disabled}
-        onMouseDown={keepFocus}
-        onClick={() => setOpen((o) => !o)}
-      >
-        {props.button}
-        <ChevronDown size={11} className="document-control-caret" />
-      </button>
-      {open &&
-        createPortal(
-          <>
-            <div className="document-control-dismiss" onMouseDown={close} />
-            <div
-              ref={panelRef}
-              className="document-control-panel"
-              role="menu"
-              style={place ? { left: place.left, top: place.top } : { left: -9999, top: -9999 }}
-              onMouseDown={keepFocus}
-            >
-              {props.children(close)}
-            </div>
-          </>,
-          document.body,
-        )}
-    </>
-  );
-}
 
 /** The table size picker: rows x columns on an 8 x 8 grid. */
 function TablePicker(props: { onPick: (rows: number, cols: number) => void }) {
@@ -319,110 +257,65 @@ function FontList(props: { lang: Lang; cjkOnly: boolean; value: string; onPick: 
   );
 }
 
-function FontButton(props: { lang: Lang; label: string; caption: string; value: string; cjkOnly: boolean; onPick: (family: string) => void }) {
-  const [fonts, setFonts] = useState<SystemFontFamily[] | null>(null);
-  useEffect(() => {
-    let live = true;
-    void systemFontFamilies().then((list) => live && setFonts(list));
-    return () => {
-      live = false;
-    };
-  }, []);
-  const known = fonts?.find((font) => sameFamily(font.family, props.value));
-  return (
-    <Popover
-      label={props.label}
-      wide
-      className="document-font-button"
-      button={
-        <span className="document-font-value">
-          <span className="document-font-caption">{props.caption}</span>
-          <span style={{ fontFamily: `"${props.value.replace(/"/g, "")}"` }}>{fontLabel(known ?? { family: props.value, localized: null }, props.lang === "en")}</span>
-        </span>
-      }
-    >
-      {(close) => (
-        <FontList
-          lang={props.lang}
-          cjkOnly={props.cjkOnly}
-          value={props.value}
-          onPick={(family) => {
-            close();
-            props.onPick(family);
-          }}
-        />
-      )}
-    </Popover>
-  );
-}
-
 const formatPt = (pt: number) => `${Math.round(pt * 10) / 10}`;
 
-/** The body size: Chinese named sizes and point sizes. */
-/** The one font-size control: the body text's size (the whole document: Chinese named sizes or points) and, for the
- *  selected text, LaTeX's sizes relative to it (\small … \Huge, each with the size it gives). */
-function SizeButton(props: { lang: Lang; body: number; mark: string; onBody: (pt: number) => void; onMark: (name: string) => void }) {
-  const { lang, body, mark } = props;
-  const named = chineseSizeName(body);
-  const bodyLabel = lang === "en" ? `${formatPt(body)} pt` : (named ?? `${formatPt(body)} 磅`);
-  const shown = mark !== "normalsize" ? `\\${mark}` : bodyLabel;
+/** The font sizes: the body text's (the whole document: Chinese named sizes or points) and, for the selected text,
+ *  LaTeX's sizes relative to it (\small … \Huge, each with the size it gives). In 页面▾ > 字号. */
+function SizeColumns(props: { lang: Lang; body: number; mark: string; close: () => void; onBody: (pt: number) => void; onMark: (name: string) => void }) {
+  const { lang, body, mark, close } = props;
   return (
-    <Popover label={t(lang, "Font size", "字号")} wide className="document-body-size-button" button={<span className="document-size-value">{shown}</span>}>
-      {(close) => (
-        <div className="document-size-columns">
-          <div>
-            <div className="document-menu-heading">{t(lang, "Body · Chinese sizes", "正文 · 中文字号")}</div>
-            {CHINESE_FONT_SIZES.filter((size) => size.pt >= 7.5 && size.pt <= 26).map((size) => (
-              <button
-                key={size.name}
-                type="button"
-                className={"document-menu-item" + (Math.abs(size.pt - body) < 0.01 ? " is-current" : "")}
-                onClick={() => {
-                  close();
-                  props.onBody(size.pt);
-                }}
-              >
-                {size.name}
-                <span className="document-menu-hint">{formatPt(size.pt)} pt</span>
-              </button>
-            ))}
-          </div>
-          <div>
-            <div className="document-menu-heading">{t(lang, "Body · points", "正文 · 磅值")}</div>
-            {POINT_FONT_SIZES.map((pt) => (
-              <button
-                key={pt}
-                type="button"
-                className={"document-menu-item" + (Math.abs(pt - body) < 0.01 ? " is-current" : "")}
-                onClick={() => {
-                  close();
-                  props.onBody(pt);
-                }}
-              >
-                {formatPt(pt)}
-              </button>
-            ))}
-          </div>
-          <div>
-            <div className="document-menu-heading">{t(lang, "Selected text", "所选文字")}</div>
-            {FONT_SIZES.map((s) => (
-              <button
-                key={s.name}
-                type="button"
-                className={"document-menu-item" + (s.name === mark ? " is-current" : "")}
-                onClick={() => {
-                  close();
-                  props.onMark(s.name);
-                }}
-              >
-                {`\\${s.name}`}
-                <span className="document-menu-hint">{formatPt(s.ratio * body)} pt</span>
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-    </Popover>
+    <div className="document-size-columns">
+      <div>
+        <div className="document-menu-heading">{t(lang, "Body · Chinese sizes", "正文 · 中文字号")}</div>
+        {CHINESE_FONT_SIZES.filter((size) => size.pt >= 7.5 && size.pt <= 26).map((size) => (
+          <button
+            key={size.name}
+            type="button"
+            className={"document-menu-item" + (Math.abs(size.pt - body) < 0.01 ? " is-current" : "")}
+            onClick={() => {
+              close();
+              props.onBody(size.pt);
+            }}
+          >
+            {size.name}
+            <span className="document-menu-hint">{formatPt(size.pt)} pt</span>
+          </button>
+        ))}
+      </div>
+      <div>
+        <div className="document-menu-heading">{t(lang, "Body · points", "正文 · 磅值")}</div>
+        {POINT_FONT_SIZES.map((pt) => (
+          <button
+            key={pt}
+            type="button"
+            className={"document-menu-item" + (Math.abs(pt - body) < 0.01 ? " is-current" : "")}
+            onClick={() => {
+              close();
+              props.onBody(pt);
+            }}
+          >
+            {formatPt(pt)}
+          </button>
+        ))}
+      </div>
+      <div>
+        <div className="document-menu-heading">{t(lang, "Selected text", "所选文字")}</div>
+        {FONT_SIZES.map((s) => (
+          <button
+            key={s.name}
+            type="button"
+            className={"document-menu-item" + (s.name === mark ? " is-current" : "")}
+            onClick={() => {
+              close();
+              props.onMark(s.name);
+            }}
+          >
+            {`\\${s.name}`}
+            <span className="document-menu-hint">{formatPt(s.ratio * body)} pt</span>
+          </button>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -620,13 +513,6 @@ function setFormulaStyle(style: { color?: string; backgroundColor?: string }) {
   });
 }
 
-function copyFormulaLatex() {
-  const target = openDocumentFormula();
-  if (!target) return;
-  void navigator.clipboard.writeText(portableFormulaLatex(target.field.value));
-  target.field.focus();
-}
-
 // ------------------------------------------------------------------ controls --
 
 function useLang(): Lang {
@@ -635,8 +521,8 @@ function useLang(): Lang {
 }
 
 /**
- * The bottom strip in document mode: the open formula's controls (display style, the formula editor's colour
- * palette, copy LaTeX), as in formula mode; the document's own buttons are at the top (DocumentTextToolbar).
+ * The bottom strip in document mode: the open formula's display style and font color (no copy button and no
+ * background color since 2026-11-27, as in formula mode); the document's own buttons are at the top.
  */
 export function DocumentControls() {
   const state = useDocumentEditorStore((store) => store.state);
@@ -653,32 +539,34 @@ export function DocumentControls() {
         kind="color"
         lang={lang}
         value={null}
-        label={t(lang, "Formula text color", "公式文字颜色")}
-        title={t(lang, "Text color", "文字颜色")}
+        label={t(lang, "Font color", "字体颜色")}
+        title={t(lang, "Font color", "字体颜色")}
         onApply={(color) => setFormulaStyle({ color: color ?? "none" })}
       />
-      <ColorMenuButton
-        kind="backgroundColor"
-        lang={lang}
-        value={null}
-        label={t(lang, "Formula background color", "公式背景颜色")}
-        title={t(lang, "Background color", "背景颜色")}
-        onApply={(color) => setFormulaStyle({ backgroundColor: color ?? "none" })}
-      />
-      <Divider />
-      <Button label={t(lang, "Copy LaTeX", "复制 LaTeX")} onClick={copyFormulaLatex}>
-        <ClipboardCopy size={15} />
-      </Button>
     </div>
   );
 }
 
-/** The document's own buttons, above the document: paragraph, lists, table, code, size, marks, colours. */
-export function DocumentTextToolbar(props: { leading?: ReactNode; trailing?: ReactNode } = {}) {
+/** A key chord as the system writes it: "Shift-Mod-q" -> Ctrl+Shift+Q / ⇧⌘Q. */
+function chord(spec: string) {
+  const parts = spec.split("-");
+  const key = parts.pop()!;
+  const name = key.length === 1 ? key.toUpperCase() : key;
+  const win = parts.map((part) => (part === "Mod" ? "Ctrl" : part)).concat(name).join("+");
+  const symbol: Record<string, string> = { Ctrl: "⌃", Alt: "⌥", Shift: "⇧", Mod: "⌘" };
+  const mac = ["Ctrl", "Alt", "Shift", "Mod"].filter((part) => parts.includes(part)).map((part) => symbol[part]).join("") + name;
+  return onPlatform(win, mac);
+}
+
+/**
+ * The document's own buttons, above the document, in one row (2026-11-27, the user's rule: similar features under
+ * one button that says what it is): [段落▾] | B I U S, colours | [列表▾] [对齐▾] | [插入▾] | [页面▾].
+ */
+export function DocumentTextToolbar() {
   const view = useDocumentEditorStore((store) => store.view);
   const state = useDocumentEditorStore((store) => store.state);
   const lang = useLang();
-  if (!state) return <div className="document-controls document-top-toolbar">{props.leading}{props.trailing}</div>;
+  if (!state) return <div className="document-controls document-top-toolbar" />;
   const inMath = !!openFormulaId(state);
   const align = currentAlign(state);
   const list = lineListKind(state);
@@ -692,127 +580,174 @@ export function DocumentTextToolbar(props: { leading?: ReactNode; trailing?: Rea
   const typeSettings = (patch: Partial<DocumentSettings>) => {
     if (view) setDocumentSettings(patch)(view.state, view.dispatch);
   };
-  return (
-    <div className={"document-controls document-top-toolbar" + (inMath ? " is-in-formula" : "")} role="toolbar" aria-label={t(lang, "Document", "文档")}>
-      {props.leading}
-      <FontButton
-        lang={lang}
-        label={t(lang, "Chinese font", "中文字体")}
-        caption={t(lang, "CJK", "中")}
-        value={settings.cjkFont}
-        cjkOnly
-        onPick={(cjkFont) => applySettings({ cjkFont })}
-      />
-      <FontButton
-        lang={lang}
-        label={t(lang, "Latin font", "西文字体")}
-        caption={t(lang, "Latin", "西")}
-        value={settings.latinFont}
-        cjkOnly={false}
-        onPick={(latinFont) => applySettings({ latinFont })}
-      />
-      <SizeButton
-        lang={lang}
-        body={bodyLayout(state.doc).fontSize}
-        mark={size}
-        onBody={(fontSize) => applySettings({ fontSize })}
-        onMark={(name) => run(view, setAttrMark("fontSize", name === "normalsize" ? null : { size: name }))}
-      />
-      <Popover label={t(lang, "Page setup", "页面设置")} button={<FileCog size={16} strokeWidth={1.8} />}>
-        {() => <PageSetup lang={lang} settings={settings} apply={applySettings} type={typeSettings} />}
-      </Popover>
-      <Popover label={t(lang, "Numbering", "编号格式")} button={<Hash size={16} strokeWidth={1.8} />} className="document-numbering-button">
-        {() => <NumberingSetup lang={lang} settings={settings} apply={applySettings} />}
-      </Popover>
-      <Divider />
-      {(
-        [
-          ["left", AlignLeft, t(lang, "Align left (Ctrl+Shift+L)", "左对齐 (Ctrl+Shift+L)")],
-          ["center", AlignCenter, t(lang, "Centre (Ctrl+Shift+E)", "居中 (Ctrl+Shift+E)")],
-          ["right", AlignRight, t(lang, "Align right (Ctrl+Shift+R)", "右对齐 (Ctrl+Shift+R)")],
-          ["justify", AlignJustify, t(lang, "Justify (Ctrl+Shift+J)", "两端对齐 (Ctrl+Shift+J)")],
-        ] as const
-      ).map(([value, Icon, label]) => (
-        <Button key={value} label={label} active={align === value} className="formula-alignment-button" onClick={() => run(view, setAlign(value))}>
-          <Icon size={16} strokeWidth={2} />
-        </Button>
-      ))}
-      <Divider />
-      <Button label={t(lang, "Heading (Ctrl+1–6)", "标题 (Ctrl+1–6)")} active={level > 0} className="is-text-action" onClick={() => run(view, setSourceHeading(level || 1))}>
-        <span className="document-section-icon">
-          1.
-          <br />
-          1.2.
-        </span>
-      </Button>
-      <Button label={t(lang, "Numbered list (Ctrl+Shift+[)", "有序列表 (Ctrl+Shift+[)")} active={list === "ordered"} onClick={() => run(view, toggleLineList("ordered"))}>
-        <ListOrdered size={16} />
-      </Button>
-      <Button label={t(lang, "Bulleted list (Ctrl+Shift+])", "无序列表 (Ctrl+Shift+])")} active={list === "bullet"} onClick={() => run(view, toggleLineList("bullet"))}>
-        <List size={16} />
-      </Button>
-      <Button label={t(lang, "Indent", "增加缩进")} onClick={() => run(view, indentLines)}>
-        <IndentIncrease size={16} />
-      </Button>
-      <Button label={t(lang, "Outdent", "减少缩进")} onClick={() => run(view, outdentLines)}>
-        <IndentDecrease size={16} />
-      </Button>
-      <Divider />
-      <Popover label={t(lang, "Table (Ctrl+T)", "表格 (Ctrl+T)")} disabled={isInTable(state)} button={<Table size={16} strokeWidth={1.8} />}>
-        {(close) => (
+  const exec = (command: Command) => () => run(view, command);
+
+  const paragraphLabel = level > 0 ? t(lang, `Heading ${level}`, `标题 ${level}`) : t(lang, "Body", "正文");
+  const paragraphItems: HeaderMenuItem[] = [
+    { kind: "radio", id: "body", label: t(lang, "Body text", "正文"), icon: <Pilcrow size={15} />, shortcut: chord("Mod-0"), checked: level === 0, onSelect: exec(setSourceHeading(0)) },
+    ...[1, 2, 3].map((n): HeaderMenuItem => ({
+      kind: "radio",
+      id: `heading-${n}`,
+      label: t(lang, `Heading ${n}`, `标题 ${n}`),
+      icon: [<Heading1 size={15} />, <Heading2 size={15} />, <Heading3 size={15} />][n - 1],
+      shortcut: chord(`Mod-${n}`),
+      checked: level === n,
+      onSelect: exec(setSourceHeading(n)),
+    })),
+    { kind: "divider", id: "d1" },
+    { kind: "action", id: "quote", label: t(lang, "Quote", "引用"), icon: <TextQuote size={15} />, shortcut: chord("Shift-Mod-q"), onSelect: exec(toggleLineQuote) },
+    { kind: "action", id: "code", label: t(lang, "Code block", "代码块"), icon: <SquareCode size={15} />, shortcut: onPlatform(chord("Shift-Mod-k"), chord("Alt-Mod-c")), onSelect: exec(insertCodeFence) },
+  ];
+
+  const listItems: HeaderMenuItem[] = [
+    { kind: "check", id: "bullet", label: t(lang, "Bulleted list", "无序列表"), icon: <List size={15} />, shortcut: chord("Shift-Mod-]"), checked: list === "bullet", onSelect: exec(toggleLineList("bullet")) },
+    { kind: "check", id: "ordered", label: t(lang, "Numbered list", "有序列表"), icon: <ListOrdered size={15} />, shortcut: chord("Shift-Mod-["), checked: list === "ordered", onSelect: exec(toggleLineList("ordered")) },
+    { kind: "action", id: "task", label: t(lang, "Task list", "任务列表"), icon: <ListChecks size={15} />, shortcut: chord("Mod-l"), onSelect: exec(cycleLineTask) },
+    { kind: "divider", id: "d1" },
+    { kind: "action", id: "indent", label: t(lang, "Indent", "增加缩进"), icon: <IndentIncrease size={15} />, shortcut: chord("Mod-]"), onSelect: exec(indentLines) },
+    { kind: "action", id: "outdent", label: t(lang, "Outdent", "减少缩进"), icon: <IndentDecrease size={15} />, shortcut: chord("Mod-["), onSelect: exec(outdentLines) },
+  ];
+  const ListIcon = list === "ordered" ? ListOrdered : List;
+
+  const alignChoices = [
+    ["left", AlignLeft, t(lang, "Align left", "左对齐"), "Shift-Mod-l"],
+    ["center", AlignCenter, t(lang, "Centre", "居中"), "Shift-Mod-e"],
+    ["right", AlignRight, t(lang, "Align right", "右对齐"), "Shift-Mod-r"],
+    ["justify", AlignJustify, t(lang, "Justify", "两端对齐"), "Shift-Mod-j"],
+  ] as const;
+  const AlignIcon = (alignChoices.find(([value]) => value === align) ?? alignChoices[0])[1];
+  const alignItems: HeaderMenuItem[] = alignChoices.map(([value, Icon, label, keys]) => ({
+    kind: "radio",
+    id: `align-${value}`,
+    label,
+    icon: <Icon size={15} />,
+    shortcut: chord(keys),
+    checked: align === value,
+    onSelect: exec(setAlign(value)),
+  }));
+
+  const insertItems: HeaderMenuItem[] = [
+    { kind: "action", id: "formula", label: t(lang, "Display formula", "行间公式"), icon: <Sigma size={15} />, shortcut: chord("Shift-Mod-m"), onSelect: exec(insertDisplayFormula) },
+    {
+      kind: "panel",
+      id: "table",
+      label: t(lang, "Table", "表格"),
+      icon: <Table size={15} />,
+      render: (close) =>
+        isInTable(state) ? (
+          <div className="document-menu-note">{t(lang, "Already in a table", "已在表格中")}</div>
+        ) : (
           <TablePicker
             onPick={(rows, cols) => {
               close();
               run(view, insertTable(rows, cols));
             }}
           />
-        )}
-      </Popover>
-      <Button label={t(lang, "Image", "图片")} onClick={() => view && requestImage(view)}>
-        <ImageIcon size={16} strokeWidth={1.8} />
-      </Button>
-      <Button label={t(lang, "Code block", "代码块")} onClick={() => run(view, insertCodeFence)}>
-        <SquareCode size={16} strokeWidth={1.8} />
-      </Button>
-      <Button label={t(lang, "Link (Ctrl+K)", "链接 (Ctrl+K)")} onClick={() => run(view, insertSourceLink)}>
-        <Link2 size={16} strokeWidth={1.9} />
-      </Button>
-      <Button label={t(lang, "Footnote (Ctrl+Alt+F)", "脚注 (Ctrl+Alt+F)")} onClick={() => run(view, insertFootnote())}>
-        <Superscript size={16} strokeWidth={1.9} />
-      </Button>
-      <Popover label={t(lang, "Citation", "引用")} button={<BookMarked size={16} strokeWidth={1.8} />}>
-        {(close) => <CitationPicker lang={lang} view={view} state={state} close={close} />}
-      </Popover>
+        ),
+    },
+    { kind: "action", id: "image", label: t(lang, "Image", "图片"), icon: <ImageIcon size={15} />, shortcut: chord("Shift-Mod-i"), onSelect: () => view && requestImage(view) },
+    { kind: "action", id: "link", label: t(lang, "Link", "链接"), icon: <Link2 size={15} />, shortcut: chord("Mod-k"), onSelect: exec(insertSourceLink) },
+    { kind: "action", id: "footnote", label: t(lang, "Footnote", "脚注"), icon: <Superscript size={15} />, shortcut: chord("Alt-Mod-f"), onSelect: exec(insertFootnote()) },
+    {
+      kind: "panel",
+      id: "citation",
+      label: t(lang, "Citation", "引用文献"),
+      icon: <BookMarked size={15} />,
+      render: (close) => <CitationPicker lang={lang} view={view} state={state} close={close} />,
+    },
+    { kind: "action", id: "divider", label: t(lang, "Divider", "分隔线"), icon: <SeparatorHorizontal size={15} />, onSelect: exec(insertDivider) },
+  ];
+
+  const named = chineseSizeName(bodyLayout(state.doc).fontSize);
+  const pageItems: HeaderMenuItem[] = [
+    {
+      kind: "panel",
+      id: "cjk-font",
+      label: t(lang, "Chinese font", "中文字体"),
+      icon: <span className="document-font-caption">{t(lang, "CJK", "中")}</span>,
+      value: settings.cjkFont,
+      render: (close) => <FontList lang={lang} cjkOnly value={settings.cjkFont} onPick={(cjkFont) => { close(); applySettings({ cjkFont }); }} />,
+    },
+    {
+      kind: "panel",
+      id: "latin-font",
+      label: t(lang, "Latin font", "西文字体"),
+      icon: <span className="document-font-caption">{t(lang, "Latin", "西")}</span>,
+      value: settings.latinFont,
+      render: (close) => <FontList lang={lang} cjkOnly={false} value={settings.latinFont} onPick={(latinFont) => { close(); applySettings({ latinFont }); }} />,
+    },
+    {
+      kind: "panel",
+      id: "size",
+      label: t(lang, "Font size", "字号"),
+      icon: <Type size={15} />,
+      value: size !== "normalsize" ? `\\${size}` : lang === "en" ? `${formatPt(bodyLayout(state.doc).fontSize)} pt` : (named ?? `${formatPt(bodyLayout(state.doc).fontSize)} 磅`),
+      render: (close) => (
+        <SizeColumns
+          lang={lang}
+          body={bodyLayout(state.doc).fontSize}
+          mark={size}
+          close={close}
+          onBody={(fontSize) => applySettings({ fontSize })}
+          onMark={(name) => run(view, setAttrMark("fontSize", name === "normalsize" ? null : { size: name }))}
+        />
+      ),
+    },
+    { kind: "divider", id: "d1" },
+    {
+      kind: "panel",
+      id: "page-setup",
+      label: t(lang, "Page setup", "页面设置"),
+      icon: <FileCog size={15} />,
+      render: () => <PageSetup lang={lang} settings={settings} apply={applySettings} type={typeSettings} />,
+    },
+    {
+      kind: "panel",
+      id: "numbering",
+      label: t(lang, "Numbering", "编号格式"),
+      icon: <Hash size={15} />,
+      render: () => <NumberingSetup lang={lang} settings={settings} apply={applySettings} />,
+    },
+  ];
+
+  return (
+    <div className={"document-controls document-top-toolbar" + (inMath ? " is-in-formula" : "")} role="toolbar" aria-label={t(lang, "Document", "文档")}>
+      <HeaderMenu id="doc-paragraph" align="start" icon={level > 0 ? [<Heading1 size={15} />, <Heading2 size={15} />, <Heading3 size={15} />][Math.min(level, 3) - 1] : <Pilcrow size={15} />} label={paragraphLabel} title={t(lang, "Paragraph", "段落")} items={paragraphItems} />
       <Divider />
-      <Button label={t(lang, "Bold (Ctrl+B)", "加粗 (Ctrl+B)")} active={sourceFormatActive(state, "strong")} onClick={() => run(view, sourceBold)}>
+      <Button label={t(lang, `Bold (${chord("Mod-b")})`, `加粗 (${chord("Mod-b")})`)} active={sourceFormatActive(state, "strong")} onClick={() => run(view, sourceBold)}>
         <Bold size={15} strokeWidth={2.2} />
       </Button>
-      <Button label={t(lang, "Italic (Ctrl+I)", "斜体 (Ctrl+I)")} active={sourceFormatActive(state, "em")} onClick={() => run(view, toggleSourceFormat("em"))}>
+      <Button label={t(lang, `Italic (${chord("Mod-i")})`, `斜体 (${chord("Mod-i")})`)} active={sourceFormatActive(state, "em")} onClick={() => run(view, toggleSourceFormat("em"))}>
         <Italic size={15} strokeWidth={2.2} />
       </Button>
-      <Button label={t(lang, "Underline (Ctrl+U)", "下划线 (Ctrl+U)")} active={sourceFormatActive(state, "underline")} onClick={() => run(view, toggleSourceFormat("underline"))}>
+      <Button label={t(lang, `Underline (${chord("Mod-u")})`, `下划线 (${chord("Mod-u")})`)} active={sourceFormatActive(state, "underline")} onClick={() => run(view, toggleSourceFormat("underline"))}>
         <Underline size={15} strokeWidth={2.2} />
       </Button>
-      <Button label={t(lang, "Strikethrough (Alt+Shift+5)", "删除线 (Alt+Shift+5)")} active={sourceFormatActive(state, "strike")} onClick={() => run(view, toggleSourceFormat("strike"))}>
+      <Button label={t(lang, `Strikethrough (${chord("Shift-Alt-5")})`, `删除线 (${chord("Shift-Alt-5")})`)} active={sourceFormatActive(state, "strike")} onClick={() => run(view, toggleSourceFormat("strike"))}>
         <Strikethrough size={15} strokeWidth={2.2} />
       </Button>
       <ColorMenuButton
         kind="color"
         lang={lang}
         value={color}
-        label={t(lang, "Text color", "文字颜色")}
-        title={t(lang, "Text color", "文字颜色")}
+        label={t(lang, "Font color", "字体颜色")}
+        title={t(lang, "Font color", "字体颜色")}
         onApply={(c) => run(view, setAttrMark("textColor", c ? { color: c } : null))}
       />
       <ColorMenuButton
         kind="backgroundColor"
         lang={lang}
         value={highlight}
-        label={t(lang, "Text background", "文字背景颜色")}
-        title={t(lang, "Text background", "文字背景颜色")}
+        label={t(lang, "Highlight", "文字底色")}
+        title={t(lang, "Highlight", "文字底色")}
         onApply={(c) => run(view, setAttrMark("highlight", c ? { color: c } : null))}
       />
-      {props.trailing}
+      <Divider />
+      <HeaderMenu id="doc-list" align="start" icon={<ListIcon size={15} />} label={t(lang, "List", "列表")} active={list !== null} items={listItems} />
+      <HeaderMenu id="doc-align" align="start" icon={<AlignIcon size={15} />} label={t(lang, "Align", "对齐")} items={alignItems} />
+      <Divider />
+      <HeaderMenu id="doc-insert" align="start" icon={<SquarePlus size={15} />} label={t(lang, "Insert", "插入")} items={insertItems} />
+      <HeaderMenu id="doc-page" align="start" icon={<FileText size={15} />} label={t(lang, "Page", "页面")} items={pageItems} />
     </div>
   );
 }
@@ -831,7 +766,7 @@ export function DocumentHistoryButtons(props: { isEn: boolean }) {
         onClick={() => run(view, undo)}
         disabled={!state || undoDepth(state) === 0}
         aria-label={isEn ? "Undo" : "撤销"}
-        title={isEn ? "Undo (Ctrl+Z)" : "撤销 (Ctrl+Z)"}
+        title={isEn ? `Undo (${onPlatform("Ctrl+Z", "⌘Z")})` : `撤销 (${onPlatform("Ctrl+Z", "⌘Z")})`}
       >
         <Undo2 size={17} />
       </button>
@@ -842,7 +777,7 @@ export function DocumentHistoryButtons(props: { isEn: boolean }) {
         onClick={() => run(view, redo)}
         disabled={!state || redoDepth(state) === 0}
         aria-label={isEn ? "Redo" : "重做"}
-        title={isEn ? "Redo (Ctrl+Y)" : "重做 (Ctrl+Y)"}
+        title={isEn ? `Redo (${onPlatform("Ctrl+Y / Ctrl+Shift+Z", "⌘⇧Z")})` : `重做 (${onPlatform("Ctrl+Y / Ctrl+Shift+Z", "⌘⇧Z")})`}
       >
         <Redo2 size={17} />
       </button>

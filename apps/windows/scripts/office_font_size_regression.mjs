@@ -1161,34 +1161,11 @@ async function main() {
     assert.ok(compactToolbarLayout.tabHeight <= 26);
     assert.ok(compactToolbarLayout.tabFontSize <= 11.5);
 
-    await clickSelectorWithPointer(client, '.canvas-input-behavior-trigger');
-    const inputBehaviorLayout = await waitForEvaluation(
-      client,
-      `(() => {
-        const popover = document.querySelector('.input-behavior-popover');
-        const tabs = document.querySelector('.classic-bottom-tabs');
-        if (!(popover instanceof HTMLElement) || !(tabs instanceof HTMLElement)) {
-          return { ready: false };
-        }
-        const popoverRect = popover.getBoundingClientRect();
-        const tabsRect = tabs.getBoundingClientRect();
-        const noDockOverlap = popoverRect.bottom <= tabsRect.top - 4;
-        return {
-          ready: noDockOverlap,
-          noDockOverlap,
-          popoverBottom: popoverRect.bottom,
-          tabsTop: tabsRect.top,
-          popoverClientHeight: popover.clientHeight,
-          popoverScrollHeight: popover.scrollHeight,
-        };
-      })()`,
-      'input behavior popover avoids the Office bottom toolbar',
-    );
-    assert.equal(inputBehaviorLayout.noDockOverlap, true);
-    await client.evaluate(`(() => {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-      return true;
-    })()`);
+    // input behaviour moved into the main app's Settings on 2026-11-27 (the Office editor reads it from there)
+    const inputBehaviorLayout = await client.evaluate(`({
+      headerButton: Boolean(document.querySelector('.canvas-input-behavior-trigger, .input-behavior-menu')),
+    })`);
+    assert.equal(inputBehaviorLayout.headerButton, false);
     await client.send('Emulation.clearDeviceMetricsOverride');
     if (process.argv.includes('--layout-only')) {
       console.log(JSON.stringify({

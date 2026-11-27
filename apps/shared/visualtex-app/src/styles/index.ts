@@ -5,4 +5,5 @@ import "./workspace.css";
 import "./formula-tiles.css";
 import "./responsive.css";
 import "./editor-window.css";
+import "./header-menu.css";
 import "@platform/styles.css";

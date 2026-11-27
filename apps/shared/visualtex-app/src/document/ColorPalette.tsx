@@ -3,8 +3,9 @@
 // there in the other — and the same markup and look.
 import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
-import { Highlighter, Palette, Plus, X } from "lucide-react";
+import { Highlighter, Plus, X } from "lucide-react";
 import { normalizeCustomFormulaColor } from "../workspace/formulaColor";
+import { FontColorIcon } from "../components/FontColorIcon";
 
 export type ColorKind = "color" | "backgroundColor";
 type Lang = "en" | "zh";
@@ -111,7 +112,7 @@ export function ColorMenuButton(props: {
         onMouseDown={keep}
         onClick={() => setOpen((o) => !o)}
       >
-        {kind === "color" ? <Palette size={15} strokeWidth={2} /> : <Highlighter size={15} strokeWidth={2} />}
+        {kind === "color" ? <FontColorIcon /> : <Highlighter size={15} strokeWidth={2} />}
       </button>
       {open &&
         createPortal(

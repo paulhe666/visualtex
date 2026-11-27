@@ -8,7 +8,6 @@ import { NodeSelection, Selection, TextSelection } from "prosemirror-state";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { EditorView } from "prosemirror-view";
 import { strToU8, unzipSync, zipSync } from "fflate";
-import { GraduationCap } from "lucide-react";
 import {
   decodeText,
   documentSchema,
@@ -33,7 +32,7 @@ import { useEditorStore } from "../stores/editorStore";
 import type { LatexCommand } from "../types/command";
 import { DocumentTextToolbar } from "./DocumentControls";
 import { DocumentEditor, portableFormulaLatex, type DocumentEditorHandle } from "./DocumentEditor";
-import { DocumentLibrary, DocumentLibraryToggle, type DocumentExportFormat, type DocumentLibraryActions } from "./DocumentLibrary";
+import { DocumentLibrary, type DocumentExportFormat, type DocumentLibraryActions } from "./DocumentLibrary";
 import {
   chooseDocumentFile,
   chooseExportPath,
@@ -980,20 +979,7 @@ export function DocumentWorkspace({ editorRef, onPasteImage }: Props) {
       {libraryOpen && <DocumentLibrary isEn={isEn} library={library} currentId={currentId} actions={libraryActions} />}
       <div className="vtx-document-main">
         {/* the document's own buttons above it; the formula tools stay in the bottom dock */}
-        <DocumentTextToolbar
-          leading={libraryOpen ? null : <DocumentLibraryToggle isEn={isEn} />}
-          trailing={
-            <button
-              type="button"
-              className="icon-button compact formula-formatting-button vtx-tutorial-button"
-              title={t("Tutorials", "教程")}
-              aria-label={t("Tutorials", "教程")}
-              onClick={() => setTutorialOpen(true)}
-            >
-              <GraduationCap size={16} />
-            </button>
-          }
-        />
+        <DocumentTextToolbar />
         <DocumentEditor
           ref={documentRef}
           onChange={onChange}

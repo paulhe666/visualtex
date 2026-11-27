@@ -491,10 +491,6 @@
   opacity: 0.55;
 }
 /* the collapsed formula tiles' button in the top bar */
-.document-tile-expand {
-  color: var(--accent);
-}
-
 /* ---- the document's controls in the bottom bar (the formula controls' look) ---- */
 .document-controls {
   display: flex;
@@ -502,30 +498,6 @@
   gap: 2px;
 }
 /* a button with a panel: its icon and caret side by side (the strip makes its icon buttons 28px squares) */
-.document-controls .icon-button.compact.document-control-popover-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 1px;
-  width: auto;
-  min-width: 36px;
-  padding: 0 3px;
-}
-.document-controls .icon-button.compact.document-control-popover-button.is-wide {
-  min-width: 96px;
-  justify-content: space-between;
-  padding: 0 6px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-}
-.document-control-caret {
-  flex: none;
-  opacity: 0.6;
-}
-.document-size-value {
-  font-size: 12px;
-  color: var(--text);
-}
 .document-section-icon {
   font: 700 8px/1 Arial, sans-serif;
   text-align: left;
@@ -1821,29 +1793,11 @@
 }
 
 /* ---- body fonts, size, page setup, citations in the document's toolbar (DESIGN.md §8) ---- */
-.document-controls .icon-button.compact.document-control-popover-button.document-font-button {
-  min-width: 112px;
-  max-width: 170px;
-}
-.document-font-value {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 5px;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--text);
-  font-size: 12.5px;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
 .document-font-caption {
   flex: none;
   color: var(--text-faint);
   font-family: var(--font-ui, sans-serif);
   font-size: 12px;
-}
-.document-controls .icon-button.compact.document-control-popover-button.document-body-size-button {
-  min-width: 64px;
 }
 /* a fixed height: the panel is placed once, before the system's fonts have been read */
 .document-font-list {
@@ -3102,10 +3056,6 @@
     padding-right: 40px;
   }
 }
-.vtx-tutorial-button {
-  margin-left: auto;
-}
-
 /* ---- figures and tables with their captions (figures.ts): LaTeX's [H] figure and table, \intextsep (12pt) around
    them; the caption \abovecaptionskip (10pt) under a figure's image, above a table; a caption as \@makecaption sets
    it: one line centred, longer ones justified across the line ---- */

@@ -25,7 +25,6 @@ export interface WorkspaceOcrRecognizerOption {
 export interface EditorWorkspaceProps {
   mode: WorkspaceMode;
 
-  showFileActions: boolean;
   showUpdateActions: boolean;
   showOfficeActions: boolean;
   showOcrActions: boolean;
@@ -39,7 +38,13 @@ export interface EditorWorkspaceProps {
 
   onPrimaryAction?: () => Promise<void>;
   onCancel?: () => Promise<void>;
-  onOpenExport?: () => void;
+  /** 识别▾ > image file: the app's OCR dialog */
+  onOpenImageOcr?: () => void;
+  /** 视图▾ > keypad: switch the main window to the keypad */
+  onKeypadToggle?: () => void;
+  keypadShortcut?: string;
+  /** the LaTeX format button: in the formula dock beside copy (main window) */
+  latexFormatControl?: ReactNode;
 
   editorRef: RefObject<MathEditorHandle | null>;
   editorInstanceKey?: string;

@@ -19,16 +19,20 @@ import {
   Code2,
   Copy,
   EyeOff,
-  FileDown,
+  ImageUp,
   Italic,
+  Keyboard,
+  LayoutGrid,
+  Library,
   Minus,
   MoveHorizontal,
   PanelBottomClose,
   PanelBottomOpen,
   PanelRightOpen,
+  PanelsTopLeft,
   Paintbrush,
   Plus,
-  ScanLine,
+  ScanText,
   X,
 } from "lucide-react";
 import {
@@ -39,10 +43,11 @@ import {
 import { DocumentWorkspace } from "../document/DocumentWorkspace";
 import { DocumentControls } from "../document/DocumentControls";
 import { DocumentSourceView } from "../document/DocumentSourceView";
-import { DOCUMENT_COPY_MARKDOWN_EVENT } from "../document/documentEvents";
 import { useDocumentModeStore } from "../stores/documentModeStore";
 import { stepDocumentZoom, useDocumentEditorStore, DOCUMENT_ZOOMS } from "../stores/documentEditorStore";
-import { InputBehaviorMenu } from "../components/InputBehaviorMenu";
+import { useDocumentLibraryStore } from "../document/documentLibraryApi";
+import { HeaderMenu, type HeaderMenuItem } from "../components/HeaderMenu";
+import { FontColorIcon } from "../components/FontColorIcon";
 import { trackHorizontalOverflow } from "../runtime/horizontalOverflowState";
 import { trackPriorityCollapse } from "../runtime/priorityCollapse";
 import { readLocalStorage, writeLocalStorage } from "../runtime/safeStorage";
@@ -191,16 +196,6 @@ function formulaModeTitle(isEn: boolean, name: string, mode: string) {
 }
 
 /** "A" over a bar in the chosen font color (the bar's color: --formula-format-color). */
-function FontColorIcon() {
-  return (
-    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path d="m6 15 6-12 6 12" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M8.2 11h7.6" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
-      <rect x="3" y="18.5" width="18" height="3.5" rx="1" fill="var(--formula-format-color, currentColor)" />
-    </svg>
-  );
-}
-
 function PortalOrInline({
   target,
   children,
@@ -237,7 +232,6 @@ function persistCustomFormulaColors(storageKey: string, colors: string[]) {
 
 export function EditorWorkspace({
   mode,
-  showFileActions,
   showOfficeActions,
   showOcrActions,
   officeHeaderLeadingControls,
@@ -245,7 +239,10 @@ export function EditorWorkspace({
   desktopHeaderControls,
   desktopTopToolsMount,
   keypadMode = false,
-  onOpenExport,
+  onOpenImageOcr,
+  onKeypadToggle,
+  keypadShortcut,
+  latexFormatControl,
   editorRef,
   editorInstanceKey,
   sourceDocumentRevision = 0,
@@ -269,8 +266,8 @@ export function EditorWorkspace({
   onSilentOcrEnabledChange,
   ocrOverlay,
 }: EditorWorkspaceProps) {
-  const [quickOcrModeMenuOpen, setQuickOcrModeMenuOpen] = useState(false);
-  const quickOcrModeMenuRef = useRef<HTMLDivElement>(null);
+  const documentLibraryOpen = useDocumentLibraryStore((state) => state.open);
+  const setDocumentLibraryOpen = useDocumentLibraryStore((state) => state.setOpen);
   const [classicDockOpen, setClassicDockOpenState] = useState(() =>
     readWorkspacePanelOpen(mode, "toolbar"),
   );
@@ -398,6 +395,116 @@ export function EditorWorkspace({
     (item) => item.group === "api",
   );
   const isOfficeWorkspace = mode !== "desktop";
+
+  // 识别▾ (2026-11-27): every way in to OCR and its choices, one header button
+  const recognizeMenuItems: HeaderMenuItem[] = [];
+  if (showOcrActions) {
+    if (onQuickOcr) {
+      recognizeMenuItems.push({
+        kind: "action",
+        id: "screen",
+        label: isEn ? "Screenshot" : "截图识别",
+        icon: <Camera size={15} />,
+        disabled: ocrBusy,
+        onSelect: onQuickOcr,
+      });
+    }
+    if (onOpenImageOcr) {
+      recognizeMenuItems.push({
+        kind: "action",
+        id: "image",
+        label: isEn ? "Image file…" : "图片文件识别…",
+        icon: <ImageUp size={15} />,
+        onSelect: onOpenImageOcr,
+      });
+    }
+    if (onQuickOcr && onSilentOcrEnabledChange) {
+      recognizeMenuItems.push({
+        kind: "check",
+        id: "silent",
+        label: isEn ? "Background OCR" : "后台识别",
+        icon: <EyeOff size={15} />,
+        shortcut: silentOcrShortcut,
+        checked: silentOcrEnabled,
+        onSelect: () => onSilentOcrEnabledChange(!silentOcrEnabled),
+      });
+    }
+    if (onQuickOcr && onQuickOcrCaptureModeChange) {
+      recognizeMenuItems.push({ kind: "section", id: "capture", label: isEn ? "Screenshot" : "截图方式" });
+      for (const item of QUICK_OCR_CAPTURE_MODES) {
+        recognizeMenuItems.push({
+          kind: "radio",
+          id: `capture-${item.id}`,
+          label: item.option[isEn ? 1 : 0],
+          checked: quickOcrCaptureMode === item.id,
+          onSelect: () => onQuickOcrCaptureModeChange(item.id),
+        });
+      }
+    }
+    if (!keypadMode && ocrRecognizer && onOcrRecognizerChange) {
+      for (const [group, title] of [
+        [localOcrRecognizers, isEn ? "Local models" : "本地模型"],
+        [apiOcrRecognizers, isEn ? "OCR APIs" : "OCR API"],
+      ] as const) {
+        if (group.length === 0) continue;
+        recognizeMenuItems.push({ kind: "section", id: `recognizer-${title}`, label: title });
+        for (const item of group) {
+          recognizeMenuItems.push({
+            kind: "radio",
+            id: `recognizer-${item.id}`,
+            label: isEn ? item.labelEn : item.labelZh,
+            checked: ocrRecognizer === item.id,
+            disabled: ocrBusy,
+            onSelect: () => onOcrRecognizerChange(item.id),
+          });
+        }
+      }
+    }
+  }
+  // 视图▾ (2026-11-27): the main window's panels and modes
+  const viewMenuItems: HeaderMenuItem[] = [];
+  if (!isOfficeWorkspace && !keypadMode) {
+    if (onKeypadToggle) {
+      viewMenuItems.push({
+        kind: "action",
+        id: "keypad",
+        label: isEn ? "Keypad" : "小键盘",
+        icon: <Keyboard size={15} />,
+        shortcut: keypadShortcut,
+        onSelect: onKeypadToggle,
+      });
+    }
+    if (editorLayout === "classic") {
+      viewMenuItems.push({
+        kind: "check",
+        id: "tiles",
+        label: isEn ? "Formula tiles" : "公式磁贴",
+        icon: <LayoutGrid size={15} />,
+        checked: sidebarOpen,
+        onSelect: () => onSidebarOpenChange(!sidebarOpen),
+      });
+    }
+    if (documentMode) {
+      viewMenuItems.push(
+        {
+          kind: "check",
+          id: "library",
+          label: isEn ? "Documents" : "文档库",
+          icon: <Library size={15} />,
+          checked: documentLibraryOpen,
+          onSelect: () => setDocumentLibraryOpen(!documentLibraryOpen),
+        },
+        {
+          kind: "check",
+          id: "fit-width",
+          label: isEn ? "Fit width" : "适应宽度",
+          icon: <MoveHorizontal size={15} />,
+          checked: documentFitWidth,
+          onSelect: () => setDocumentFitWidth(!documentFitWidth),
+        },
+      );
+    }
+  }
   const sourceLatex = useMemo(
     () => storedLatexToUser(formatLatexSourceForEditor(formatFormulaLinesUniversal(lines, latexFormatProfile))),
     // examZhSymbols: storedLatexToUser reads the setting
@@ -518,28 +625,6 @@ export function EditorWorkspace({
   useEffect(() => {
     setSourceDraftFallback(null);
   }, [latexCodeFormat]);
-
-  useEffect(() => {
-    if (!quickOcrModeMenuOpen) return;
-    const close = (event: PointerEvent) => {
-      if (
-        event.target instanceof Node &&
-        quickOcrModeMenuRef.current?.contains(event.target)
-      ) {
-        return;
-      }
-      setQuickOcrModeMenuOpen(false);
-    };
-    const closeFromKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setQuickOcrModeMenuOpen(false);
-    };
-    document.addEventListener("pointerdown", close, true);
-    document.addEventListener("keydown", closeFromKey, true);
-    return () => {
-      document.removeEventListener("pointerdown", close, true);
-      document.removeEventListener("keydown", closeFromKey, true);
-    };
-  }, [quickOcrModeMenuOpen]);
 
   // The armed brush paints the next selection made with the mouse (every one while it stays on); Escape puts it down.
   useEffect(() => {
@@ -1148,11 +1233,6 @@ export function EditorWorkspace({
     return parsed;
   };
 
-  const copySource = () => {
-    if (documentMode) window.dispatchEvent(new Event(DOCUMENT_COPY_MARKDOWN_EVENT));
-    else void onCopy();
-  };
-
   const renderSourceEditor = ({
     showCollapseAction = true,
     showCopyAction = true,
@@ -1368,31 +1448,6 @@ export function EditorWorkspace({
                 role="toolbar"
                 aria-label={isEn ? "Formula alignment" : "公式对齐方式"}
               >
-                {(
-                  [
-                    ["left", AlignLeft, isEn ? "Align left" : "左对齐"],
-                    ["center", AlignCenter, isEn ? "Centre" : "居中"],
-                    ["right", AlignRight, isEn ? "Align right" : "右对齐"],
-                  ] as const
-                ).map(([alignment, Icon, label]) => (
-                  <button
-                    key={alignment}
-                    type="button"
-                    className={
-                      "icon-button compact formula-alignment-button" +
-                      (formulaAlignment === alignment ? " is-active" : "")
-                    }
-                    aria-label={label}
-                    title={label}
-                    aria-pressed={formulaAlignment === alignment}
-                    data-formula-alignment={alignment}
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => applyFormulaAlignment(alignment)}
-                  >
-                    <Icon size={16} strokeWidth={2} />
-                  </button>
-                ))}
-                <span className="formula-formatting-divider" aria-hidden="true" />
                     <div
                       ref={formulaColorMenuRef}
                       className="formula-formatting-controls"
@@ -1590,6 +1645,31 @@ export function EditorWorkspace({
                         document.body,
                       )}
                     </div>
+                    <span className="formula-formatting-divider" aria-hidden="true" />
+                    {/* one choice of three: one button showing the current alignment (2026-11-27) */}
+                    <HeaderMenu
+                      id="formula-align"
+                      align="start"
+                      icon={(() => {
+                        const Icon = formulaAlignment === "center" ? AlignCenter : formulaAlignment === "right" ? AlignRight : AlignLeft;
+                        return <Icon size={16} strokeWidth={2} />;
+                      })()}
+                      label={isEn ? "Align" : "对齐"}
+                      items={(
+                        [
+                          ["left", AlignLeft, isEn ? "Align left" : "左对齐"],
+                          ["center", AlignCenter, isEn ? "Centre" : "居中"],
+                          ["right", AlignRight, isEn ? "Align right" : "右对齐"],
+                        ] as const
+                      ).map(([alignment, Icon, label]) => ({
+                        kind: "radio" as const,
+                        id: `align-${alignment}`,
+                        label,
+                        icon: <Icon size={15} strokeWidth={2} />,
+                        checked: formulaAlignment === alignment,
+                        onSelect: () => applyFormulaAlignment(alignment),
+                      }))}
+                    />
                   </div>
                 </PortalOrInline>
               ) : null}
@@ -1610,140 +1690,22 @@ export function EditorWorkspace({
                 </div>
               ) : null}
             <div className="canvas-tool-group">
-              {showFileActions && onOpenExport && !documentMode && (
-                <button
-                  type="button"
-                  className="export-trigger-button workspace-export-trigger"
-                  onClick={onOpenExport}
-                  aria-label={isEn ? "Export" : "导出"}
-                  title={isEn ? "Export" : "导出"}
-                >
-                  <FileDown size={16} />
-                  <span>{isEn ? "Export" : "导出"}</span>
-                </button>
+              {recognizeMenuItems.length > 0 && (
+                <HeaderMenu
+                  id="recognize"
+                  icon={<ScanText size={16} />}
+                  label={isEn ? "Recognize" : "识别"}
+                  items={recognizeMenuItems}
+                  active={silentOcrEnabled && Boolean(onSilentOcrEnabledChange)}
+                />
               )}
-              <InputBehaviorMenu />
-              {showOcrActions && onQuickOcr && (
-                <div className="quick-ocr-controls">
-                  <div className="quick-ocr-split" ref={quickOcrModeMenuRef}>
-                    <button
-                      type="button"
-                      className={`quick-ocr-button quick-ocr-primary quick-ocr-icon-trigger${quickOcrModeMenuOpen ? " is-open" : ""}`}
-                      onClick={() => {
-                        if (onQuickOcrCaptureModeChange) {
-                          setQuickOcrModeMenuOpen((open) => !open);
-                        } else {
-                          onQuickOcr();
-                        }
-                      }}
-                      disabled={ocrBusy}
-                      data-quick-ocr-button
-                      aria-label={isEn ? "Quick OCR" : "快捷 OCR"}
-                      aria-expanded={quickOcrModeMenuOpen}
-                      title={isEn ? "Quick OCR" : "快捷 OCR"}
-                    >
-                      <Camera size={16} />
-                    </button>
-                    {quickOcrModeMenuOpen && onQuickOcrCaptureModeChange && (
-                      <div className="quick-ocr-mode-menu" role="menu" data-quick-ocr-mode-menu>
-                        <button
-                          type="button"
-                          className="quick-ocr-run-current"
-                          onClick={() => {
-                            setQuickOcrModeMenuOpen(false);
-                            onQuickOcr();
-                          }}
-                          role="menuitem"
-                        >
-                          <Camera size={14} />
-                          <strong>{isEn ? "Run Quick OCR" : "开始快捷 OCR"}</strong>
-                          <span>
-                            {(QUICK_OCR_CAPTURE_MODES.find((item) => item.id === quickOcrCaptureMode) ??
-                              QUICK_OCR_CAPTURE_MODES[0]).current[isEn ? 1 : 0]}
-                          </span>
-                        </button>
-                        {QUICK_OCR_CAPTURE_MODES.map((item) => (
-                          <button
-                            key={item.id}
-                            type="button"
-                            className={quickOcrCaptureMode === item.id ? "is-active" : ""}
-                            onClick={() => {
-                              onQuickOcrCaptureModeChange(item.id);
-                              setQuickOcrModeMenuOpen(false);
-                            }}
-                            role="menuitemradio"
-                            aria-checked={quickOcrCaptureMode === item.id}
-                            data-quick-ocr-mode-option={item.id}
-                          >
-                            <strong>{item.option[isEn ? 1 : 0]}</strong>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                  {onSilentOcrEnabledChange && (
-                    <label
-                      className={`silent-ocr-toggle${silentOcrEnabled ? " is-active" : ""}`}
-                      title={
-                        isEn
-                          ? `Background OCR (${silentOcrShortcut})`
-                          : `后台识别（${silentOcrShortcut}）`
-                      }
-                    >
-                      <input
-                        type="checkbox"
-                        checked={silentOcrEnabled}
-                        onChange={(event) =>
-                          onSilentOcrEnabledChange(event.target.checked)
-                        }
-                        data-silent-ocr-toggle
-                      />
-                      <EyeOff size={16} aria-hidden="true" />
-                    </label>
-                  )}
-                </div>
-              )}
-              {!keypadMode &&
-                showOcrActions &&
-                ocrRecognizers.length > 0 &&
-                ocrRecognizer && (
-                <label
-                  className="canvas-ocr-model"
-                  title={
-                    isEn
-                      ? "OCR recognizer"
-                      : "OCR 识别器"
-                  }
-                >
-                  <ScanLine size={14} />
-                  <select
-                    value={ocrRecognizer}
-                    disabled={ocrBusy}
-                    onChange={(event) =>
-                      onOcrRecognizerChange?.(event.target.value)
-                    }
-                    aria-label={isEn ? "OCR recognizer" : "OCR 识别器"}
-                  >
-                    {localOcrRecognizers.length > 0 && (
-                      <optgroup label={isEn ? "Local models" : "本地模型"}>
-                        {localOcrRecognizers.map((item) => (
-                          <option key={item.id} value={item.id}>
-                            {isEn ? item.labelEn : item.labelZh}
-                          </option>
-                        ))}
-                      </optgroup>
-                    )}
-                    {apiOcrRecognizers.length > 0 && (
-                      <optgroup label={isEn ? "OCR APIs" : "OCR API"}>
-                        {apiOcrRecognizers.map((item) => (
-                          <option key={item.id} value={item.id}>
-                            {isEn ? item.labelEn : item.labelZh}
-                          </option>
-                        ))}
-                      </optgroup>
-                    )}
-                  </select>
-                </label>
+              {viewMenuItems.length > 0 && (
+                <HeaderMenu
+                  id="view"
+                  icon={<PanelsTopLeft size={16} />}
+                  label={isEn ? "View" : "视图"}
+                  items={viewMenuItems}
+                />
               )}
               {!keypadMode && <div className="canvas-controls">
                 <button
@@ -1773,18 +1735,6 @@ export function EditorWorkspace({
                 <span aria-live="polite" aria-atomic="true">
                   {Math.round((documentMode ? documentZoom : zoom) * 100)}%
                 </span>
-                {documentMode && (
-                  <button
-                    type="button"
-                    className={"icon-button compact document-fit-width" + (documentFitWidth ? " is-active" : "")}
-                    aria-pressed={documentFitWidth}
-                    onClick={() => setDocumentFitWidth(!documentFitWidth)}
-                    aria-label={isEn ? "Fit width" : "适应宽度"}
-                    title={isEn ? "Fit width" : "适应宽度"}
-                  >
-                    <MoveHorizontal size={14} />
-                  </button>
-                )}
                 <button
                   type="button"
                   className="icon-button compact"
@@ -1810,19 +1760,6 @@ export function EditorWorkspace({
                   <Plus size={14} />
                 </button>
               </div>}
-              {/* Document mode: the collapsed tiles' button sits in the top bar, not over the page. */}
-              {documentMode && !keypadMode && editorLayout === "classic" && !sidebarOpen && (
-                <button
-                  type="button"
-                  className="icon-button document-tile-expand"
-                  data-formula-tile-expand
-                  aria-label={isEn ? "Expand formula tiles" : "展开公式磁贴"}
-                  title={isEn ? "Expand formula tiles" : "展开公式磁贴"}
-                  onClick={() => onSidebarOpenChange(true)}
-                >
-                  <PanelRightOpen size={17} />
-                </button>
-              )}
             </div>
             {isOfficeWorkspace && officeHeaderTrailingActions ? (
               <div className="office-inline-actions">
@@ -1997,16 +1934,20 @@ export function EditorWorkspace({
                     </button>
                   </div>
                   <div className="classic-bottom-actions" data-vt-bar-actions>
+                    {/* document mode copies through the menu (复制为 Markdown); the user found this button useless there */}
+                    {!documentMode && (
                     <button
                       type="button"
                       className="icon-button compact classic-bottom-copy"
                       data-classic-bottom-copy
-                      onClick={copySource}
-                      aria-label={documentMode ? (isEn ? "Copy Markdown" : "复制 Markdown") : isEn ? "Copy LaTeX source" : "复制 LaTeX 源码"}
-                      title={documentMode ? (isEn ? "Copy the document as Markdown" : "复制文档的 Markdown") : isEn ? "Copy LaTeX source" : "复制 LaTeX 源码"}
+                      onClick={() => void onCopy()}
+                      aria-label={isEn ? "Copy LaTeX source" : "复制 LaTeX 源码"}
+                      title={isEn ? "Copy LaTeX source" : "复制 LaTeX 源码"}
                     >
                       <Copy size={14} />
                     </button>
+                    )}
+                    {!documentMode && latexFormatControl}
                     <button
                       type="button"
                       className="icon-button compact classic-bottom-collapse"
@@ -2139,16 +2080,19 @@ export function EditorWorkspace({
                     </button>
                   </div>
                   <div className="standard-source-bar-actions" data-vt-bar-actions>
+                    {!documentMode && (
                     <button
                       type="button"
                       className="icon-button compact classic-bottom-copy"
                       data-standard-source-copy
-                      onClick={copySource}
-                      aria-label={documentMode ? (isEn ? "Copy Markdown" : "复制 Markdown") : isEn ? "Copy LaTeX source" : "复制 LaTeX 源码"}
-                      title={documentMode ? (isEn ? "Copy the document as Markdown" : "复制文档的 Markdown") : isEn ? "Copy LaTeX source" : "复制 LaTeX 源码"}
+                      onClick={() => void onCopy()}
+                      aria-label={isEn ? "Copy LaTeX source" : "复制 LaTeX 源码"}
+                      title={isEn ? "Copy LaTeX source" : "复制 LaTeX 源码"}
                     >
                       <Copy size={14} />
                     </button>
+                    )}
+                    {!documentMode && latexFormatControl}
                     <button
                       type="button"
                       className="icon-button compact classic-bottom-collapse"

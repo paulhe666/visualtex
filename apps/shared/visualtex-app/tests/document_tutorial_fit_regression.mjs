@@ -44,15 +44,17 @@ await withAppBrowser(async ({ baseUrl, client }) => {
     const opened = await evaluate(`new Promise((resolve) => {
       const started = Date.now();
       const poll = () => {
-        const button = document.querySelector(".vtx-tutorial-button");
-        if (button && !document.querySelector(".vtx-tutorial-dialog")) button.click();
+        // the tutorial opens from the main menu (文档教程) since 2026-11-27: its event
+        if (document.querySelector(".vtx-document-workspace") && !document.querySelector(".vtx-tutorial-dialog")) {
+          window.dispatchEvent(new Event("visualtex-document-tutorial"));
+        }
         if (document.querySelector(".vtx-tutorial-dialog .vtx-tutorial-stage img")) return resolve(true);
         if (Date.now() - started > 30000) return resolve(false);
         setTimeout(poll, 150);
       };
       poll();
     })`);
-    assert.ok(opened, `the tutorial opens from document mode's toolbar with its first animation (${language})`);
+    assert.ok(opened, `the tutorial opens from document mode's menu with its first animation (${language})`);
 
     const cards = await evaluate(`document.querySelectorAll(".vtx-tutorial-dots button").length`);
     assert.ok(cards >= 3, `the tutorial has its cards (${cards})`);

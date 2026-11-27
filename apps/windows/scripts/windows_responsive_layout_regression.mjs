@@ -385,12 +385,14 @@ async function main() {
     const priorityReport = `(() => {
       const header = document.querySelector('.app-header');
       const shown = (element) => { if (!element) return false; const box = element.getBoundingClientRect(); return box.width > 1 && box.height > 1 && getComputedStyle(element).visibility !== 'hidden'; };
-      const items = [...header.querySelectorAll('button, input, label.silent-ocr-toggle, label.canvas-ocr-model')].filter((element) => !element.closest('[role=menu], .app-menu-popover') && shown(element));
+      const items = [...header.querySelectorAll('button, input')].filter((element) => !element.closest('[role=menu], .app-menu-popover') && shown(element));
       const title = header.querySelector('.document-title-area'); const actions = header.querySelector('.header-actions').getBoundingClientRect();
       const leftEnd = shown(title) ? title.getBoundingClientRect().right : header.querySelector('.brand-area').getBoundingClientRect().right;
       return { level: (header.dataset.vtCollapse || '').split(' ').filter(Boolean).length, free: Math.round(actions.left - leftEnd),
         right: Math.max(...items.map((element) => element.getBoundingClientRect().right)),
-        settings: shown(header.querySelector('.settings-toggle')), format: shown(header.querySelector('.code-format-primary svg')) };
+        settings: shown(header.querySelector('.settings-toggle')),
+        // 2026-11-27: the category buttons hold OCR and the panels; the LaTeX format sits in the formula dock
+        format: shown(header.querySelector('[data-header-menu="recognize"]')) && shown(header.querySelector('[data-header-menu="view"]')) };
     })()`;
     const standardReport = `(() => {
       const box = (selector) => document.querySelector(selector)?.getBoundingClientRect();
@@ -435,7 +437,7 @@ async function main() {
         // while the title's worth of room is still free, and nothing leaves the window.
         const priority = await client.evaluate(priorityReport);
         row.priority = priority;
-        check(priority.settings && priority.format, `desktop ${width}px: Settings and the LaTeX format selector must stay visible`);
+        check(priority.settings && priority.format, `desktop ${width}px: Settings, 识别 and 视图 must stay visible`);
         check(priority.right <= width + 0.5, `desktop ${width}px: header content leaves the window (${priority.right})`);
         if (priority.level > 0) check(priority.free < 240, `desktop ${width}px: header hides items with ${priority.free}px free`);
         if (width >= 1000) check(dock.labelVisible, `desktop ${width}px: tab labels hidden although the dock has room (dock ${dock.dockWidth}px)`);
@@ -462,7 +464,7 @@ async function main() {
         check(standard.inset === 0, `standard ${width}px: gap of ${standard.inset}px between the formula area and the pane edge`);
         check(standard.editorWidth >= 240, `standard ${width}px: editor only ${standard.editorWidth}px wide`);
         const priority = await client.evaluate(priorityReport);
-        check(priority.settings && priority.format, `standard ${width}px: Settings and the LaTeX format selector must stay visible`);
+        check(priority.settings && priority.format, `standard ${width}px: Settings, 识别 and 视图 must stay visible`);
         if ([1280, 800, 500].includes(width)) await shot(`desktop-standard-${width}`);
       }
       // ---- Common formula tiles: resize the panel, add from the library,

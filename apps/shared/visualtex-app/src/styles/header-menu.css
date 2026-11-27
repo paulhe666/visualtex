@@ -1,0 +1,188 @@
+/* Category buttons (components/HeaderMenu.tsx): icon, label and caret; a menu of the category's actions. */
+.header-menu {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
+.header-menu-trigger {
+  height: var(--desktop-toolbar-control-size, 30px);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 7px 0 8px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.header-menu-trigger:hover,
+.header-menu-trigger.is-open {
+  border-color: var(--border);
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.header-menu-trigger.is-active {
+  color: var(--accent);
+}
+
+.header-menu-icon {
+  display: inline-grid;
+  place-items: center;
+}
+
+.header-menu-caret {
+  opacity: 0.6;
+}
+
+.header-menu-popover {
+  z-index: var(--z-popover, 190);
+  overflow-y: auto;
+  min-width: 220px;
+  max-width: 320px;
+  display: grid;
+  gap: 1px;
+  padding: 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+}
+
+.header-menu-item {
+  min-height: 30px;
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.header-menu-item:hover:not(:disabled),
+.header-menu-item:focus-visible {
+  background: var(--surface-hover);
+  outline: none;
+}
+
+.header-menu-item:disabled {
+  color: var(--text-faint);
+  cursor: default;
+}
+
+.header-menu-item-icon,
+.header-menu-item-check {
+  display: inline-grid;
+  place-items: center;
+  color: var(--text-muted);
+}
+
+.header-menu-item.is-checked .header-menu-item-check,
+.header-menu-item.has-check-in-icon.is-checked .header-menu-item-icon {
+  color: var(--accent);
+}
+
+.header-menu-item-shortcut {
+  color: var(--text-faint);
+  font-family: inherit;
+  font-size: 11px;
+}
+
+.header-menu-section {
+  padding: 7px 8px 3px;
+  color: var(--text-faint);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.header-menu-divider {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border);
+}
+
+/* Formula dock: copy and its LaTeX format menu read as one split button [⧉|▾]. */
+.classic-bottom-actions .code-format-control,
+.standard-source-bar-actions .code-format-control {
+  margin-left: -3px;
+}
+
+.classic-bottom-actions .classic-bottom-format,
+.standard-source-bar-actions .classic-bottom-format {
+  width: 16px;
+  min-width: 16px;
+  padding: 0;
+  align-self: center;
+  margin-bottom: 3px;
+  color: var(--text-muted);
+}
+
+/* Formula dock: the alignment menu sits with the formatting buttons, at their height. */
+.formula-alignment-controls .header-menu-trigger {
+  height: 28px;
+  padding: 0 5px 0 6px;
+  gap: 3px;
+  font-size: 11px;
+}
+
+/* An item that opens a panel in the menu: its current value, then › */
+.header-menu-item-value {
+  max-width: 130px;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.header-menu-panel {
+  display: grid;
+  gap: 4px;
+  min-width: 220px;
+}
+
+.header-menu-panel-back {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px 6px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  text-align: left;
+  cursor: pointer;
+}
+
+.header-menu-panel-back:hover {
+  color: var(--accent);
+}
+
+/* Document toolbar: category buttons at the toolbar's button height. */
+.document-top-toolbar .header-menu-trigger {
+  height: 28px;
+  padding: 0 5px 0 6px;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.header-menu-popover:has(.header-menu-panel) {
+  max-width: min(640px, calc(100vw - 16px));
+}

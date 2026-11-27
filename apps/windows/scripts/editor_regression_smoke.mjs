@@ -877,10 +877,11 @@ async function main() {
       throw new Error(`Backspace skipped the integral and deleted preceding content: ${JSON.stringify(deletionStates)}`);
     }
 
-    const ocrOpenMetrics = await evaluate(`new Promise((resolve, reject) => {
-      const button = document.querySelector(
-        'button[aria-label="图片公式识别"], button[aria-label="Recognize formula image"]',
-      );
+    const ocrOpenMetrics = await evaluate(`new Promise(async (resolve, reject) => {
+      // 识别▾ > 图片文件识别 (2026-11-27): the menu renders its items when it opens
+      document.querySelector('[data-header-menu="recognize"] .header-menu-trigger')?.click();
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const button = document.querySelector('[data-header-menu-item="image"]');
       if (!button) {
         const labels = Array.from(document.querySelectorAll("button")).map((item) => ({
           ariaLabel: item.getAttribute("aria-label"),
@@ -888,7 +889,7 @@ async function main() {
           className: item.className,
         }));
         reject(new Error(
-          "OCR toolbar button was not found; viewport=" +
+          "OCR menu item was not found; viewport=" +
             window.innerWidth +
             "x" +
             window.innerHeight +

@@ -76,6 +76,8 @@ async function main() {
         appHeader: Boolean(document.querySelector('.app-header')),
         editorHeaderFormat: Boolean(document.querySelector('.editor-pane-header .editor-code-format-control')),
         topHeaderFormat: Boolean(document.querySelector('.app-header .code-format-control')),
+        dockFormat: Boolean(document.querySelector('.classic-bottom-actions .code-format-control')),
+        viewMenu: Boolean(document.querySelector('.app-header [data-header-menu="view"]')),
         editorHeaderKeypadButton: Boolean(document.querySelector('.editor-pane-header [data-keypad-mode-toggle]')),
         topHeaderKeypadButton: Boolean(document.querySelector('.app-header [data-keypad-mode-toggle]')),
         headerClientWidth: header?.clientWidth ?? 0,
@@ -85,9 +87,12 @@ async function main() {
     assert.ok(normalProbe.width <= 640 && normalProbe.height <= 400, `Unexpected keypad regression viewport: ${JSON.stringify(normalProbe)}`);
     assert.equal(normalProbe.appHeader, true, "normal mode lost the main application header");
     assert.equal(normalProbe.editorHeaderFormat, false, "normal mode must keep the LaTeX format control out of the editor header");
-    assert.equal(normalProbe.topHeaderFormat, true, "normal mode did not restore the LaTeX format control to the main application header");
+    // 2026-11-27: the LaTeX format sits beside copy in the formula dock; the keypad is 视图▾ > 小键盘
+    assert.equal(normalProbe.topHeaderFormat, false, "normal mode kept the LaTeX format control in the main application header");
+    assert.equal(normalProbe.dockFormat, true, "normal mode lost the LaTeX format control in the formula dock");
     assert.equal(normalProbe.editorHeaderKeypadButton, false, "normal mode duplicated the keypad button in the editor header");
-    assert.equal(normalProbe.topHeaderKeypadButton, true, "keypad mode button is missing from the main application header");
+    assert.equal(normalProbe.topHeaderKeypadButton, false, "the keypad button came back as a loose header button");
+    assert.equal(normalProbe.viewMenu, true, "the 视图 menu (keypad entry) is missing from the main application header");
     assert.ok(
       normalProbe.headerScrollWidth <= normalProbe.headerClientWidth + 2,
       `normal editor header overflows at the current compact window size: ${JSON.stringify(normalProbe)}`,
@@ -219,7 +224,9 @@ async function main() {
     // Browser regression covers keypad UI only. Native window-size memory and
     // switching now live entirely in the Rust/Tauri backend and are verified
     // against the real macOS window instead of localStorage/browser bounds.
-    await evaluate(`document.querySelector('[data-keypad-mode-toggle]')?.click()`);
+    await evaluate(`document.querySelector('[data-header-menu="view"] .header-menu-trigger')?.click()`);
+    await sleep(80);
+    await evaluate(`document.querySelector('[data-header-menu-item="keypad"]')?.click()`);
     await sleep(120);
     const keypadProbe = await evaluate(`(() => {
       const header = document.querySelector('.editor-pane-header');
@@ -238,11 +245,8 @@ async function main() {
       sourcePane: Boolean(document.querySelector('.source-pane-slot')),
       sourceToggle: Boolean(document.querySelector('.source-toggle-row')),
       canvasTools: Boolean(document.querySelector('.canvas-tool-group')),
-      exportAction: Boolean(document.querySelector('.workspace-export-trigger')),
-      inputBehavior: Boolean(document.querySelector('.canvas-input-behavior-trigger')),
-      quickOcr: Boolean(document.querySelector('[data-quick-ocr-button]')),
-      silentOcr: Boolean(document.querySelector('[data-silent-ocr-toggle]')),
-      ocrModel: Boolean(document.querySelector('.canvas-ocr-model')),
+      recognizeMenu: Boolean(document.querySelector('.editor-pane-header [data-header-menu="recognize"]')),
+      viewMenu: Boolean(document.querySelector('[data-header-menu="view"]')),
       canvasZoom: Boolean(document.querySelector('.canvas-controls')), 
       editor: Boolean(document.querySelector('.keypad-editor-pane-body math-field')),
       headerVisible: Boolean(headerRect && headerRect.width > 0 && headerRect.height > 0),
@@ -273,17 +277,14 @@ async function main() {
       classicDock: keypadProbe.classicDock,
       sourcePane: keypadProbe.sourcePane,
       sourceToggle: keypadProbe.sourceToggle,
-      ocrModel: keypadProbe.ocrModel,
+      viewMenu: keypadProbe.viewMenu,
       canvasZoom: keypadProbe.canvasZoom,
     })) {
       assert.equal(value, false, `${name} must not be rendered in keypad mode`);
     }
     for (const [name, value] of Object.entries({
       canvasTools: keypadProbe.canvasTools,
-      exportAction: keypadProbe.exportAction,
-      inputBehavior: keypadProbe.inputBehavior,
-      quickOcr: keypadProbe.quickOcr,
-      silentOcr: keypadProbe.silentOcr,
+      recognizeMenu: keypadProbe.recognizeMenu,
     })) {
       assert.equal(value, true, `${name} must remain available in keypad mode`);
     }

@@ -371,171 +371,43 @@ body[data-format-brush] .formula-line {
   user-select: text;
 }
 
-.input-behavior-option.has-secondary-action {
-  cursor: default;
-}
-
-.input-behavior-toggle {
-  display: inline-flex;
-  flex: 0 0 auto;
-  cursor: pointer;
-}
-
+/* Settings > 公式编辑: the conversion switch's "view mappings" text button, and the list it opens */
 .input-behavior-map-button {
   width: fit-content;
-  min-height: 24px;
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  margin-top: 3px;
-  padding: 0 7px;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  background: var(--surface);
+  margin-left: 8px;
+  padding: 1px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
   color: var(--accent);
   cursor: pointer;
-  font-size: 8px;
-  font-weight: 650;
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .input-behavior-map-button:hover,
 .input-behavior-map-button:focus-visible {
-  border-color: var(--accent-border);
   background: var(--accent-soft);
 }
 
-.input-behavior-popover.is-mapping-view {
-  width: min(660px, calc(100vw - 16px));
-  max-width: calc(100vw - 16px);
-  max-height: calc(100vh - 16px);
+.auto-escape-mappings {
   display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr);
   gap: 8px;
-  overflow: hidden;
+  margin: 2px 0 6px;
 }
 
-.input-behavior-popover.is-compact {
-  padding: 10px;
-  border-radius: 9px;
+.auto-escape-mappings .auto-escape-map-groups {
+  max-height: 360px;
+  overflow-y: auto;
 }
 
-.input-behavior-popover.is-compact .input-behavior-heading {
-  gap: 2px;
-  padding: 0 1px 6px;
-}
-
-.input-behavior-popover.is-compact .input-behavior-heading strong {
-  font-size: 13px;
-}
-
-.input-behavior-popover.is-compact .input-behavior-section-heading {
-  margin-top: 6px;
-  padding-top: 8px;
-}
-
-.input-behavior-popover.is-compact .input-behavior-options {
-  gap: 4px;
-}
-
-.input-behavior-popover.is-compact .input-behavior-option {
-  min-height: 48px;
-  gap: 8px;
-  padding: 7px 8px;
-}
-
-.input-behavior-popover.is-compact .input-behavior-option strong {
-  font-size: 12px;
-}
-
-.input-behavior-popover.is-compact .input-behavior-switch {
-  width: 30px;
-  height: 18px;
-}
-
-.input-behavior-popover.is-compact .input-behavior-switch::after {
-  top: 3px;
-  left: 3px;
-  width: 12px;
-  height: 12px;
-}
-
-.input-behavior-popover.is-compact
-  .input-behavior-option
-  input:checked
-  + .input-behavior-switch::after {
-  transform: translateX(12px);
-}
-
-.input-behavior-popover.is-compact .input-behavior-map-button {
-  min-height: 22px;
-  margin-top: 2px;
-  padding-inline: 6px;
-}
-
-.input-behavior-popover.is-compact .auto-escape-map-grid {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.input-behavior-popover.is-compact .auto-escape-map-row {
-  height: 38px;
-  gap: 5px;
-  padding-inline: 7px;
-}
-
-.input-behavior-popover.is-compact .auto-escape-map-search {
-  height: 32px;
-}
-
-.auto-escape-map-toolbar {
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.auto-escape-map-toolbar > div {
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-
-.auto-escape-map-toolbar strong {
-  color: var(--text);
-  font-size: 14px;
-  font-weight: 700;
-}
-
-.auto-escape-map-toolbar > div > span {
-  min-width: 24px;
-  height: 20px;
-  display: inline-grid;
-  place-items: center;
-  padding-inline: 6px;
-  border-radius: 10px;
-  background: var(--surface-sunken);
+.auto-escape-map-count {
   color: var(--text-faint);
-  font: 11px/1 "SFMono-Regular", Menlo, Consolas, monospace;
-}
-
-.auto-escape-map-back {
-  width: 26px;
-  height: 26px;
-  display: grid;
-  place-items: center;
-  flex: 0 0 auto;
-  padding: 0;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--surface);
-  color: var(--text-muted);
-  cursor: pointer;
-}
-
-.auto-escape-map-back:hover {
-  border-color: var(--border-strong);
-  background: var(--surface-hover);
-  color: var(--text);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 .auto-escape-map-search {
@@ -1075,24 +947,6 @@ body[data-format-brush] .formula-line {
 
   .export-path-field > div {
     grid-template-columns: 1fr;
-  }
-
-  .canvas-input-behavior-trigger span,
-  .export-trigger-button span {
-    display: none;
-  }
-
-  .canvas-input-behavior-trigger,
-  .editor-pane-header.is-office-editor-header .canvas-input-behavior-trigger {
-    width: 30px;
-    min-width: 30px;
-    padding: 0;
-    justify-content: center;
-    gap: 0;
-  }
-
-  .canvas-input-behavior-trigger > svg:last-child {
-    display: none;
   }
 }
 

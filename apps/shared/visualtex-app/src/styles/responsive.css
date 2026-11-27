@@ -57,19 +57,14 @@
   display: none;
 }
 
-/* Priority levels, least important first. Everything hidden here is also
-   reachable from the main menu or a keyboard shortcut. */
+/* Priority levels, least important first (2026-11-27 header: undo/redo, 识别▾, 视图▾, zoom, settings). The
+   category buttons never leave: they are the only way to their items. */
 .app-header[data-vt-collapse~="1"] > .document-title-area,
-.app-header[data-vt-collapse~="2"] .file-actions,
-.app-header[data-vt-collapse~="3"] .canvas-ocr-model,
-.app-header[data-vt-collapse~="3"] .silent-ocr-toggle,
-.app-header[data-vt-collapse~="4"] .header-actions > .workspace-action,
-.app-header[data-vt-collapse~="5"] .edit-actions,
-.app-header[data-vt-collapse~="6"] .workspace-export-trigger,
-.app-header[data-vt-collapse~="6"] .input-behavior-menu,
-.app-header[data-vt-collapse~="7"] .canvas-controls,
-.app-header[data-vt-collapse~="8"] .quick-ocr-controls,
-.app-header[data-vt-collapse~="8"] .desktop-editor-header-controls {
+.app-header[data-vt-collapse~="2"] .canvas-controls > span,
+.app-header[data-vt-collapse~="3"] .header-menu-label,
+.app-header[data-vt-collapse~="4"] .edit-actions,
+.app-header[data-vt-collapse~="5"] .canvas-controls,
+.app-header[data-vt-collapse~="6"] .desktop-editor-header-controls {
   display: none !important;
 }
 
@@ -241,33 +236,8 @@ body[data-workspace-resize="tiles"] .standard-panel-resizer {
   padding-right: 0;
 }
 
-.editor-pane-header.is-office-editor-header[data-vt-collapse]
-  .canvas-input-behavior-trigger {
-  width: 92px;
-  min-width: 92px;
-  padding: 0 7px;
-  justify-content: normal;
-  gap: 4px;
-}
-
-.editor-pane-header.is-office-editor-header[data-vt-collapse]
-  .canvas-input-behavior-trigger
-  > span,
-.editor-pane-header.is-office-editor-header[data-vt-collapse]
-  .canvas-input-behavior-trigger
-  > svg:last-child,
 .editor-pane-header.is-office-editor-header[data-vt-collapse] .canvas-controls > span {
   display: block;
-}
-
-.editor-pane-header.is-office-editor-header[data-vt-collapse] .canvas-ocr-model {
-  display: flex;
-  width: auto;
-  min-width: max-content;
-}
-
-.editor-pane-header.is-office-editor-header[data-vt-collapse] .canvas-ocr-model select {
-  width: auto;
 }
 
 .editor-pane-header.is-office-editor-header[data-vt-collapse] .canvas-controls {
@@ -275,31 +245,16 @@ body[data-workspace-resize="tiles"] .standard-panel-resizer {
   min-width: 92px;
 }
 
-/* 1: the input-behavior button keeps only its icon. */
-.editor-pane-header.is-office-editor-header[data-vt-collapse~="1"]
-  .canvas-input-behavior-trigger {
-  width: 30px;
-  min-width: 30px;
-  padding: 0;
-  justify-content: center;
-  gap: 0;
-}
-
-.editor-pane-header.is-office-editor-header[data-vt-collapse~="1"]
-  .canvas-input-behavior-trigger
-  > span,
-.editor-pane-header.is-office-editor-header[data-vt-collapse~="1"]
-  .canvas-input-behavior-trigger
-  > svg:last-child,
+/* 1: the category buttons keep their icon and caret. */
+.editor-pane-header.is-office-editor-header[data-vt-collapse~="1"] .header-menu-label,
 /* 2: zoom keeps its two buttons, without the percentage. */
 .editor-pane-header.is-office-editor-header[data-vt-collapse~="2"] .canvas-controls > span,
 /* 3: the selects keep their values, without the captions. */
 .editor-pane-header.is-office-editor-header[data-vt-collapse~="3"]
   .office-font-size-setting
   > span,
-/* 4: the OCR model selector leaves (5 narrows the selects); 6: undo and redo leave (⌘Z still works). Level 7
-   compacts a platform's own header controls (src/platform/styles.css). */
-.editor-pane-header.is-office-editor-header[data-vt-collapse~="4"] .canvas-ocr-model,
+/* (4: free since the recogniser moved into 识别▾; 5 narrows the selects); 6: undo and redo leave (⌘Z still
+   works). Level 7 compacts a platform's own header controls (src/platform/styles.css). */
 .editor-pane-header.is-office-editor-header[data-vt-collapse~="6"]
   .office-inline-actions
   > .icon-button,

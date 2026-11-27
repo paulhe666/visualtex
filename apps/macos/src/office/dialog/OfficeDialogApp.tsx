@@ -2428,7 +2428,6 @@ export function OfficeDialogApp() {
     >
       <EditorWorkspace
         mode={session?.mode === "edit" ? "office-edit" : "office-create"}
-        showFileActions={false}
         showUpdateActions={false}
         showOfficeActions={false}
         showOcrActions={editorAvailable}

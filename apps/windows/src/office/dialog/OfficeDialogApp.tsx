@@ -2555,7 +2555,6 @@ export function OfficeDialogApp() {
     <div className="app-shell office-dialog-shell">
       <EditorWorkspace
         mode={session.mode === "edit" ? "office-edit" : "office-create"}
-        showFileActions={false}
         showUpdateActions={false}
         showOfficeActions={false}
         showOcrActions={true}

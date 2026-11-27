@@ -666,26 +666,29 @@ async function main() {
     );
     assert.notEqual(independentSubscript.position, independentSubscript.lastOffset);
 
+    // Settings > 公式编辑 holds the input behaviour switches since 2026-11-27
     const menu = await evaluate(`new Promise(async (resolve) => {
-      const trigger = document.querySelector(".canvas-input-behavior-trigger");
-      trigger?.click();
-      // the menu renders a frame or two after the click
-      for (let tries = 0; tries < 40 && !document.querySelector(".input-behavior-option"); tries += 1) {
+      document.querySelector(".settings-toggle")?.click();
+      for (let tries = 0; tries < 40 && !document.querySelector('[data-settings-page="editor"]'); tries += 1) {
+        await new Promise((done) => setTimeout(done, 50));
+      }
+      document.querySelector('[data-settings-page="editor"]')?.click();
+      for (let tries = 0; tries < 40 && !document.querySelector("[data-input-behavior]"); tries += 1) {
         await new Promise((done) => setTimeout(done, 50));
       }
       setTimeout(() => resolve({
-        triggerText: trigger?.textContent?.trim() ?? "",
-        options: [...document.querySelectorAll(".input-behavior-option")].map((option) => ({
+        triggerText: document.querySelector('[data-settings-page="editor"]')?.textContent?.trim() ?? "",
+        options: [...document.querySelectorAll("[data-input-behavior]")].map((option) => ({
           title: option.querySelector("strong")?.textContent?.trim() ?? "",
           checked: option.querySelector('input[type="checkbox"]')?.checked ?? null,
           hasDescription: Boolean(option.querySelector("small")),
         })),
         headingDescriptionCount: document.querySelectorAll(
-          ".input-behavior-heading > span",
+          ".input-behavior-settings h4 + span",
         ).length,
       }), 50);
     })`);
-    assert.match(menu.triggerText, /操作逻辑|Input behavior/);
+    assert.match(menu.triggerText, /公式编辑|Formula editor/);
     // the two command suggestion panel settings left on 2026-10-17
     assert.equal(menu.options.length, 6);
     assert.equal(menu.headingDescriptionCount, 0);

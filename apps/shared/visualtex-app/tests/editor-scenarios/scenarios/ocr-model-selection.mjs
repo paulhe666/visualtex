@@ -84,27 +84,32 @@ export async function beforeNavigation({ client }) {
 }
 
 export async function run({ evaluate, sleep, waitForEvaluation }) {
+  // the recogniser is a radio group in 识别▾ (2026-11-27)
+  const pickedRecognizer = `(() => {
+        const trigger = document.querySelector('[data-header-menu="recognize"] .header-menu-trigger');
+        const wasOpen = trigger?.getAttribute("aria-expanded") === "true";
+        if (!wasOpen) trigger?.click();
+        return new Promise((resolve) => requestAnimationFrame(() => {
+          const checked = document.querySelector('[data-header-menu-popover="recognize"] [data-header-menu-item^="recognizer-"][aria-checked="true"]');
+          const value = checked?.getAttribute("data-header-menu-item")?.replace(/^recognizer-/, "") ?? "";
+          if (!wasOpen) trigger?.click();
+          resolve(value);
+        }));
+      })()`;
   await waitForEvaluation(`(() => ({
-        ready: Boolean(document.querySelector(".canvas-ocr-model select")),
-      }))()`, "OCR model selector");
+        ready: Boolean(document.querySelector('[data-header-menu="recognize"]')),
+      }))()`, "OCR menu");
 
   await sleep(1500);
   const selectModel = async (model) => {
-    await evaluate(`(() => {
-          const select = document.querySelector(".canvas-ocr-model select");
-          if (!select) return;
-          const setter = Object.getOwnPropertyDescriptor(
-            HTMLSelectElement.prototype,
-            "value",
-          )?.set;
-          setter?.call(select, ${JSON.stringify(model)});
-          select.dispatchEvent(new Event("change", { bubbles: true }));
-        })()`);
+    await evaluate(`document.querySelector('[data-header-menu="recognize"] .header-menu-trigger')?.click()`);
+    await sleep(80);
+    await evaluate(`document.querySelector(${JSON.stringify(`[data-header-menu-item="recognizer-${model}"]`)})?.click()`);
     await sleep(650);
+    const selected = await evaluate(pickedRecognizer);
     return evaluate(`(() => {
-          const select = document.querySelector(".canvas-ocr-model select");
           return {
-            selected: select?.value ?? "",
+            selected: ${JSON.stringify(selected)},
             stored: localStorage.getItem("visualtex.ocr.model"),
             prewarmed: window.__visualtexOcrModelSelectionProbe?.prewarmed ?? [],
           };
@@ -119,7 +124,9 @@ export async function run({ evaluate, sleep, waitForEvaluation }) {
     JSON.stringify(sState),
   );
 
-  await evaluate(`document.querySelector('button[aria-label="图片公式识别"]')?.click()`);
+  await evaluate(`document.querySelector('[data-header-menu="recognize"] .header-menu-trigger')?.click()`);
+  await sleep(80);
+  await evaluate(`document.querySelector('[data-header-menu-item="image"]')?.click()`);
   const sDialogState = await waitForEvaluation(`(() => {
         const dialog = document.querySelector(".ocr-dialog");
         const select = dialog?.querySelector(".ocr-model-field select");
@@ -149,9 +156,10 @@ export async function run({ evaluate, sleep, waitForEvaluation }) {
         select.dispatchEvent(new Event("change", { bubbles: true }));
       })()`);
   await sleep(650);
+  const toolbarSelected = await evaluate(pickedRecognizer);
   const lState = await evaluate(`(() => ({
         selected: document.querySelector(".ocr-dialog .ocr-model-field select")?.value ?? "",
-        toolbarSelected: document.querySelector(".canvas-ocr-model select")?.value ?? "",
+        toolbarSelected: ${JSON.stringify(toolbarSelected)},
         stored: localStorage.getItem("visualtex.ocr.model"),
         warning: document.querySelector(".ocr-dialog .ocr-model-warning strong")?.textContent ?? "",
         prewarmed: window.__visualtexOcrModelSelectionProbe?.prewarmed ?? [],

@@ -1,7 +1,7 @@
-import { ChangeEvent, Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
+import { ChangeEvent, Suspense, lazy, useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { createPortal } from "react-dom";
 import { useDocumentModeStore } from "./stores/documentModeStore";
 import { DocumentHistoryButtons } from "./document/DocumentControls";
-import { useDocumentLibraryStore } from "./document/documentLibraryApi";
 import { watchSystemOpenRequests } from "./document/documentOpenRequests";
 import {
   DOCUMENT_COPY_MARKDOWN_EVENT,
@@ -22,6 +22,7 @@ const LazyCustomSymbolDesignerDialog = lazy(async () => {
 });
 import { invoke } from "@tauri-apps/api/core";
 import {
+  ChevronDown,
   AlertCircle,
   BookOpenText,
   Check,
@@ -144,7 +145,7 @@ interface InlineOcrState {
 }
 
 const OCR_MODEL_STORAGE_KEY = "visualtex.ocr.model";
-const APP_HEADER_COLLAPSE_LEVELS = 8;
+const APP_HEADER_COLLAPSE_LEVELS = 6;
 
 function documentContentKey() {
   const { title, lines } = useEditorStore.getState();
@@ -168,6 +169,7 @@ function App() {
   const appMenuRef = useRef<HTMLDivElement>(null);
   const copyMenuButtonRef = useRef<HTMLButtonElement>(null);
   const copyMenuRef = useRef<HTMLDivElement>(null);
+  const [copyMenuAnchor, setCopyMenuAnchor] = useState<DOMRect | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -495,6 +497,19 @@ function App() {
       menu.removeEventListener("keydown", handleMenuKeyDown);
     };
   }, [menuOpen, copyMenuOpen]);
+
+  // the LaTeX format menu floats on the body (formula dock): a press anywhere else closes it
+  useEffect(() => {
+    if (!copyMenuOpen) return;
+    const close = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (copyMenuRef.current?.contains(target) || copyMenuButtonRef.current?.contains(target)) return;
+      setCopyMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", close, true);
+    return () => document.removeEventListener("pointerdown", close, true);
+  }, [copyMenuOpen]);
 
   const inlineOcrStatus = inlineOcr?.status;
   useEffect(() => {
@@ -1283,12 +1298,15 @@ function App() {
     updateOpen,
   ]);
 
-  const renderLatexProfileMenu = () =>
+  // In the main window the button sits in the formula dock (2026-11-27): the menu floats above it on the body, out
+  // of the dock's stacking context and over the menu dismiss layer.
+  const renderLatexProfileMenu = (floating?: CSSProperties) =>
     copyMenuOpen ? (
       <div
         ref={copyMenuRef}
         id="copy-format-menu"
-        className="copy-menu code-format-menu latex-profile-menu"
+        className={"copy-menu code-format-menu latex-profile-menu" + (floating ? " is-floating" : "")}
+        style={floating}
         role="dialog"
         aria-label={isEn ? "LaTeX format profile" : "LaTeX 格式配置"}
       >
@@ -1503,7 +1521,11 @@ function App() {
       <button
         ref={copyMenuButtonRef}
         type="button"
-        className="copy-primary code-format-primary icon-only-toolbar-button"
+        className={
+          keypadMode
+            ? "copy-primary code-format-primary icon-only-toolbar-button"
+            : "icon-button compact code-format-primary classic-bottom-format"
+        }
         aria-expanded={copyMenuOpen}
         aria-haspopup="menu"
         aria-controls="copy-format-menu"
@@ -1512,14 +1534,26 @@ function App() {
             ? `LaTeX format: ${latexProfileSummary}`
             : `LaTeX 格式：${latexProfileSummary}`
         }
-        onClick={() => {
+        onClick={(event) => {
           setMenuOpen(false);
+          setCopyMenuAnchor(event.currentTarget.getBoundingClientRect());
           setCopyMenuOpen((open) => !open);
         }}
       >
-        <Code2 size={17} />
+        {keypadMode ? <Code2 size={17} /> : <ChevronDown size={12} strokeWidth={2.2} />}
       </button>
-      {renderLatexProfileMenu()}
+      {keypadMode
+        ? renderLatexProfileMenu()
+        : copyMenuAnchor &&
+          createPortal(
+            renderLatexProfileMenu({
+              position: "fixed",
+              right: Math.max(8, window.innerWidth - copyMenuAnchor.right),
+              bottom: Math.max(8, window.innerHeight - copyMenuAnchor.top + 6),
+              top: "auto",
+            }),
+            document.body,
+          )}
     </div>
   );
 
@@ -1548,14 +1582,14 @@ function App() {
 
   const workspaceContent = useDocumentModeStore((state) => state.content);
   const setWorkspaceContent = useDocumentModeStore((state) => state.setContent);
-  const documentLibraryOpen = useDocumentLibraryStore((state) => state.open);
 
-  const desktopHeaderControls = (
+  // keypad mode's own header; the main window has these in the formula dock and 视图▾
+  const desktopHeaderControls = keypadMode ? (
     <>
-      {keypadMode ? codeFormatControl : null}
+      {codeFormatControl}
       {APP_FEATURES.keypadWindow ? keypadToggleControl : null}
     </>
-  );
+  ) : undefined;
 
   return (
     <div
@@ -1657,10 +1691,6 @@ function App() {
                 </span>
               </div>
               {workspaceContent === "document" ? (<>
-              <button type="button" role="menuitem" onClick={() => runMenuAction(() => useDocumentLibraryStore.getState().setOpen(!documentLibraryOpen))}>
-                {documentLibraryOpen ? <PanelLeftClose size={16} /> : <PanelLeftOpen size={16} />}
-                <span>{documentLibraryOpen ? (isEn ? "Hide documents" : "隐藏文档库") : isEn ? "Show documents" : "显示文档库"}</span>
-              </button>
               <button type="button" role="menuitem" onClick={() => runMenuAction(() => window.dispatchEvent(new Event(DOCUMENT_NEW_REQUEST_EVENT)))}>
                 <FilePlus2 size={16} />
                 <span>{isEn ? "New document" : "新建文档"}</span>
@@ -1832,17 +1862,6 @@ function App() {
           </div>
           )}
           {workspaceContent === "formula" && (<>
-          <div className="action-group file-actions">
-            <button type="button" className="icon-button" onClick={() => void newFormula()} aria-label={isEn ? "New" : "新建"} title={isEn ? `New (${onPlatform("Ctrl+N", "⌘N")})` : `新建 (${onPlatform("Ctrl+N", "⌘N")})`}>
-              <FilePlus2 size={17} />
-            </button>
-            <button type="button" className="icon-button" onClick={() => fileInputRef.current?.click()} aria-label={isEn ? "Open" : "打开"} title={isEn ? `Open (${onPlatform("Ctrl+O", "⌘O")})` : `打开 (${onPlatform("Ctrl+O", "⌘O")})`}>
-              <FolderOpen size={17} />
-            </button>
-            <button type="button" className="icon-button" onClick={saveDocument} aria-label={isEn ? "Save" : "保存到本地"} title={isEn ? `Save (${onPlatform("Ctrl+S", "⌘S")})` : `保存 (${onPlatform("Ctrl+S", "⌘S")})`}>
-              <Save size={17} />
-            </button>
-          </div>
           <div className="action-group edit-actions">
             <button
               type="button"
@@ -1872,28 +1891,19 @@ function App() {
             </button>
           </div>
           </>)}
-          {workspaceContent === "formula" && (
-          <button type="button" className="icon-button workspace-action" onClick={() => setHistoryOpen(true)} aria-label={isEn ? "Formula history" : "公式历史"} title={isEn ? "Formula history" : "公式历史"}>
-            <History size={17} />
-          </button>
-          )}
-          <button type="button" className="icon-button workspace-action" onClick={() => setOcrOpen(true)} aria-label={isEn ? "Recognize formula image" : "图片公式识别"} title={isEn ? "Recognize formula image" : "图片公式识别"}>
-            <ScanLine size={17} />
-          </button>
-          <button type="button" className="icon-button settings-toggle" onClick={() => setSettingsOpen(true)} aria-label={isEn ? "Settings" : "设置"} title={isEn ? `Settings (${onPlatform("Ctrl+,", "⌘,")})` : `设置 (${onPlatform("Ctrl+,", "⌘,")})`}>
-            <Settings2 size={17} />
-          </button>
-          {workspaceContent === "formula" && codeFormatControl}
           <div
             ref={setDesktopTopToolsMount}
             className="desktop-top-tools-mount"
             data-desktop-top-tools-mount
           />
+          <button type="button" className="icon-button settings-toggle" onClick={() => setSettingsOpen(true)} aria-label={isEn ? "Settings" : "设置"} title={isEn ? `Settings (${onPlatform("Ctrl+,", "⌘,")})` : `设置 (${onPlatform("Ctrl+,", "⌘,")})`}>
+            <Settings2 size={17} />
+          </button>
         </div>
       </header>
       )}
 
-      {(menuOpen || (!keypadMode && copyMenuOpen)) && (
+      {menuOpen && (
         <button
           type="button"
           className="menu-dismiss-layer"
@@ -1907,14 +1917,16 @@ function App() {
 
       <EditorWorkspace
         mode="desktop"
-        showFileActions
         desktopHeaderControls={desktopHeaderControls}
+        latexFormatControl={keypadMode ? undefined : codeFormatControl}
         desktopTopToolsMount={desktopTopToolsMount}
         keypadMode={keypadMode}
         showUpdateActions={APP_FEATURES.updates}
         showOfficeActions={false}
         showOcrActions
-        onOpenExport={() => setExportOpen(true)}
+        onOpenImageOcr={() => setOcrOpen(true)}
+        onKeypadToggle={APP_FEATURES.keypadWindow ? () => void handleKeypadModeToggle() : undefined}
+        keypadShortcut={keypadShortcut}
         editorRef={editorRef}
         sidebarOpen={sidebarOpen}
         onSidebarOpenChange={setSidebarOpen}
