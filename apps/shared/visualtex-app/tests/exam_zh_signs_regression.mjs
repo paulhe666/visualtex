@@ -13,6 +13,8 @@
 // once. With the setting off, and by default in the English interface, LaTeX is read and written as is.
 import { readFileSync } from "node:fs";
 import { withAppBrowser } from "../testing/browser_test_runtime.mjs";
+// the app's primary modifier (Command in the macOS app, run from apps/macos; Ctrl in the Windows app): its shortcuts
+const PRIMARY = /[\\/]macos$/.test(process.cwd()) ? 4 : 2;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -116,7 +118,7 @@ await withAppBrowser(async ({ baseUrl, client }) => {
   const sourceText = async () => {
     if (!(await evaluate(`Boolean(document.querySelector(".cm-content"))`))) {
       await evaluate(`(() => { ${field(0)}.focus(); return true; })()`);
-      await shortcut("\\", "Backslash", 220, 2);
+      await shortcut("\\", "Backslash", 220, PRIMARY);
       for (let t = 0; t < 60 && !(await evaluate(`Boolean(document.querySelector(".cm-content"))`)); t += 1) await sleep(50);
     }
     return evaluate(`document.querySelector(".cm-content")?.innerText ?? null`);
@@ -233,7 +235,7 @@ await withAppBrowser(async ({ baseUrl, client }) => {
   // the switch (Settings > 公式编辑) takes effect at once: tooltips and typing follow it without a reload
   await open({ rows: ["", STORED] });
   assert((await tileCommands()).backcong === "\\cong", "a new page does not start in exam-zh's spelling");
-  await shortcut(",", "Comma", 188, 2);
+  await shortcut(",", "Comma", 188, PRIMARY);
   for (let t = 0; t < 60 && !(await evaluate(`Boolean(document.querySelector('[data-settings-page="editor"]'))`)); t += 1) await sleep(50);
   await evaluate(`document.querySelector('[data-settings-page="editor"]')?.click()`);
   for (let t = 0; t < 60 && !(await evaluate(`Boolean(document.querySelector("[data-exam-zh-symbols-setting]"))`)); t += 1) await sleep(50);

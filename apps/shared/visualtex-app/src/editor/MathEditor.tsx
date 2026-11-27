@@ -76,6 +76,7 @@ import {
   greekLetterHotkeyCommandFromEvent,
   isGreekLetterHotkeyPrefix,
 } from "../shortcuts/greekLetterHotkeys";
+import { hasRawLatexInput, rawLatexInput, symbolShortcutAvailable } from "./rawLatexInput";
 import {
   addKeptWords,
   keepPresentWords,
@@ -435,19 +436,6 @@ function joinLatex(left: string, right: string) {
 }
 
 const trailingCommand = /\\([\p{L}]+|[|])$/u;
-
-function hasRawLatexInput(field: MathfieldElement) {
-  return Boolean(field.shadowRoot?.querySelector(".ML__raw-latex"));
-}
-
-function rawLatexInput(field: MathfieldElement) {
-  return Array.from(
-    field.shadowRoot?.querySelectorAll<HTMLElement>(".ML__raw-latex") ?? [],
-  )
-    .filter((node) => !node.classList.contains("ML__suggestion"))
-    .map((node) => node.textContent ?? "")
-    .join("");
-}
 
 const FOCUSABLE_CONTROL_SELECTOR = [
   "a[href]",
@@ -1973,8 +1961,10 @@ export function FormulaField(props: FormulaFieldProps) {
         });
         const restored = clampSelection(before.selection, field.lastOffset);
         field.selection = restored;
+        // (setting the position collapses a selection: only a caret is placed that way. The selection the
+        // composition replaced was lost, the caret left at its end, 2026-11-26)
         const restoredRange = restored.ranges.at(-1);
-        if (restoredRange) field.position = restoredRange[1];
+        if (restoredRange && restoredRange[0] === restoredRange[1]) field.position = restoredRange[1];
         field.resetUndo();
         lastSnapshotRef.current = captureFieldSnapshot(field);
         compositionStartRef.current = null;
@@ -2230,8 +2220,10 @@ export function FormulaField(props: FormulaFieldProps) {
 
       event.preventDefault();
       event.stopPropagation();
+      // (Shift extends the selection the field already has)
+      const extend = event.shiftKey && field.hasFocus();
       field.focus();
-      placeCaretAtPoint(field, event.clientX, event.clientY);
+      placeCaretAtPoint(field, event.clientX, event.clientY, extend);
       field.shadowRoot
         ?.querySelector<HTMLElement>('[part="keyboard-sink"]')
         ?.focus({ preventScroll: true });
@@ -4846,7 +4838,7 @@ export const MathEditor = forwardRef<MathEditorHandle, Props>(
       }
 
       const rawLatexInputActive = hasRawLatexInput(field);
-      if (!rawLatexInputActive && isGreekLetterHotkeyPrefix(event)) {
+      if (symbolShortcutAvailable(field) && isGreekLetterHotkeyPrefix(event)) {
         event.preventDefault();
         event.stopImmediatePropagation();
         greekLetterHotkeyLineIdRef.current = lineId;

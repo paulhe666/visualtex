@@ -45,12 +45,8 @@ await withBrowserTest(async ({ baseUrl, send, evaluate }) => {
       field.setValue(slash + 'vec{' + slash + 'placeholder{}}', { selectionMode: 'placeholder' });
       field.visualTexInsertToolbarTemplate('v', { selectionMode: 'after' });
       const accent = { latex: field.value, exited: field.position === field.lastOffset };
-      field.setValue(slash + 'begin{cases}x&y' + slash + 'end{cases}');
-      const x = Array.from({ length: field.lastOffset + 1 }, (_, i) => i)
-        .find(i => field.getElementInfo(i)?.latex === 'x');
-      field.position = x;
-      const environment = field.visualTexParentEnvironment;
-      return { keyboard, toolbar, reentered, disabled, accent, environment };
+      // (the field's visualTexParentEnvironment, checked here before, was removed with the old editor shell, 27a6d922)
+      return { keyboard, toolbar, reentered, disabled, accent };
     } finally { field.remove(); }
   })()`);
   assert.deepEqual(native, {
@@ -59,7 +55,6 @@ await withBrowserTest(async ({ baseUrl, send, evaluate }) => {
     reentered: { latex: 'x^{\\alpha b}', stayed: true },
     disabled: true,
     accent: { latex: '\\vec{v}', exited: true },
-    environment: 'cases',
   });
 
   const transaction = await evaluate(`(async () => {

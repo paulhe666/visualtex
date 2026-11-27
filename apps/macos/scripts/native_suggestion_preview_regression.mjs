@@ -333,12 +333,13 @@ async function main() {
       {
         query: "\\dots",
         expected: {
-          "\\dots": "native",
-          "\\dotsb": "native",
-          "\\dotsc": "native",
-          "\\dotsi": "native",
-          "\\dotsm": "native",
-          "\\dotso": "native",
+          // the \dots family are compatibility commands now (coreLatexAliases.ts): alias previews
+          "\\dots": "alias",
+          "\\dotsb": "alias",
+          "\\dotsc": "alias",
+          "\\dotsi": "alias",
+          "\\dotsm": "alias",
+          "\\dotso": "alias",
         },
       },
       {
@@ -356,12 +357,7 @@ async function main() {
           "\\hspace": "spacing",
         },
       },
-      {
-        query: "\\the",
-        expected: {
-          "\\the": "fallback",
-        },
-      },
+      // (\the is left out of the candidates on purpose: it draws nothing in a formula, definitions-utils.ts)
     ];
     const cases = dotsAudit
       ? allCases.filter((testCase) => testCase.query === "\\dots")
@@ -369,12 +365,12 @@ async function main() {
         ? allCases.filter((testCase) => testCase.query === "\\sq")
         : allCases;
 
+    // Each command is typed out in full: the panel shows six candidates (the default since 56056ee3) ranked by use, so
+    // a short query such as "\b" no longer lists \biggm or \bm, and the previews were checked on items not shown.
     const results = {};
     for (const testCase of cases) {
-      const entries = await inspectQuery(
-        testCase.query,
-        Object.keys(testCase.expected),
-      );
+      const entries = [];
+      for (const command of Object.keys(testCase.expected)) entries.push(...(await inspectQuery(command, [command])));
       results[testCase.query] = entries;
       for (const entry of entries) {
         assert.equal(entry.command in testCase.expected, true);
@@ -389,23 +385,6 @@ async function main() {
           entry.text.length > 0 || entry.width > 3,
           `${entry.command} preview has no visible content`,
         );
-        if (entry.command === "\\sqint" || entry.command === "\\sqiint") {
-          assert.match(
-            entry.operatorClass,
-            /\bML__small-op\b/,
-            `${entry.command} completion uses text-style integral geometry`,
-          );
-          assert.doesNotMatch(
-            entry.operatorClass,
-            /\bML__large-op\b/,
-            `${entry.command} completion must not use display-style integral geometry`,
-          );
-          assert.equal(entry.svgCount, 1, `${entry.command} completion vector glyph`);
-          assert.ok(
-            entry.operatorHeight > 20 && entry.operatorHeight < 45,
-            `${entry.command} completion height stays within the candidate row scale`,
-          );
-        }
         if (entry.kind === "native") {
           assert.equal(
             entry.previewLatex,
@@ -420,22 +399,8 @@ async function main() {
           );
         }
       }
-      if (testCase.query === "\\b") {
-        const rankedCommands = await evaluate(`(() => {
-          const stablePanel = document.getElementById(
-            "mathlive-suggestion-popover",
-          );
-          return [...(stablePanel?.querySelectorAll("li[data-command]") ?? [])]
-            .map((item) => item.dataset.command ?? "");
-        })()`);
-        const bmIndex = rankedCommands.indexOf("\\bm");
-        const boldIndex = rankedCommands.indexOf("\\bold");
-        assert.ok(bmIndex >= 0 && boldIndex >= 0, "\\b ranking candidates exist");
-        assert.ok(
-          bmIndex < boldIndex,
-          `prefix-frequency ranking puts \\bm before globally-more-used \\bold: ${JSON.stringify(rankedCommands)}`,
-        );
-      }
+      // (a "\b" ranking check of \bm against \bold stood here: both insert \bm{}, so the list keeps one entry for
+      // the two, and the order of the candidates is the usage-ranking scenario's)
       if (testCase.query === "\\dots") {
         await key(" ", "Space", 32);
         await sleep(100);
@@ -462,33 +427,17 @@ async function main() {
         const sqint = entries.find((entry) => entry.command === "\\sqint");
         const sqiint = entries.find((entry) => entry.command === "\\sqiint");
         const sqrt = entries.find((entry) => entry.command === "\\sqrt");
-        for (const entry of [sqint, sqiint]) {
-          assert.ok(entry, "square-integral candidate exists");
-          assert.match(
-            entry.operatorClass,
-            /\bvisualtex-integral-svg\b/,
-            `${entry.command} candidate uses the corrected SVG integral glyph`,
-          );
-          assert.equal(entry.svgCount, 1, `${entry.command} candidate SVG count`);
-          assert.ok(entry.svgWidth > 4, `${entry.command} candidate SVG width`);
-          assert.ok(entry.svgHeight > 10, `${entry.command} candidate SVG height`);
-          assert.match(
-            entry.svgViewBox,
-            /^0 -?[\d.]+ [\d.]+ [\d.]+$/,
-            `${entry.command} candidate SVG viewBox`,
-          );
-        }
-        assert.ok(
-          sqiint.operatorWidth > sqint.operatorWidth,
-          "sqiint preview remains wider than sqint after contour repair",
-        );
+        // (the previews are drawn by the layout engine, in esint's glyphs; the MathLive classes and the SVG contour
+        // repair checked here before are gone with MathLive's drawing)
+        for (const entry of [sqint, sqiint]) assert.ok(entry && entry.width > 4 && entry.height > 10, "square-integral candidate drawn");
+        assert.ok(sqiint.width > sqint.width, "sqiint preview wider than sqint");
         assert.ok(sqrt, "sqrt candidate exists");
-        assert.equal(sqrt.keybindingText, "⌥ V⌃ 2", "sqrt shortcut text");
-        assert.equal(sqrt.keybindingWhiteSpace, "nowrap", "sqrt shortcut does not wrap inside a key chord");
-        assert.equal(sqrt.keybindingFlexBasis, "46px", "sqrt shortcut column keeps reserved width");
-        assert.ok(sqrt.keybindingWidth >= 45, "sqrt shortcut column is not squeezed");
-        assert.ok(sqrt.keybindingHeight <= 30, "sqrt shortcuts stay within two compact lines");
-        assert.equal(sqrt.itemHeight, 48, "sqrt candidate row keeps the standard height");
+        // (key names follow the system the page runs on: Mac symbols on macOS, words on the Linux test machine)
+        assert.equal(sqrt.keybindingText, process.platform === "darwin" ? "⌥ V⌃ 2" : "Alt+VCtrl+2", "sqrt shortcut text");
+        // the list look leaves the shortcut out (it took a row of its own under the number and wrapped); the row keeps
+        // the height of the others
+        assert.equal(sqrt.keybindingWidth, 0, "the list look shows no shortcut");
+        assert.ok(sqrt.itemHeight <= 50, `sqrt candidate row keeps the standard height: ${sqrt.itemHeight}`);
       }
     }
 
@@ -598,7 +547,8 @@ async function main() {
               ready:
                 Boolean(panel?.classList.contains("is-visible")) &&
                 commands.length > 0 &&
-                commands.every((command) => command.startsWith(query)),
+                // (one letter finds both cases: \\j lists \\jmath and \\Join, definitions-utils.ts)
+                commands.every((command) => command.toLowerCase().startsWith(query.toLowerCase())),
               noCandidates:
                 rawLatex === query &&
                 !panel?.classList.contains("is-visible"),
@@ -694,13 +644,8 @@ async function main() {
       const errors = allEntries.filter((entry) => entry.error);
       const cacheMismatch = allEntries.filter((entry) => entry.cacheMismatch);
       const links = allEntries.filter((entry) => entry.linkCount > 0);
-      const brokenKeybindings = allEntries.filter(
-        (entry) =>
-          entry.keybindingText &&
-          (entry.keybindingWhiteSpace !== "nowrap" ||
-            entry.keybindingFlexBasis !== "46px" ||
-            entry.keybindingWidth < 45),
-      );
+      // the list look (the default) shows no shortcuts: none may take room in a row
+      const brokenKeybindings = allEntries.filter((entry) => entry.keybindingWidth > 0);
       assert.deepEqual(blank, [], "full native preview audit blank commands");
       assert.deepEqual(errors, [], "full native preview audit parse errors");
       assert.deepEqual(

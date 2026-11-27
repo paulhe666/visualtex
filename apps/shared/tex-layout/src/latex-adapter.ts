@@ -309,6 +309,8 @@ interface Ctx {
   boldmath?: boolean;
   /** inside bbm.sty's \mathbbm: its \mathbb is the outline alphabet (FAM.bbm) */
   bbm?: boolean;
+  /** an atom whose scripts its caller attaches: the last atom of a math alphabet run (styledRun) */
+  scriptsOutside?: AtomLike;
 }
 
 const BASE_CTX: Ctx = { fam: -1, bold: false, operator: false, display: false };
@@ -1037,6 +1039,13 @@ export class LatexAdapter {
     else if (alphabet) inner = { ...inner, fam: ALPHABET_ROLE[alphabet] ? this.role[ALPHABET_ROLE[alphabet]] ?? -1 : -1 };
     if (bold === "\\mathbf") inner = { ...inner, fam: this.role.bf };
     else if (bold === "\\bm") inner = { ...inner, bold: true };
+    // The serializer writes the scripts of an alphabet run's last atom after the command (\mathcal{H}_{12}, not
+    // \mathcal{H_{12}}): they attach to the group in the surrounding fonts, so the digits of H_{12} stay digits
+    // (\mathcal{1} is cmsy's infinity). Scripts of earlier atoms stay inside, as written. \mathbf and \bm keep
+    // all scripts inside (the serializer writes \mathbf{R^0}).
+    const last = run[run.length - 1];
+    const outside = !!alphabet && (last.branch("superscript") !== undefined || last.branch("subscript") !== undefined);
+    if (outside) inner = { ...inner, scriptsOutside: last };
     const items: MItem[] = [];
     for (const a of run) this.atom(a, inner, items);
     // bm.sty sets each symbol of \bm{...} in its bold font with its own math
@@ -1048,13 +1057,15 @@ export class LatexAdapter {
       return;
     }
     out.push(this.groupNoad(items, runTag(run)));
+    // (inside \bm{...} the serializer writes \bm{\mathcal{H}_{1}}: the scripts are bold still)
+    if (outside) this.attachScripts(out, last, bold === "\\bm" ? { ...ctx, bold: true } : ctx, last.type === "subsup");
   }
 
   // ---------------------------------------------------------------- atoms --
   /** Convert one atom, appending to `out` (scripts attach TeX-style). */
   private atom(a: AtomLike, ctx: Ctx, out: MItem[]): void {
     if (this.commandAtom(a, ctx, out)) {
-      if (a.branch("superscript") !== undefined || a.branch("subscript") !== undefined) this.attachScripts(out, a, ctx, false);
+      if (this.ownScripts(a, ctx)) this.attachScripts(out, a, ctx, false);
       return;
     }
     switch (a.type) {
@@ -1077,7 +1088,7 @@ export class LatexAdapter {
         out.push(...this.list(a.branch("body"), ctx));
         break;
       case "subsup":
-        this.attachScripts(out, a, ctx, true);
+        if (ctx.scriptsOutside !== a) this.attachScripts(out, a, ctx, true);
         return;
       case "group":
         if (ctx.bold && !ctx.boldmath) out.push(this.bmBox(a, ctx, (c) => [this.groupNoad(this.list(a.branch("body"), c), a)]));
@@ -1161,7 +1172,12 @@ export class LatexAdapter {
         break;
     }
     // Scripts carried by the atom itself (operators, groups, ...)
-    if (a.branch("superscript") !== undefined || a.branch("subscript") !== undefined) this.attachScripts(out, a, ctx, false);
+    if (this.ownScripts(a, ctx)) this.attachScripts(out, a, ctx, false);
+  }
+
+  /** The atom has scripts and attaches them itself (not left to a math alphabet group, see styledRun). */
+  private ownScripts(a: AtomLike, ctx: Ctx): boolean {
+    return ctx.scriptsOutside !== a && (a.branch("superscript") !== undefined || a.branch("subscript") !== undefined);
   }
 
   /** tex.web 1176: attach scripts to the last noad or a new empty one. */

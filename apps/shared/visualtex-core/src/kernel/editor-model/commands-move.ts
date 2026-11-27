@@ -321,12 +321,19 @@ export function leapTo(model: _Model, target: Atom | number): boolean {
   return true;
 }
 
+// Function names (\sin, \log, \ln ...) put their scripts beside them like
+// a letter does, so sin^2x is \sin^2 x: only operators with real limits
+// (\sum, \int, \lim, \max ...) keep multi-character scripts.
+function visualTexIsAdjacentFunction(atom: Atom): boolean {
+  return atom.isFunction && atom.subsupPlacement === "adjacent";
+}
+
 export function visualTexIsBoundedOperatorParent(parent: Atom | undefined): boolean {
   if (!parent) return false;
-  if (parent.type === "mop" || parent.type === "operator" || parent.type === "extensible-symbol") return true;
+  if (parent.type === "mop" || parent.type === "operator" || parent.type === "extensible-symbol") return !visualTexIsAdjacentFunction(parent);
   if (parent.type !== "subsup") return false;
   const base = parent.leftSibling;
-  return Boolean(base && (base.type === "error" || base.type === "mop" || base.type === "operator" || base.type === "extensible-symbol"));
+  return Boolean(base && (base.type === "error" || base.type === "mop" || base.type === "operator" || base.type === "extensible-symbol") && !visualTexIsAdjacentFunction(base));
 }
 
 export function visualTexBoundedOperatorBranchPlaceholders(

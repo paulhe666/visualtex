@@ -65,7 +65,7 @@ import {
   getDefaultKeyboardLayout,
 } from '../editor/keyboard-layout';
 
-import { onInput, onKeystroke, visualTexForgetGoneWords } from './keyboard-input';
+import { onInput, onKeystroke, visualTexForgetGoneWords, visualTexMaybeAutoCommitSourceWrapper } from './keyboard-input';
 import { complete } from './autocomplete';
 import {
   requestUpdate,
@@ -119,16 +119,17 @@ import {
 } from '../editor-model/delete';
 import { visualTexEditingCore } from './visualtex-hooks';
 import {
-  visualTexAutoExitAccentAfterDirectInput,
   visualTexAutoExitAfterComposition,
-  visualTexAutoExitScriptAfterDirectInput,
+  visualTexAutoExitAfterSymbol,
   visualTexCaretIsInsideTextRun,
   visualTexFinalizeSourceWrapper,
   visualTexFinalizeSourceWrapperOnCaretExit,
   visualTexJudgeInput,
   visualTexNormalizeTextBoundaryMode,
   visualTexSourceWrapperOwnsAtom,
+  visualTexInsertIntoSourceWrapper,
   visualTexSyncSourceWrapper,
+  visualTexTextModeHeld,
 } from './keyboard-input';
 
 /** A style read and written by property name */
@@ -176,7 +177,7 @@ export class _Mathfield implements Mathfield, KeyboardDelegateInterface {
     typed: string;
   };
   /** VisualTeX: scripts that already auto-exited once (`branch:id`) */
-  visualTexConsumedScriptAutoExitKeys?: Set<string>;
+  visualTexConsumedScriptAutoExitKeys?: WeakSet<Atom>;
 
   // The style used when `styleBias` is set to 'none'
   defaultStyle: Readonly<Style>;
@@ -198,6 +199,8 @@ export class _Mathfield implements Mathfield, KeyboardDelegateInterface {
   // VisualTeX editing state kept on the field
   /** The command being typed in the LaTeX box as a source wrapper (keyboard-input.ts) */
   visualTexSourceWrapper?: any;
+  /** \text typed or picked: text mode held at the end of the run typed after `anchor` (keyboard-input.ts) */
+  visualTexHeldText?: { anchor: any; textStyle: any } | null;
   /** The empty slot a command typed in the LaTeX box is to fill */
   visualTexPendingStructuralCommandSlot?: any;
   visualTexPendingPlaceholderSelection?: any;
@@ -1381,10 +1384,11 @@ If you are using Vue, this may be because you are using the runtime-only build o
       const pos = model.position;
       const cursor = model.at(pos);
       const sibling = model.at(pos + 1);
-      // VisualTeX editing core (text.ts): text only inside a text run
-      const mode = effectiveMode(this.options) === 'math'
+      // VisualTeX editing core (text.ts): text only inside a text run, or at the end of the one typed after \text
+      let mode = effectiveMode(this.options) === 'math'
         ? visualTexEditingCore.caretMode(model, pos)
         : cursor.mode ?? effectiveMode(this.options);
+      if (mode === 'math' && visualTexTextModeHeld(this)) mode = 'text';
       if (
         latexGroup &&
         (pos < model.offsetOf(latexGroup.firstChild) ||
@@ -1632,7 +1636,7 @@ If you are using Vue, this may be because you are using the runtime-only build o
     // "text" merely because the atom to the left is a TextAtom.
     visualTexNormalizeTextBoundaryMode(this);
     this.visualTexCompositionStartedInsideText =
-      this.model.mode === "text" && visualTexCaretIsInsideTextRun(this.model);
+      this.model.mode === "text" && (visualTexCaretIsInsideTextRun(this.model) || visualTexTextModeHeld(this));
     const visualTexSourceWrapper = this.visualTexSourceWrapper;
     this.visualTexCompositionSourceWrapper =
       visualTexSourceWrapper && visualTexSourceWrapperOwnsAtom(visualTexSourceWrapper, this.model.at(this.model.position))
@@ -1678,25 +1682,43 @@ If you are using Vue, this may be because you are using the runtime-only build o
       requestUpdate(this);
     } else {
       this.visualTexCompositionCommit = true;
+      // the composition went into a source wrapper's source (\mathcal{...})
+      let visualTexComposedIntoSourceWrapper = false;
       try {
         const visualTexChineseComposition =
           /^[\u3400-\u9fff\uf900-\ufaff，。；：！？、（）【】《》“”‘’\s]+$/.test(composition);
-        // the Space that picked a candidate is not part of the text
+        // the Space that picked a candidate is not part of the text (a Chinese one, or Latin letters: Pinyin's "H"
+        // picked with Space committed "H " and wrote \mathcal{H}\ , 2026-11-26)
         const visualTexCommittedComposition =
-          visualTexChineseComposition && /[^\s]/.test(composition)
+          /[^\s]/.test(composition)
             ? composition.replace(/\s+$/u, "")
             : composition;
         const visualTexSourceWrapper = this.visualTexCompositionSourceWrapper;
         const visualTexSourceAfter = this.visualTexCompositionSourceAfter;
-        if (
+        const visualTexInSourceWrapper =
           visualTexSourceWrapper &&
           this.visualTexSourceWrapper === visualTexSourceWrapper &&
-          visualTexSourceWrapperOwnsAtom(visualTexSourceWrapper, visualTexSourceAfter)
-        ) {
+          visualTexSourceWrapperOwnsAtom(visualTexSourceWrapper, visualTexSourceAfter);
+        if (visualTexInSourceWrapper && visualTexChineseComposition) {
+          // Chinese text in a font or accent wrapper (\mathcal{...}): the wrapper's source is ASCII LaTeX, which kept
+          // nothing of it (\mathcal{\text{}}, the wrapper left open, 2026-11-26). The wrapper ends (an empty one goes)
+          // and the text follows it as Chinese text does elsewhere in a formula.
+          this.model.position = this.model.offsetOf(visualTexSourceAfter);
+          visualTexFinalizeSourceWrapper(this, { preserveSelection: false, notify: false });
+          this.model.mode = "math";
+        }
+        // a symbol an input method gives (α, ∞) is not ASCII: its LaTeX goes into the wrapper's source, as from the
+        // toolbar (the source kept nothing of it)
+        const visualTexSymbolLatex = visualTexInSourceWrapper && !visualTexChineseComposition &&
+          /[^\x00-\x7f]/.test(visualTexCommittedComposition)
+          ? Atom.serialize(parseLatex(visualTexCommittedComposition, { context: this.context }), { defaultMode: "math" })
+          : "";
+        if (visualTexSymbolLatex) {
+          this.model.position = this.model.offsetOf(visualTexSourceAfter);
+          visualTexInsertIntoSourceWrapper(this, visualTexSymbolLatex);
+        } else if (visualTexInSourceWrapper && !visualTexChineseComposition) {
           // typed inside a source wrapper: the text joins its source
-          const visualTexSourceComposition = visualTexChineseComposition
-            ? "\\text{" + visualTexCommittedComposition + "}"
-            : visualTexCommittedComposition;
+          const visualTexSourceComposition = visualTexCommittedComposition;
           this.model.position = this.model.offsetOf(visualTexSourceAfter);
           ModeEditor.insert(this.model, visualTexSourceComposition, {
             mode: "latex",
@@ -1705,6 +1727,7 @@ If you are using Vue, this may be because you are using the runtime-only build o
           });
           this.model.mode = "latex";
           visualTexSyncSourceWrapper(this);
+          visualTexComposedIntoSourceWrapper = true;
           this.snapshot("insert-composition");
           requestUpdate(this);
         } else if (visualTexChineseComposition) {
@@ -1734,22 +1757,19 @@ If you are using Vue, this may be because you are using the runtime-only build o
           this.snapshot("insert-composition");
           requestUpdate(this);
         } else {
-          onInput(this, composition, { simulateKeystroke: true });
+          onInput(this, visualTexCommittedComposition, { simulateKeystroke: true });
           if (!this.visualTexCompositionStartedInsideText)
             visualTexNormalizeTextBoundaryMode(this, true);
         }
       } finally {
         this.visualTexCompositionCommit = false;
       }
-      const visualTexCompositionAtom = this.model.at(this.model.position);
-      if (!visualTexAutoExitAccentAfterDirectInput(
-            this,
-            visualTexCompositionAtom
-          ) &&
-          !visualTexAutoExitScriptAfterDirectInput(
-            this,
-            visualTexCompositionAtom
-          ))
+      // A letter an input method committed in a wrapper ends it as a typed one does (one character, the setting on):
+      // the insert above skipped that while the composition was committed, so the wrapper stayed open and what was
+      // typed next went into its source (Pinyin's Space after \mathcal{H}: \mathcal{H+\mathcH_123}, 2026-11-26).
+      // (the commit leaves the script or slot the wrapper was in itself)
+      if (visualTexComposedIntoSourceWrapper && visualTexMaybeAutoCommitSourceWrapper(this)) requestUpdate(this);
+      else if (!visualTexAutoExitAfterSymbol(this, this.model.at(this.model.position)))
         visualTexAutoExitAfterComposition(
           this,
           this.visualTexCompositionStructuralSlot

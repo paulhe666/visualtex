@@ -2466,6 +2466,13 @@ export function FormulaToolbar({
         layout === "horizontal" ? horizontalRowCount : undefined
       }
       aria-label={isEn ? "Formula toolbar" : "公式工具栏"}
+      // A tile that inserts keeps the keyboard in the formula: the click took it, and the formula's blur finished what
+      // was open at the caret (an empty \hat{} box was removed, and the tile's symbol went in without the accent,
+      // 2026-11-26). In edit mode the tiles take the keyboard (Alt+arrows, Delete).
+      onMouseDown={(event) => {
+        if (!editing && (event.target as HTMLElement).closest("[data-command-id], .template-button, .formula-tile-button"))
+          event.preventDefault();
+      }}
     >
       {!fixedView && <header className="formula-toolbar-header">
         <div

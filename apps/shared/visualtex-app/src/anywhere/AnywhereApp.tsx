@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { formatFormulaLinesUniversal } from "../clipboard/LatexCopyService";
 import { MathEditor, type MathEditorHandle, type MathEditorInsertionTarget } from "../editor/MathEditor";
+import { hasRawLatexInput } from "../editor/rawLatexInput";
 import {
   editingModelOf,
   redrawOpenFormulas,
@@ -604,11 +605,6 @@ function hideSuggestions() {
   const popover = document.getElementById("mathlive-suggestion-popover");
   popover?.classList.remove("is-visible");
   popover?.setAttribute("aria-hidden", "true");
-}
-
-/** A command is being typed in the LaTeX box: Enter completes it. */
-function hasRawLatexInput(field: HTMLElement) {
-  return Boolean(field.shadowRoot?.querySelector(".ML__raw-latex"));
 }
 
 /** Nothing typed yet, a half-typed command included (the editor's row only

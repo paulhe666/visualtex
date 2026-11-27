@@ -957,13 +957,16 @@ async function main() {
           offset,
           info: field.getElementInfo(offset),
         }));
-        const previous = entries.slice(0, targetOffset).reverse().find(({ info }) => info?.bounds)?.info.bounds;
+        // the right edge of everything before the gap: the last atom's box is not it when an earlier one reaches further
+        // (A_{m}^{n}: the subscript m ends right of the superscript n, and the old midpoint fell inside m)
+        const before = entries.slice(0, targetOffset + 1).filter(({ info }) => info?.bounds).map(({ info }) => info.bounds.right);
+        const previousRight = before.length ? Math.max(...before) : null;
         const next = entries.slice(targetOffset + 1).find(({ info }) => info?.depth === 0 && info.bounds)?.info.bounds;
         const fieldRect = field.getBoundingClientRect();
         return {
           targetOffset,
           point: {
-            x: previous && next ? (previous.right + next.left) / 2 : -1,
+            x: previousRight !== null && next ? (previousRight + next.left) / 2 : -1,
             y: (fieldRect.top + fieldRect.bottom) / 2,
           },
         };

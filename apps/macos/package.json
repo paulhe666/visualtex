@@ -64,7 +64,6 @@
     "test:macos-offline-office:full": "node scripts/run_macos_offline_acceptance.mjs",
     "test:markdown-export": "tsx --import ../shared/visualtex-app/testing/node-loader.mjs ../shared/visualtex-app/tests/markdown_export_smoke.mjs",
     "test:math-variant-compatibility": "tsx --import ../shared/visualtex-app/testing/node-loader.mjs --import ../shared/visualtex-app/testing/kernel-node.mts ../shared/visualtex-app/tests/math_variant_compatibility_regression.mts",
-    "test:mathlive-integrals": "npm run build:desktop && node scripts/mathlive_integral_regression.mjs",
     "test:mathlive-runtime-safety": "npm run build:desktop && npm run test:mathlive-runtime-safety:run",
     "test:mathlive-runtime-safety:run": "tsx --import ../shared/visualtex-app/testing/node-loader.mjs ../shared/visualtex-app/tests/mathlive_source_safety_regression.mts && tsx --import ../shared/visualtex-app/testing/node-loader.mjs ../shared/visualtex-app/tests/editor_crash_recovery_regression.mts && node ../shared/visualtex-app/tests/mathlive_runtime_safety_browser_regression.mjs",
     "test:native-suggestion-previews": "npm run build:desktop && node scripts/native_suggestion_preview_regression.mjs --audit",

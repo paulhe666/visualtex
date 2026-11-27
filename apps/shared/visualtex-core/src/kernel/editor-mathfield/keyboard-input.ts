@@ -43,12 +43,7 @@ import {
 } from '../latex-commands/definitions-utils';
 import { parseLatex } from '../core/parser';
 import { hideSuggestionPopover } from '../editor/suggestion-popover';
-import {
-  leapTo,
-  leapTarget,
-  visualTexIsBoundedOperatorParent,
-  visualTexBoundedOperatorBranchPlaceholders,
-} from '../editor-model/commands-move';
+import { visualTexIsBoundedOperatorParent } from '../editor-model/commands-move';
 import {
   applyInputJudgment as visualTexApplyInputJudgment,
   escapeWordAtEnd as visualTexEscapeWordAtEnd,
@@ -66,12 +61,51 @@ import {
   type VisualTexStructuralSlot,
 } from '../editor-model/delete';
 import { getLatexGroup } from './mode-editor-latex';
-import { visualTexLiveStructuralSlot } from '../editor-model/delete';
+import { visualTexLiveStructuralSlot, visualTexSameStructuralBranch } from '../editor-model/delete';
 
 // src/editor-mathfield/keyboard-input.ts
 export function visualTexCaretIsInsideTextRun(model: _Model): boolean {
   // VisualTeX editing core (text.ts): between two characters of one run
   return model.selectionIsCollapsed && visualTexEditingCore.inTextRun(model, model.position);
+}
+/**
+ * Text commands (\text, \textbf, ...) picked or typed: an explicit switch to text, which holds until the caret moves
+ * (docs/editing-core/DESIGN.md §6.6). The command was inserted bare, with nothing in it, and what was typed next went
+ * into the formula as math (2026-11-26).
+ */
+export const VISUALTEX_TEXT_MODE_COMMANDS: Record<string, Style> = {
+  "\\text": {},
+  "\\textrm": {},
+  "\\textnormal": {},
+  "\\textup": {},
+  "\\mbox": {},
+  "\\textbf": { fontSeries: "b" },
+  "\\textit": { fontShape: "it" },
+  "\\textsf": { fontFamily: "sans-serif" },
+  "\\texttt": { fontFamily: "monospace" },
+};
+export function visualTexHoldTextMode(mathfield: _Mathfield, command: string): boolean {
+  const style = VISUALTEX_TEXT_MODE_COMMANDS[command];
+  if (!style) return false;
+  const { model } = mathfield;
+  if (!model.selectionIsCollapsed) model.collapseSelection("forward");
+  mathfield.switchMode("text");
+  // (the style is kept here: the command that ran this clears the field's style for the next input)
+  mathfield.visualTexHeldText = { anchor: model.at(model.position), textStyle: style };
+  return true;
+}
+/** Whether held text mode still holds: the caret is where the switch was, or at the end of the run typed there. */
+export function visualTexTextModeHeld(mathfield: _Mathfield): boolean {
+  const held = mathfield.visualTexHeldText;
+  if (!held) return false;
+  const { model } = mathfield;
+  const at = model.selectionIsCollapsed ? model.at(model.position) : undefined;
+  // (at the switch, or at the end of the run typed there; not at its start once there is one: Home went back there)
+  let atom = at?.rightSibling?.mode === "text" ? undefined : at;
+  while (atom && atom !== held.anchor && atom.mode === "text") atom = atom.leftSibling;
+  if (atom && atom === held.anchor) return true;
+  mathfield.visualTexHeldText = null;
+  return false;
 }
 export function visualTexNormalizeTextBoundaryMode(mathfield: _Mathfield, forceMath = false): boolean {
   const { model } = mathfield;
@@ -79,7 +113,8 @@ export function visualTexNormalizeTextBoundaryMode(mathfield: _Mathfield, forceM
   // MathLive stores a caret at the offset of the atom to its left. A caret is
   // genuinely inside prose only when both sides belong to the same text run.
   // Every other text-adjacent position is a math boundary in VisualTeX.
-  if (!forceMath && visualTexCaretIsInsideTextRun(model)) return false;
+  if (forceMath) mathfield.visualTexHeldText = null;
+  if (!forceMath && (visualTexCaretIsInsideTextRun(model) || visualTexTextModeHeld(mathfield))) return false;
   model.mode = "math";
   return true;
 }
@@ -117,6 +152,15 @@ export function onKeystroke(
   const { model } = mathfield;
   visualTexNormalizeTextBoundaryMode(mathfield);
   let keystroke = keyboardEventToString(evt);
+  // Right or Tab at the end of the held text run: back to math where the caret is
+  if ((keystroke === "[ArrowRight]" || keystroke === "[Tab]") && model.mode === "text" &&
+      visualTexTextModeHeld(mathfield) && model.at(model.position)?.rightSibling?.mode !== "text") {
+    mathfield.visualTexHeldText = null;
+    model.mode = "math";
+    if (evt.preventDefault) { evt.preventDefault(); evt.stopPropagation(); }
+    requestUpdate(mathfield);
+    return false;
+  }
   if (keystroke === "[Tab]" && model.mode === "latex")
     keystroke = mathfield.visualTexSourceWrapper && !visualTexCandidatePanelOpen(mathfield) ? "[Enter]" : "[Space]";
   if (evt.isTrusted) {
@@ -644,7 +688,12 @@ export function onInput(
       }
     }
   } else if (model.mode === "text") {
-    const style = { ...getSelectionStyle(model), ...mathfield.defaultStyle };
+    // VisualTeX: text after a math atom does not take its style (a variant, italic); the run a text command started
+    // takes the command's style (\textbf)
+    const heldStyle = visualTexTextModeHeld(mathfield) ? mathfield.visualTexHeldText!.textStyle : {};
+    const left = model.at(model.position);
+    const inherited = model.selectionIsCollapsed && left?.mode !== "text" ? {} : getSelectionStyle(model);
+    const style = { ...inherited, ...heldStyle, ...mathfield.defaultStyle };
     for (const c of graphemes)
       ModeEditor.insert(model, c, { style, insertionMode: "replaceSelection" });
     mathfield.snapshot("insert-text");
@@ -1243,6 +1292,37 @@ export function visualTexFinalizeSourceWrapperOnCaretExit(mathfield: _Mathfield)
       visualTexSourceWrapperCaretIsInside(mathfield, state)) return false;
   return visualTexFinalizeSourceWrapper(mathfield, { preserveSelection: true, notify: false });
 }
+/**
+ * A symbol put in whole while a source wrapper is open (a toolbar tile, the Greek hotkey, an input method's α): its
+ * LaTeX joins the wrapper's source, and a source that is then one symbol finishes the wrapper as a typed character does
+ * (then the step after every insert). Those paths went past the wrapper: the toolbar's α replaced \hat{} (the accent
+ * was lost), the hotkey was not taken, an input method's α was dropped (the source is ASCII LaTeX) (2026-11-26).
+ * False: no wrapper open at the caret, or not one symbol (a template with slots).
+ */
+export function visualTexInsertIntoSourceWrapper(mathfield: _Mathfield, latex: string): boolean {
+  const state = mathfield.visualTexSourceWrapper;
+  if (!state || !visualTexSourceWrapperCaretIsInside(mathfield, state)) return false;
+  const source = latex.trim();
+  if (!source || source.includes("\\placeholder") || !(Array.from(source).length === 1 || visualTexSourceWrapperSimpleCommand(mathfield, source)))
+    return false;
+  const model = mathfield.model;
+  if (!model.selectionIsCollapsed) model.collapseSelection("forward");
+  const saved = model.silenceNotifications;
+  model.silenceNotifications = true;
+  ModeEditor.insert(model, source, { mode: "latex", insertionMode: "replaceSelection", selectionMode: "after" });
+  model.silenceNotifications = saved;
+  model.mode = "latex";
+  visualTexSyncSourceWrapper(mathfield);
+  const content = visualTexSourceWrapperContent(state) ?? "";
+  const whole = Array.from(content).length === 1 || visualTexSourceWrapperSimpleCommand(mathfield, content);
+  if (visualTexSourceWrapperAutoExitEnabled(mathfield, state) && whole &&
+      visualTexCommitSourceWrapper(mathfield, { requireComplete: true, notify: false }) && !state.structuralSlot)
+    visualTexAutoExitAfterSymbol(mathfield, model.at(model.position));
+  mathfield.snapshot("insert-source-wrapper");
+  model.contentDidChange({ data: source, inputType: "insertText" });
+  requestUpdate(mathfield);
+  return true;
+}
 export function visualTexMaybeAutoCommitSourceWrapper(mathfield: _Mathfield): boolean {
   const state = mathfield.visualTexSourceWrapper;
   if (!state || mathfield.visualTexCompositionCommit || !visualTexSourceWrapperCaretIsInside(mathfield, state)) return false;
@@ -1250,7 +1330,11 @@ export function visualTexMaybeAutoCommitSourceWrapper(mathfield: _Mathfield): bo
   const content = visualTexSourceWrapperContent(state);
   visualTexSyncSourceWrapper(mathfield);
   if (content == null || Array.from(content).length !== 1 || content === "\\") return false;
-  return visualTexCommitSourceWrapper(mathfield, { requireComplete: true, notify: false });
+  if (!visualTexCommitSourceWrapper(mathfield, { requireComplete: true, notify: false })) return false;
+  // \mathcal{H} is one symbol: the script it went into is left as after a typed letter (a wrapper typed into a
+  // placeholder was left by the commit already). It stayed open: U_{\mathcal{H}12} (2026-11-26).
+  if (!state.structuralSlot) visualTexAutoExitAfterSymbol(mathfield, mathfield.model.at(mathfield.model.position));
+  return true;
 }
 export function visualTexAcceptSourceWrapperCompletion(mathfield: _Mathfield): boolean {
   const state = mathfield.visualTexSourceWrapper;
@@ -1288,6 +1372,17 @@ export function visualTexAcceptSourceWrapperCompletion(mathfield: _Mathfield): b
   requestUpdate(mathfield);
   return true;
 }
+/**
+ * One symbol went in whole (a typed character, a command's symbol, a finished \mathcal{H}): the accent and then the
+ * script it is in are left, as the settings say ("after one character or toolbar symbol").
+ */
+export function visualTexAutoExitAfterSymbol(mathfield: _Mathfield, atom: Atom | undefined): boolean {
+  if (visualTexAutoExitAccentAfterDirectInput(mathfield, atom)) {
+    visualTexAutoExitScriptAfterDirectInput(mathfield, mathfield.model.at(mathfield.model.position));
+    return true;
+  }
+  return visualTexAutoExitScriptAfterDirectInput(mathfield, atom);
+}
 export function visualTexAutoExitAccentAfterDirectInput(mathfield: _Mathfield, atom: Atom | undefined): boolean {
   if (mathfield.visualTexCompositionCommit) return false;
   if ((mathfield.host == null ? void 0 : mathfield.host.dataset.visualtexAutoExitAccent) !== "true") return false;
@@ -1318,50 +1413,26 @@ export function visualTexAutoExitAccentAfterDirectInput(mathfield: _Mathfield, a
   }
   return false;
 }
+/**
+ * A composition or a finished \mathcal{} box filled an empty slot: the same step as every other input
+ * (visualTexAutoExitAfterSymbol) for what went into it. This was a copy of that rule with its own cases: in an empty
+ * \sum or \int limit it jumped to the next limit, where a typed, picked or toolbar symbol stays (2026-11-26).
+ */
 export function visualTexAutoExitAfterComposition(
   mathfield: _Mathfield,
   slot: VisualTexStructuralSlot | null | undefined
 ): boolean {
   if (!slot?.parent) return false;
-  const model = mathfield.model;
-  const parent = slot.parent;
-  const branch = slot.branch;
-  if (parent.type === "accent" && branch === "body" &&
-      (mathfield.host == null ? void 0 : mathfield.host.dataset.visualtexAutoExitAccent) === "true" &&
-      visualTexIsAccentSourceCommand(parent.command)) {
-    const previous = model.position;
-    const target = model.offsetOf(parent);
-    if (target >= 0 && target !== previous) {
-      model.position = target;
-      mathfield.stopCoalescingUndo();
-      model.announce("move", previous);
-      return true;
-    }
-  }
-  if (branch !== "superscript" && branch !== "subscript") return false;
-  if (visualTexIsBoundedOperatorParent(parent)) {
-    if (branch === "subscript") {
-      const upper = visualTexBoundedOperatorBranchPlaceholders(model, parent, "superscript");
-      return upper[0] ? leapTo(model, upper[0]) : false;
-    }
-    const operatorOffset = model.offsetOf(parent);
-    const target = leapTarget(model, operatorOffset + 1, "forward");
-    if (target && model.offsetOf(target) > operatorOffset) return leapTo(model, target);
-    return leapTo(model, parent);
-  }
-  const enabled = branch === "superscript"
-    ? (mathfield.host == null ? void 0 : mathfield.host.dataset.visualtexAutoExitSuperscript) === "true"
-    : (mathfield.host == null ? void 0 : mathfield.host.dataset.visualtexAutoExitSubscript) === "true";
-  if (!enabled || !parent.parent) return false;
-  const previous = model.position;
-  const target = model.offsetOf(parent);
-  if (target < 0 || target === previous) return false;
-  model.position = target;
-  mathfield.stopCoalescingUndo();
-  model.announce("move", previous);
-  return true;
+  const atom = mathfield.model.at(mathfield.model.position);
+  if (atom?.parent !== slot.parent || !visualTexSameStructuralBranch(slot.branch, atom.parentBranch)) return false;
+  return visualTexAutoExitAfterSymbol(mathfield, atom);
 }
-export function visualTexScriptAutoExitKey(mathfield: _Mathfield, atom: Atom | undefined): string | null {
+/**
+ * The script a direct input would leave, as the atom that starts its branch (it lives as long as the branch). It was
+ * the branch's id, which the atoms get when drawn: a symbol put in before the formula was drawn again (a toolbar
+ * template right after setValue) found no id, or one a replaced formula had used, and stayed in the script (2026-11-26).
+ */
+export function visualTexScriptAutoExitKey(mathfield: _Mathfield, atom: Atom | undefined): Atom | null {
   const branch = atom?.parentBranch;
   if (branch !== "superscript" && branch !== "subscript") return null;
   const parent = atom?.parent;
@@ -1371,9 +1442,7 @@ export function visualTexScriptAutoExitKey(mathfield: _Mathfield, atom: Atom | u
     ? (mathfield.host == null ? void 0 : mathfield.host.dataset.visualtexAutoExitSuperscript) === "true"
     : (mathfield.host == null ? void 0 : mathfield.host.dataset.visualtexAutoExitSubscript) === "true";
   if (!enabled) return null;
-  const branchAtoms = parent.branch(branch);
-  const branchId = (branchAtoms == null ? void 0 : branchAtoms[0] == null ? void 0 : branchAtoms[0].id) || parent.id;
-  return branchId ? `${branch}:${branchId}` : null;
+  return parent.branch(branch)?.[0] ?? null;
 }
 export function visualTexAutoExitScriptAfterDirectInput(mathfield: _Mathfield, atom: Atom | undefined): boolean {
   if (mathfield.visualTexCompositionCommit) return false;
@@ -1381,7 +1450,7 @@ export function visualTexAutoExitScriptAfterDirectInput(mathfield: _Mathfield, a
   if (!key) return false;
   let consumed = mathfield.visualTexConsumedScriptAutoExitKeys;
   if (!consumed) {
-    consumed = /* @__PURE__ */ new Set();
+    consumed = /* @__PURE__ */ new WeakSet();
     mathfield.visualTexConsumedScriptAutoExitKeys = consumed;
   }
   if (consumed.has(key)) return false;
@@ -1475,8 +1544,7 @@ function insertMathModeChar(mathfield: _Mathfield, c: string): void {
     visualTexInsertedAtom.visualTexStructuralSlot = pendingPlaceholder?.slot || visualTexInheritedStructuralSlot;
   }
   mathfield.snapshot(`insert-${visualTexInsertedAtom.type}`);
-  if (!visualTexAutoExitAccentAfterDirectInput(mathfield, visualTexInsertedAtom))
-    visualTexAutoExitScriptAfterDirectInput(mathfield, visualTexInsertedAtom);
+  visualTexAutoExitAfterSymbol(mathfield, visualTexInsertedAtom);
   if (/\d/.test(c)) {
     const timeoutValue = mathfield.options.inlineShortcutTimeout > 0 ? mathfield.options.inlineShortcutTimeout : 1e3;
     clearTimeout(mathfield.scientificNotationTimer);
@@ -1774,3 +1842,5 @@ visualTexLateFunctions.visualTexSourceWrapperKind = visualTexSourceWrapperKind;
 visualTexLateFunctions.visualTexCanonicalVariantInputCommand = visualTexCanonicalVariantInputCommand;
 visualTexLateFunctions.visualTexStartSourceWrapper = visualTexStartSourceWrapper;
 visualTexLateFunctions.visualTexSyncSourceWrapper = visualTexSyncSourceWrapper;
+visualTexLateFunctions.visualTexAutoExitAfterSymbol = visualTexAutoExitAfterSymbol;
+visualTexLateFunctions.visualTexHoldTextMode = visualTexHoldTextMode;

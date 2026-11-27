@@ -133,11 +133,18 @@ export function editingModelOf(field: HTMLElement): CoreMathfield["model"] | nul
  * for a row) and draw it there: a field that already has the focus is not
  * drawn again by focusing it.
  */
-export function placeCaretAtPoint(field: HTMLElement, clientX: number, clientY: number): boolean {
+export function placeCaretAtPoint(field: HTMLElement, clientX: number, clientY: number, extend = false): boolean {
   const mathfield = (field as unknown as { _mathfield?: CoreMathfield })._mathfield;
   if (!mathfield) return false;
   const stop = visualTexEditingCore.hitTest(mathfield, clientX, clientY);
   if (stop === null) return false;
+  // Shift+click beside the formula extends the selection to that edge, as Shift+click on it does (pointer-input.ts):
+  // it only moved the caret there (2026-11-26)
+  if (extend) {
+    visualTexEditingCore.extendTo(mathfield.model, stop);
+    (field as unknown as { visualTexRender?: () => void }).visualTexRender?.();
+    return true;
+  }
   const drawn = field as unknown as { visualTexGoToStop?: (stop: number) => boolean };
   if (drawn.visualTexGoToStop) return drawn.visualTexGoToStop(stop);
   if (!visualTexEditingCore.goToStop(mathfield.model, stop)) return false;

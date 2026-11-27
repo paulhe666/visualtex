@@ -9,6 +9,7 @@ import { fromJson } from '../core/atom';
 import { Atom } from '../core/atom-class';
 import { ArrayAtom } from '../atoms/array';
 import { LeftRightAtom } from '../atoms/leftright';
+import { PlaceholderAtom } from '../atoms/placeholder';
 
 import { range } from '../editor-model/selection-utils';
 import { _Model } from '../editor-model/model-private';
@@ -468,6 +469,31 @@ export class MathModeEditor extends ModeEditor {
   }
 }
 
+/**
+ * The slots whose empty state shows a marker (docs/editing-core/DESIGN.md §4: fraction, radicand, accent and
+ * over/under bodies): LaTeX read with them empty ("\frac{}{b}", "\sqrt{}" pasted, from OCR or a file) gets the
+ * placeholder a typed template has. The layout engine draws a marker only for a placeholder, so these slots were
+ * invisible and hard to click into (MathLive drew a box for them, 2026-11-26). Saved LaTeX drops placeholders.
+ */
+const VISUALTEX_MARKER_SLOTS: Record<string, readonly string[]> = {
+  genfrac: ['above', 'below'],
+  surd: ['body'],
+  accent: ['body'],
+  overunder: ['body'],
+};
+function visualTexMarkEmptySlots(atoms: readonly Atom[]): void {
+  for (const top of atoms)
+    for (const atom of [top, ...top.children]) {
+      const branches = VISUALTEX_MARKER_SLOTS[atom.type ?? ''];
+      if (!branches) continue;
+      for (const branch of branches) {
+        const items = atom.branch(branch as any);
+        if (!items || items.some((item) => item.type !== 'first')) continue;
+        atom.setChildren([new PlaceholderAtom({ mode: 'math', style: {} })], branch as any);
+      }
+    }
+}
+
 function convertStringToAtoms(
   model: _Model,
   s: string,
@@ -505,6 +531,7 @@ function convertStringToAtoms(
       context: model.mathfield.context,
       args: args,
     });
+    visualTexMarkEmptySlots(result);
 
     // Simplify result.
     if (

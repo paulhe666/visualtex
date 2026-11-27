@@ -10320,6 +10320,12 @@ html body :is(#mathlive-suggestion-popover, #visualtex-native-input-suggestion-p
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* The list has three columns (number, command, picture): a candidate's shortcut, a fourth item, went to a row of its own
+   under the 28 px number column and wrapped there (Alt+V / Ctrl+2), the row twice as tall. The list leaves it out, as
+   the bar and the row do. */
+:root[data-candidate-style="list"] body :is(#mathlive-suggestion-popover, #visualtex-native-input-suggestion-popover) .ML__popover__keybinding {
+  display: none !important;
+}
 :root[data-candidate-style="list"] body :is(#mathlive-suggestion-popover, #visualtex-native-input-suggestion-popover) .ML__popover__command,
 :root[data-candidate-style="list"] body :is(#mathlive-suggestion-popover, #visualtex-native-input-suggestion-popover) li.has-visualtex-command-preview .ML__popover__command {
   min-width: 0 !important;

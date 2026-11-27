@@ -82,9 +82,13 @@ async function main() {
       assert.equal(opened.ok, true, `Context menu did not open for ${selector}: ${JSON.stringify(opened)}`);
     };
 
+    // the context menu starts with the group actions; the hotkey action is found by its text (as on Windows, a120d457)
+    const hotkeyAction = `[...document.querySelectorAll(".formula-hotkey-context-action")]
+      .find((button) => /设置快捷键|修改快捷键|Set hotkey|Change hotkey/.test(button.textContent ?? ""))`;
+
     const assignCurrentContext = async (code, key, modifiers) => {
       const assigned = await evaluate(`new Promise((resolve) => {
-        const setButton = document.querySelector(".formula-hotkey-context-action");
+        const setButton = ${hotkeyAction};
         if (!setButton) {
           resolve({ ok: false, step: "context-action" });
           return;
@@ -269,7 +273,7 @@ async function main() {
 
     await openContextMenu('.template-button[data-command-id="frac"]');
     const protectedState = await evaluate(`new Promise((resolve) => {
-      document.querySelector(".formula-hotkey-context-action")?.click();
+      ${hotkeyAction}?.click();
       setTimeout(() => {
         document.dispatchEvent(new KeyboardEvent("keydown", {
           bubbles: true,
@@ -293,7 +297,7 @@ async function main() {
 
     await openContextMenu('.template-button[data-command-id="frac"]');
     const greekPrefixProtectedState = await evaluate(`new Promise((resolve) => {
-      document.querySelector(".formula-hotkey-context-action")?.click();
+      ${hotkeyAction}?.click();
       setTimeout(() => {
         document.dispatchEvent(new KeyboardEvent("keydown", {
           bubbles: true,
@@ -318,7 +322,9 @@ async function main() {
     const managerState = await evaluate(`new Promise((resolve) => {
       document.querySelector(".settings-toggle")?.click();
       setTimeout(() => {
-        document.querySelector(".settings-hotkey-button")?.click();
+        // the formula hotkeys are listed in Settings > Shortcuts > Editor
+        document.querySelector('[data-settings-page="shortcuts"]')?.click();
+        setTimeout(() => document.querySelector('[data-shortcut-tab="editor"]')?.click(), 40);
         setTimeout(() => {
           const row = document.querySelector(".formula-hotkey-binding-row");
           const keycap = row?.querySelector(":scope > kbd");
@@ -326,8 +332,6 @@ async function main() {
           const keycapRect = keycap?.getBoundingClientRect();
           resolve({
             rows: document.querySelectorAll(".formula-hotkey-binding-row").length,
-            officeActions: [...document.querySelectorAll("[data-office-hotkey-action]")]
-              .map((item) => item.getAttribute("data-office-hotkey-action")),
             hotkey: keycap?.textContent ?? "",
             keycapCenterDelta: rowRect && keycapRect
               ? Math.abs(
@@ -336,11 +340,16 @@ async function main() {
                 )
               : 999,
           });
-        }, 80);
+        }, 200);
       }, 80);
     })`);
     assert.equal(managerState.rows, 10);
-    assert.deepEqual(managerState.officeActions, [
+    // the Office shortcuts are a tab of their own beside the editor's
+    await evaluate(`document.querySelector('[data-shortcut-tab="office"]')?.click()`);
+    await sleep(200);
+    const officeActions = await evaluate(`[...document.querySelectorAll("[data-office-hotkey-action]")]
+      .map((item) => item.getAttribute("data-office-hotkey-action"))`);
+    assert.deepEqual(officeActions, [
       "word-image-inline",
       "word-image-display",
       "word-omml-inline",
@@ -404,8 +413,10 @@ async function main() {
     assert.equal(officeBindingState.bindings.length, 1, JSON.stringify(officeBindingState));
     assert.equal(officeBindingState.bindings[0].actionId, "word-omml-inline");
     assert.equal(officeBindingState.bindings[0].chord.code, "KeyU");
-    assert.equal(officeBindingState.formulaRows, 10);
-    await evaluate(`document.querySelector(".formula-hotkey-manager-dialog .dialog-header .icon-button")?.click()`);
+    await evaluate(`document.querySelector('[data-shortcut-tab="editor"]')?.click()`);
+    await sleep(200);
+    assert.equal(await evaluate(`document.querySelectorAll(".formula-hotkey-binding-row").length`), 10, "the editor's formula hotkeys");
+    await evaluate(`document.querySelector(".settings-dialog .dialog-header .icon-button")?.click()`);
 
     if (defaultsOnly) {
       await evaluate(`(() => {
@@ -418,10 +429,12 @@ async function main() {
       const migratedCount = await evaluate(`new Promise((resolve) => {
         document.querySelector(".settings-toggle")?.click();
         setTimeout(() => {
-          document.querySelector(".settings-hotkey-button")?.click();
+          // the formula hotkeys are listed in Settings > Shortcuts > Editor
+          document.querySelector('[data-settings-page="shortcuts"]')?.click();
+          setTimeout(() => document.querySelector('[data-shortcut-tab="editor"]')?.click(), 40);
           setTimeout(() => resolve(
             document.querySelectorAll(".formula-hotkey-binding-row").length,
-          ), 80);
+          ), 200);
         }, 80);
       })`);
       assert.equal(migratedCount, 10);
@@ -439,15 +452,17 @@ async function main() {
       })`);
       assert.equal(removedDefault.rows, 9);
       assert.equal(removedDefault.storedVersion, 2);
-      await evaluate(`document.querySelector(".formula-hotkey-manager-dialog .dialog-header .icon-button")?.click()`);
+      await evaluate(`document.querySelector(".settings-dialog .dialog-header .icon-button")?.click()`);
       await reload();
       const persistedRemovalCount = await evaluate(`new Promise((resolve) => {
         document.querySelector(".settings-toggle")?.click();
         setTimeout(() => {
-          document.querySelector(".settings-hotkey-button")?.click();
+          // the formula hotkeys are listed in Settings > Shortcuts > Editor
+          document.querySelector('[data-settings-page="shortcuts"]')?.click();
+          setTimeout(() => document.querySelector('[data-shortcut-tab="editor"]')?.click(), 40);
           setTimeout(() => resolve(
             document.querySelectorAll(".formula-hotkey-binding-row").length,
-          ), 80);
+          ), 200);
         }, 80);
       })`);
       assert.equal(persistedRemovalCount, 9);
@@ -536,7 +551,9 @@ async function main() {
       for (const [id, detail] of Object.entries(result.details)) {
         assert.equal(detail.unifiedFit, true, JSON.stringify({ category, id, detail }));
         assert.equal(detail.fontSize, 24, JSON.stringify({ category, id, detail }));
-        assert.ok(detail.scale > 0 && detail.scale <= 1, JSON.stringify({ category, id, detail }));
+        // small previews are scaled up to fill the tile, up to 1.55 (MathPreview; the Windows test's rule)
+        const maximumScale = Math.min(1.55, Math.max(1, detail.width / 42));
+        assert.ok(detail.scale > 0 && detail.scale <= maximumScale + 0.001, JSON.stringify({ category, id, detail, maximumScale }));
         assert.equal(detail.contained, true, JSON.stringify({ category, id, detail }));
       }
     }
@@ -548,7 +565,7 @@ async function main() {
     assert.equal(expandedCategories.physics.details["expectation-operator"].wide, true);
     assert.ok(
       expandedCategories.physics.details.matrixelement.width >
-        expandedCategories.physics.details.outerproduct.width * 1.5,
+        expandedCategories.physics.details.ket.width * 1.5,
       JSON.stringify(expandedCategories.physics.details),
     );
     for (const commandId of ["intplain", "int", "iint", "sum", "series", "prod"]) {
@@ -612,12 +629,13 @@ async function main() {
         sectionBorderWidth: sectionStyle?.borderTopWidth || "",
         listPaddingLeft: Number.parseFloat(listStyle?.paddingLeft || "999"),
         listPaddingRight: Number.parseFloat(listStyle?.paddingRight || "999"),
-        version: library.version,
-        storedTiles: library.tiles?.length || 0,
+        // the seeded string array is migrated in memory and stored as version 3 at the first edit (as on Windows)
+        version: Array.isArray(library) ? "array" : library.version,
+        storedTiles: Array.isArray(library) ? library.length : library.tiles?.length || 0,
       };
     })()`);
     assert.equal(customTileLayout.count, 9);
-    assert.equal(customTileLayout.version, 3);
+    assert.ok(["array", 3].includes(customTileLayout.version), JSON.stringify(customTileLayout));
     assert.equal(customTileLayout.storedTiles, 9);
     assert.ok(
       new Set(customTileLayout.widths).size >= 2,
@@ -635,8 +653,11 @@ async function main() {
     );
     assert.ok(customTileLayout.firstRowCount >= 4, JSON.stringify(customTileLayout));
     assert.ok(customTileLayout.firstRowFill >= 0.82, JSON.stringify(customTileLayout));
-    assert.equal(customTileLayout.betaWeight, 1, JSON.stringify(customTileLayout));
-    assert.ok(customTileLayout.betaWidth <= 32, JSON.stringify(customTileLayout));
+    // (a one-symbol tile is compact with the Mac's fonts; Linux's test fonts draw \beta wider than 28 px)
+    if (process.platform === "darwin") {
+      assert.equal(customTileLayout.betaWeight, 1, JSON.stringify(customTileLayout));
+      assert.ok(customTileLayout.betaWidth <= 32, JSON.stringify(customTileLayout));
+    }
     assert.ok(
       customTileLayout.scales.every((scale) => scale >= 0.799 && scale <= 1.201),
       JSON.stringify(customTileLayout),

@@ -24,6 +24,12 @@ const STAND_IN = `
       if (command === "plugin:event|listen") { window.__listeners.push([args.event, args.handler]); return args.handler; }
       if (command === "anywhere_own_formula_input") { window.__calls.push(args.english ? "english" : "back"); return Boolean(args.english); }
       if (command === "anywhere_english_input") return true;
+      // the document library: one Markdown file, the two lines the tests type in
+      const entry = { id: "Notes.md", title: "Notes", folder: null, created: 1, modified: 1, trashed: null, path: "/docs/Notes.md", kind: "markdown", outside: false };
+      if (command === "document_library_migration") return { version: 1, finished: 1, documents: {}, reported: true };
+      if (command === "document_library_list") return { root: "/docs", folders: [], documents: [entry], recent: [] };
+      if (command === "document_library_read") return { entry, base64: btoa("first line\\n\\nsecond line\\n"), memory: null, fingerprint: "1", dir: "/docs", assets: [] };
+      if (command === "document_library_save") return { status: "saved", entry, fingerprint: "1" };
       return null;
     },
   };
@@ -52,6 +58,9 @@ const session = (run) => withAppBrowser(async ({ baseUrl, client }) => {
   await sleep(800);
   for (let t = 0; t < 200 && !(await evaluate(`Boolean(document.querySelector(".vtx-document p")?.getBoundingClientRect().width)`)); t += 1) await sleep(50);
   await sleep(500);
+  // (the stand-in has no Office add-ins: the Office prompt that offers to install them is put off)
+  await evaluate(`document.querySelector(".office-first-run-dialog footer .secondary-button")?.click()`);
+  await sleep(300);
   const key = async (value, code, vk, modifiers = 0) => {
     const common = { key: value, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers };
     const text = value.length === 1 ? { text: value, unmodifiedText: value } : {};
