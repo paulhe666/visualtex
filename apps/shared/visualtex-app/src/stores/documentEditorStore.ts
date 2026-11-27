@@ -57,14 +57,3 @@ export function stepDocumentZoom(zoom: number, direction: 1 | -1): number {
   return [...DOCUMENT_ZOOMS].reverse().find((step) => step < zoom - 0.005) ?? DOCUMENT_ZOOMS[0];
 }
 
-/** Words (a Chinese character counts as one) and formulas in the document. */
-export function documentCounts(state: EditorState | null): { words: number; formulas: number } {
-  let words = 0;
-  let formulas = 0;
-  state?.doc.descendants((node) => {
-    if (node.isText) words += (node.text ?? "").match(/[\p{Script=Han}]|[^\s\p{Script=Han}]+/gu)?.length ?? 0;
-    else if (node.type.name === "math_inline" || node.type.name === "math_display") formulas += 1;
-    return true;
-  });
-  return { words, formulas };
-}

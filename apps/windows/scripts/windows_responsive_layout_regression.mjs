@@ -555,13 +555,13 @@ async function main() {
       report.desktop.picker = [];
       for (const width of [1280, 700, 560]) {
         await viewport(width, 820);
-        await client.evaluate("document.querySelector('[data-formula-selection-color]')?.click(), true");
+        await client.evaluate("document.querySelector('[data-formula-font-color]')?.click(), true");
         await sleep(250);
         const picker = await client.evaluate(pickerReport);
         report.desktop.picker.push({ width, ...picker });
         check(picker && picker.inside && !picker.clipped && picker.hittable === 1, `desktop ${width}px: color picker clipped or off screen ${JSON.stringify(picker)}`);
         if (width === 700) await shot("desktop-700-color");
-        await client.evaluate("document.querySelector('[data-formula-selection-color]')?.click(), true");
+        await client.evaluate("document.querySelector('[data-formula-font-color]')?.click(), true");
         await sleep(150);
       }
 
@@ -668,7 +668,7 @@ async function main() {
         check(sizes.editor >= sizes.tiles * 0.9, `Office ${width}px with a widened rail: canvas (${sizes.editor}px) squeezed below the tile rail (${sizes.tiles}px)`);
       }
       await viewport(700, 620);
-      await client.evaluate("document.querySelector('[data-formula-selection-color]')?.click(), true");
+      await client.evaluate("document.querySelector('[data-formula-font-color]')?.click(), true");
       await sleep(250);
       report.office.picker = await client.evaluate(pickerReport);
       check(report.office.picker && report.office.picker.inside && !report.office.picker.clipped, `Office 700px: color picker clipped or off screen ${JSON.stringify(report.office.picker)}`);

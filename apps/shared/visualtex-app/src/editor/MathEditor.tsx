@@ -165,6 +165,14 @@ export type MathEditorSelectionStyle =
   | { kind: "color"; value: string }
   | { kind: "backgroundColor"; value: string };
 
+/** A selection's format, as the format brush copies and paints it (null colors: none set). */
+export interface MathEditorSelectionFormat {
+  bold: boolean;
+  italic: boolean;
+  color: string | null;
+  backgroundColor: string | null;
+}
+
 export interface MathEditorFocusOptions {
   target?: "active" | "first" | "last";
   moveToEnd?: boolean;
@@ -302,6 +310,13 @@ export interface MathEditorHandle {
   captureInsertionTarget: () => MathEditorInsertionTarget | null;
   applySelectionStyle: (
     style: MathEditorSelectionStyle,
+    target?: MathEditorSelectionTarget | null,
+  ) => boolean;
+  /** The format of the selection (else of the glyph before the caret) in the active row; null: no glyph there. */
+  captureSelectionFormat: () => MathEditorSelectionFormat | null;
+  /** Sets a format on a selection, as one edit: bold and italic as given, the colors set or removed. */
+  applySelectionFormat: (
+    format: MathEditorSelectionFormat,
     target?: MathEditorSelectionTarget | null,
   ) => boolean;
   refreshLayout: () => void;
@@ -5286,7 +5301,7 @@ export const MathEditor = forwardRef<MathEditorHandle, Props>(
       if (interactionReadOnly || !target?.selections.length) return false;
       if (
         (style.kind === "color" || style.kind === "backgroundColor") &&
-        !(style.kind === "backgroundColor" && style.value === "none") &&
+        style.value !== "none" &&
         !isSafeFormulaStyleColor(style.value)
       ) {
         return false;
@@ -5392,6 +5407,67 @@ export const MathEditor = forwardRef<MathEditorHandle, Props>(
       }
       lastSelectionTargetRef.current = null;
       return true;
+    };
+
+    const captureSelectionFormat = (): MathEditorSelectionFormat | null => {
+      const activeLineId = activeLineIdRef.current ?? useEditorStore.getState().activeLineId;
+      const field = activeLineId ? fieldRefs.current.get(activeLineId) : undefined;
+      if (!field?.isConnected) return null;
+      const selection = captureSelection(field);
+      let range = selection.ranges.find(([start, end]) => start !== end);
+      // no selection: the glyph before the caret (Word's brush takes the format at the caret)
+      if (!range) {
+        const caret = selection.ranges[0]?.[1] ?? field.position;
+        if (caret <= 0) return null;
+        range = [caret - 1, caret];
+      }
+      const lo = Math.min(range[0], range[1]);
+      const hi = Math.max(range[0], range[1]);
+      const font = field.visualTexRangeFont([lo, hi]);
+      const colors = field.visualTexRangeColors([lo, hi]);
+      if (!font || !colors) return null;
+      return { bold: font.bold, italic: font.italic, color: colors.color, backgroundColor: colors.backgroundColor };
+    };
+
+    const applySelectionFormat = (
+      format: MathEditorSelectionFormat,
+      target: MathEditorSelectionTarget | null = captureSelectionTarget(),
+    ) => {
+      if (interactionReadOnly || !target?.selections.length) return false;
+      if (format.color && !isSafeFormulaStyleColor(format.color)) return false;
+      if (format.backgroundColor && !isSafeFormulaStyleColor(format.backgroundColor)) return false;
+      historyManager.commitPendingTransaction();
+      let changed = false;
+      for (const selectionTarget of target.selections) {
+        const field = fieldRefs.current.get(selectionTarget.lineId);
+        if (!field?.isConnected) continue;
+        const selection = clampSelection(
+          { ranges: selectionTarget.ranges, direction: selectionTarget.direction },
+          field.lastOffset,
+        );
+        if (!selectionHasContent(selection)) continue;
+        const done = applyDiscreteFormulaMutation(selectionTarget.lineId, field, "toolbar", () => {
+          for (const [start, end] of selection.ranges) {
+            const range: [number, number] = [Math.min(start, end), Math.max(start, end)];
+            if (range[0] === range[1]) continue;
+            const part = { ranges: [range], direction: "forward" as const };
+            // bold and italic are toggles: toggled only where the range differs from the format
+            for (const kind of ["bold", "italic"] as const) {
+              const font = field.visualTexRangeFont(range);
+              if (font && font[kind] !== format[kind]) toggleMathLiveSelectionStyle(field, kind, part);
+            }
+            field.applyStyle({ color: format.color ?? "none" }, { range, operation: "set" });
+            field.applyStyle({ backgroundColor: format.backgroundColor ?? "none" }, { range, operation: "set" });
+          }
+          paintMathLiveDetachedScripts(field, selection);
+          field.selection = selection;
+          return true;
+        }, false, true);
+        changed = changed || done;
+      }
+      historyManager.commitPendingTransaction();
+      lastSelectionTargetRef.current = null;
+      return changed;
     };
 
     /**
@@ -5695,6 +5771,8 @@ export const MathEditor = forwardRef<MathEditorHandle, Props>(
       captureSelectionTarget,
       captureInsertionTarget,
       applySelectionStyle,
+      captureSelectionFormat,
+      applySelectionFormat,
       setActiveLineMode: (mode) => {
         const state = useEditorStore.getState();
         const line = state.lines.find((item) => item.id === state.activeLineId) ?? state.lines[0];

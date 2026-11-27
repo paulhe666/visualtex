@@ -213,11 +213,8 @@ async function main() {
       return bounds;
     };
 
-    await colorPopoverBounds('[data-formula-selection-color]', 'color');
-    await colorPopoverBounds(
-      '[data-formula-selection-background]',
-      'backgroundColor',
-    );
+    // (the font color is the formula's only color palette since 2026-11-27)
+    await colorPopoverBounds('[data-formula-font-color]', 'color');
 
     // Browser regression covers keypad UI only. Native window-size memory and
     // switching now live entirely in the Rust/Tauri backend and are verified

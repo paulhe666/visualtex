@@ -230,6 +230,8 @@ function createDocumentEditorAdapter(document: () => DocumentEditorHandle | null
     captureSelectionTarget: () => null,
     captureInsertionTarget,
     applySelectionStyle: () => false,
+    captureSelectionFormat: () => null,
+    applySelectionFormat: () => false,
     refreshLayout: () => undefined,
     setActiveLineMode: () => false,
     // the formula rows' history snapshots: the document keeps its own history

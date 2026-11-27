@@ -1344,7 +1344,7 @@
    prevents independently-positioned headers from overlapping at narrow widths. */
 .app-shell:not(.is-keypad-mode):not(.office-dialog-shell) {
   --desktop-toolbar-control-size: 32px;
-  grid-template-rows: var(--panel-header-height, 52px) minmax(0, 1fr) 24px;
+  grid-template-rows: var(--panel-header-height, 52px) minmax(0, 1fr);
 }
 
 .app-shell:not(.is-keypad-mode):not(.office-dialog-shell) > .app-header {
@@ -3002,7 +3002,7 @@
    spill over the formula pane. */
 .app-shell.is-standard-app-layout:not(.is-keypad-mode) {
   position: relative;
-  grid-template-rows: var(--panel-header-height, 52px) minmax(0, 1fr) 24px;
+  grid-template-rows: var(--panel-header-height, 52px) minmax(0, 1fr);
 }
 
 .workspace.is-standard-layout:not(.is-office-workspace) {

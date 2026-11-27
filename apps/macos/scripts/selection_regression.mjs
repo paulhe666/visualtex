@@ -189,7 +189,7 @@ await withBrowserTest(async ({ baseUrl, send, evaluate: evaluateRaw }) => {
   })()`);
   await drag(...reversePoints);
   const beforeStyle = await fieldState();
-  const bold = await evaluate(`(() => {const r=document.querySelector('[data-formula-selection-bold]').getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2};})()`);
+  const bold = await evaluate(`(() => {const r=document.querySelector('[data-formula-bold]').getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2};})()`);
   await drag(bold, bold);
   const afterStyle = await fieldState();
   assert.equal(beforeStyle.selection.direction, "backward");

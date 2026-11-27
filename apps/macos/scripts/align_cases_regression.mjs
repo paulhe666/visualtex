@@ -25,6 +25,17 @@ async function main() {
       return result.result.value;
     };
 
+    // the formula field, checked in short evaluations: a waiting promise started while the page was still loading
+    // (or reloading) was destroyed with its context ("Execution context was destroyed")
+    const waitForField = async () => {
+      for (let tries = 0; tries < 400; tries += 1) {
+        const ready = await evaluate(`Boolean(document.querySelector("math-field"))`).catch(() => false);
+        if (ready) return;
+        await sleep(50);
+      }
+      throw new Error("no formula field");
+    };
+
     const typeKey = async (key, code, text = key, modifiers = 0) => {
       const specialVirtualKey =
         key === "Enter"
@@ -58,10 +69,7 @@ async function main() {
       await sleep(30);
     };
 
-    await evaluate(`new Promise((resolve) => {
-      const done = () => document.querySelector("math-field") ? resolve(true) : setTimeout(done, 30);
-      done();
-    })`);
+    await waitForField();
 
     const runShiftEnterBackspaceDowngrade = async (multilineEnvironment) => {
       await evaluate(`(() => {
@@ -81,10 +89,7 @@ async function main() {
       })()`);
       await client.send("Page.reload", { ignoreCache: true });
       await sleep(500);
-      await evaluate(`new Promise((resolve) => {
-        const done = () => document.querySelector("math-field") ? resolve(true) : setTimeout(done, 30);
-        done();
-      })`);
+      await waitForField();
       const prepared = await evaluate(`(() => {
         const field = document.querySelector("math-field");
         if (!field) return { ready: false };
