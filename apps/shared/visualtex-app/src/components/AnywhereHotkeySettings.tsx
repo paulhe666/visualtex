@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { Languages, Pencil, Plus, RotateCcw, Sigma, Trash2 } from "lucide-react";
 import { useEditorStore } from "../stores/editorStore";
-import { configureAnywhereGlobalHotkey, useAnywhereHotkeyStore } from "../stores/anywhereHotkeyStore";
+import { anywhereHotkeyErrorText, configureAnywhereGlobalHotkey, useAnywhereHotkeyStore } from "../stores/anywhereHotkeyStore";
 import { useOfficeHotkeyOwner } from "@platform/officeHotkeyOwner";
 import { SILENT_OCR_STORAGE_KEY } from "@platform/quickOcr";
 import { APP_PLATFORM } from "@platform/appInfo";
@@ -57,7 +57,7 @@ export function AnywhereHotkeySettingsSection() {
       try {
         await configureAnywhereGlobalHotkey(id, chord);
       } catch (error) {
-        setMessage(error instanceof Error ? error.message : String(error));
+        setMessage(anywhereHotkeyErrorText(error, chord, bindings[id], isEn));
         return false;
       }
     }
@@ -196,7 +196,7 @@ export function AnywhereHotkeySettingsSection() {
                     <RotateCcw size={14} />
                   </button>
                 )}
-                {action.id !== "anywhere-toggle" && (chord || isCapturing) && (
+                {(chord || isCapturing) && (
                   <button
                     type="button"
                     className="icon-button compact is-danger"

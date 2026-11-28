@@ -119,7 +119,7 @@ import { onPlatform } from "./runtime/platformConventions";
 import { AppOfficeIntegration } from "@platform/AppOfficeIntegration";
 import { APP_FEATURES } from "@platform/appInfo";
 import { nativeUpdater } from "@platform/appUpdate";
-import { configureAnywhereGlobalHotkey, useAnywhereHotkeyStore } from "./stores/anywhereHotkeyStore";
+import { anywhereHotkeyErrorText, configureAnywhereGlobalHotkey, useAnywhereHotkeyStore } from "./stores/anywhereHotkeyStore";
 import {
   captureQuickOcrScreenshot,
   configureSilentOcr,
@@ -384,15 +384,15 @@ function App() {
   const anywhereToggleChord = useAnywhereHotkeyStore((state) => state.bindings["anywhere-toggle"]);
   const anywhereDisplayChord = useAnywhereHotkeyStore((state) => state.bindings["anywhere-open-display"]);
   useEffect(() => {
-    if (!isTauriEnvironment() || !anywhereToggleChord) return;
+    if (!isTauriEnvironment()) return;
     void configureAnywhereGlobalHotkey("anywhere-toggle", anywhereToggleChord).catch((error) => {
-      setToast(error instanceof Error ? error.message : String(error));
+      setToast(`${isEn ? "Formula input method: " : "公式输入法："}${anywhereHotkeyErrorText(error, anywhereToggleChord, null, isEn)}`);
     });
   }, [anywhereToggleChord]);
   useEffect(() => {
     if (!isTauriEnvironment()) return;
     void configureAnywhereGlobalHotkey("anywhere-open-display", anywhereDisplayChord).catch((error) => {
-      setToast(error instanceof Error ? error.message : String(error));
+      setToast(`${isEn ? "Formula input method: " : "公式输入法："}${anywhereHotkeyErrorText(error, anywhereDisplayChord, null, isEn)}`);
     });
   }, [anywhereDisplayChord]);
 

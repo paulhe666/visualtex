@@ -345,18 +345,22 @@ export function DocumentWorkspace({ editorRef, onPasteImage }: Props) {
   // The formula input method's shortcut, pressed while this window has the keyboard (documentFormulaShortcut.ts): an
   // inline or a display formula at the caret, opened for typing (in English while it is open, when the setting says
   // so). An open formula keeps the keyboard, and so does another text field of the window that has it (the source
-  // panel, a search box).
+  // panel, a search box); keys the window saw itself count only in the document (not in a dialog, such as the
+  // shortcut recorder of Settings).
   useEffect(
     () =>
-      watchFormulaShortcut((display) => {
+      watchFormulaShortcut((display, keyPress) => {
         const editor = documentRef.current;
-        if (!editor || !window.document.hasFocus() || useDocumentModeStore.getState().content !== "document") return;
-        if (openDocumentFormula() || typingOutside(editor.view()?.dom)) return;
-        if (!editor.run(display ? insertDisplayFormula : insertInlineFormula)) return;
+        if (!editor || !window.document.hasFocus() || useDocumentModeStore.getState().content !== "document") return false;
+        const root = editor.view()?.dom;
+        if (keyPress && !(keyPress.target === window.document.body || (root && keyPress.target instanceof window.Node && root.contains(keyPress.target)))) return false;
+        if (openDocumentFormula() || typingOutside(root)) return false;
+        if (!editor.run(display ? insertDisplayFormula : insertInlineFormula)) return false;
         englishWhileFormulaOpen(() => {
           const view = documentRef.current?.view();
           return !!view && !!openFormulaId(view.state);
         });
+        return true;
       }),
     [],
   );

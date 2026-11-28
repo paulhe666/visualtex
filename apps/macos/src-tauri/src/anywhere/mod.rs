@@ -1834,7 +1834,7 @@ pub(crate) async fn anywhere_read_clipboard(app: AppHandle) -> Result<AnywhereCl
 
 /// Settings > Shortcuts: a global shortcut that opens and closes a formula
 /// (`action`: "anywhere-toggle", the default, or "anywhere-open-display";
-/// a null chord removes the display one).
+/// a null chord removes it).
 #[tauri::command]
 pub(crate) async fn anywhere_configure_hotkey(
     app: AppHandle,
