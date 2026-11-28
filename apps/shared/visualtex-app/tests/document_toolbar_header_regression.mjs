@@ -47,6 +47,7 @@ await withAppBrowser(async ({ baseUrl, client }) => {
       clipped: slot ? slot.scrollWidth > slot.clientWidth + 1 : false,
       formatMenu: shown(header.querySelector('[data-header-menu="doc-format"]')),
       undo: shown(header.querySelector(".edit-actions")),
+      libraryButton: shown(header.querySelector(".document-library-toggle")),
       boldButton: [...(toolbar?.querySelectorAll("button") ?? [])].some((n) => (n.getAttribute("aria-label") || "").startsWith("加粗") && shown(n)),
       labels,
     };
@@ -86,6 +87,7 @@ await withAppBrowser(async ({ baseUrl, client }) => {
     assert.equal(row.labels.length, 0, `${width}: icons only`);
     assert.ok(!row.overflow && !row.clipped && row.slotLeft < row.actionsLeft, `${width}: nothing overflows`);
     assert.ok(row.formatMenu !== row.boldButton, `${width}: the format buttons or the 格式 menu`);
+    assert.ok(row.libraryButton, `${width}: the documents button`);
     if (width === 500) assert.ok(row.formatMenu, "500: the 格式 menu");
     if (width === 740) assert.ok(row.boldButton, "740: the format buttons themselves");
   }
@@ -123,6 +125,17 @@ await withAppBrowser(async ({ baseUrl, client }) => {
   console.log("italic from the 格式 menu:", JSON.stringify(italic));
   assert.equal(italic.em, "entropy", "the word is italic");
   assert.ok(italic.focus && !italic.menu, "the menu closed, the document keeps the keyboard");
+
+  // the documents button (after ≡) opens and closes the library (2026-11-28: the user could not find it)
+  const libraryState = () => evaluate(`({ library: Boolean(document.querySelector(".document-library")), pressed: document.querySelector(".app-header .document-library-toggle").getAttribute("aria-pressed") === "true" })`);
+  const before = await libraryState();
+  await click(".app-header .document-library-toggle");
+  const once = await libraryState();
+  await click(".app-header .document-library-toggle");
+  const twice = await libraryState();
+  console.log("documents button:", JSON.stringify({ before, once, twice }));
+  assert.ok(before.library === before.pressed && once.library === once.pressed, "the button shows whether the library is open");
+  assert.ok(once.library !== before.library && twice.library === before.library, "each press opens or closes the library");
 }, { windowSize: "1280,820" });
 
 console.log("document toolbar in the header row: passed");

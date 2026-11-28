@@ -79,7 +79,8 @@
    row; when it does not fit, icons only). The category buttons never leave: they are the only way to their items.
    1 formula title · 2 zoom percentage · 3 识别/视图 labels · 4 the document toolbar's labels but the paragraph's ·
    5 the paragraph's label · 6 the menus' ▾ · 7 undo/redo · 8 zoom · 9 the keypad window's header controls ·
-   10 B I U S and the colours fold into one 格式 menu. Levels 4, 5 and 10 change nothing in formula mode. */
+   10 B I U S and the colours fold into one 格式 menu (and the toolbar's dividers go, the mode switch tightens).
+   Levels 4, 5 and 10 change nothing in formula mode. */
 .app-header[data-vt-collapse~="1"] > .document-title-area,
 .app-header[data-vt-collapse~="2"] .canvas-controls > span,
 .app-header[data-vt-collapse~="3"] > .header-actions .header-menu-label,
@@ -105,6 +106,16 @@
 }
 .app-header[data-vt-collapse~="10"] > .document-toolbar-slot .document-format-menu {
   display: inline-flex;
+}
+/* level 10 also drops the toolbar's dividers and tightens the 公式/文档 switch */
+.app-header[data-vt-collapse~="10"] > .document-toolbar-slot .formula-formatting-divider {
+  display: none;
+}
+.app-header[data-vt-collapse~="10"] .workspace-content-switch {
+  margin-left: 2px;
+}
+.app-header[data-vt-collapse~="10"] .workspace-content-switch button {
+  padding: 0 6px;
 }
 /* below the window's minimum width nothing wraps either: the toolbar is cut at the right */
 .app-shell:not(.is-keypad-mode):not(.office-dialog-shell) > .app-header[data-vt-collapse~="10"] > .document-toolbar-slot {

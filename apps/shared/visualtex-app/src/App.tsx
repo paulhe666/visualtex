@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { useDocumentModeStore } from "./stores/documentModeStore";
 import { DocumentHistoryButtons } from "./document/DocumentControls";
 import { watchSystemOpenRequests } from "./document/documentOpenRequests";
+import { useDocumentLibraryStore } from "./document/documentLibraryApi";
 import {
   DOCUMENT_COPY_MARKDOWN_EVENT,
   DOCUMENT_EXPORT_PDF_EVENT,
@@ -35,6 +36,7 @@ import {
   History,
   Keyboard,
   Languages,
+  Library,
   LoaderCircle,
   Menu,
   PanelLeftClose,
@@ -178,6 +180,8 @@ function App() {
   const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 1040);
   const [copyMenuOpen, setCopyMenuOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const documentLibraryOpen = useDocumentLibraryStore((state) => state.open);
+  const setDocumentLibraryOpen = useDocumentLibraryStore((state) => state.setOpen);
   const [keypadMode, setKeypadMode] = useState(false);
   const [updateOpen, setUpdateOpen] = useState(false);
   const [updateChecking, setUpdateChecking] = useState(false);
@@ -1633,6 +1637,19 @@ function App() {
           >
             <Menu size={18} />
           </button>
+          {workspaceContent === "document" && !keypadMode ? (
+            <button
+              type="button"
+              className={"icon-button document-library-toggle " + (documentLibraryOpen ? "is-active" : "")}
+              aria-label={documentLibraryOpen ? (isEn ? "Hide documents" : "隐藏文档库") : isEn ? "Show documents" : "显示文档库"}
+              title={documentLibraryOpen ? (isEn ? "Hide documents" : "隐藏文档库") : isEn ? "Show documents" : "显示文档库"}
+              aria-pressed={documentLibraryOpen}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => setDocumentLibraryOpen(!documentLibraryOpen)}
+            >
+              <Library size={17} />
+            </button>
+          ) : null}
           {editorLayout !== "classic" ? (
             <button
               type="button"
@@ -1694,6 +1711,10 @@ function App() {
                 </span>
               </div>
               {workspaceContent === "document" ? (<>
+              <button type="button" role="menuitem" onClick={() => runMenuAction(() => setDocumentLibraryOpen(!documentLibraryOpen))}>
+                {documentLibraryOpen ? <PanelLeftClose size={16} /> : <PanelLeftOpen size={16} />}
+                <span>{documentLibraryOpen ? (isEn ? "Hide documents" : "隐藏文档库") : isEn ? "Show documents" : "显示文档库"}</span>
+              </button>
               <button type="button" role="menuitem" onClick={() => runMenuAction(() => window.dispatchEvent(new Event(DOCUMENT_NEW_REQUEST_EVENT)))}>
                 <FilePlus2 size={16} />
                 <span>{isEn ? "New document" : "新建文档"}</span>
