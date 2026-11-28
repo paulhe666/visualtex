@@ -145,7 +145,9 @@ interface InlineOcrState {
 }
 
 const OCR_MODEL_STORAGE_KEY = "visualtex.ocr.model";
-const APP_HEADER_COLLAPSE_LEVELS = 6;
+const APP_HEADER_COLLAPSE_LEVELS = 9;
+/** From this level on, the document's toolbar has a row of its own under the header (styles/responsive.css). */
+const APP_HEADER_TOOLBAR_ROW_LEVEL = 6;
 
 function documentContentKey() {
   const { title, lines } = useEditorStore.getState();
@@ -194,6 +196,9 @@ function App() {
   const [platformModalOpen, setPlatformModalOpen] = useState(false);
   const [savedPulse, setSavedPulse] = useState(false);
   const [desktopTopToolsMount, setDesktopTopToolsMount] =
+    useState<HTMLDivElement | null>(null);
+  // document mode: the document's toolbar in the header row (DocumentWorkspace portals it here)
+  const [documentToolbarMount, setDocumentToolbarMount] =
     useState<HTMLDivElement | null>(null);
   const [appHeader, setAppHeader] = useState<HTMLElement | null>(null);
   const [sourceDocumentRevision, setSourceDocumentRevision] = useState(0);
@@ -350,7 +355,8 @@ function App() {
     if (!appHeader) return;
     return trackPriorityCollapse(appHeader, {
       maxLevel: APP_HEADER_COLLAPSE_LEVELS,
-      fits: childrenFitRow,
+      fits: (row, level) =>
+        childrenFitRow(row, level >= APP_HEADER_TOOLBAR_ROW_LEVEL ? (child) => child.classList.contains("document-toolbar-slot") : undefined),
     });
   }, [appHeader]);
 
@@ -1837,8 +1843,10 @@ function App() {
           )}
         </div>
 
+        {workspaceContent === "document" ? (
+          <div ref={setDocumentToolbarMount} className="document-toolbar-slot" data-document-toolbar-slot />
+        ) : (
         <div className="document-title-area">
-          {workspaceContent === "formula" && (<>
           <input
             value={title}
             onChange={(event) => handleTitleChange(event.target.value)}
@@ -1852,8 +1860,8 @@ function App() {
           >
             <Check size={13} />
           </span>
-          </>)}
         </div>
+        )}
 
         <div className="header-actions">
           {workspaceContent === "document" && (
@@ -1920,6 +1928,7 @@ function App() {
         desktopHeaderControls={desktopHeaderControls}
         latexFormatControl={keypadMode ? undefined : codeFormatControl}
         desktopTopToolsMount={desktopTopToolsMount}
+        documentToolbarMount={keypadMode ? null : documentToolbarMount}
         keypadMode={keypadMode}
         showUpdateActions={APP_FEATURES.updates}
         showOfficeActions={false}

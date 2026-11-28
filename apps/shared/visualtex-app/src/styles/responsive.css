@@ -57,15 +57,60 @@
   display: none;
 }
 
-/* Priority levels, least important first (2026-11-27 header: undo/redo, 识别▾, 视图▾, zoom, settings). The
-   category buttons never leave: they are the only way to their items. */
+/* Document mode: the document's toolbar sits in the header row (2026-11-28, the user: no row of its own, more room
+   for the document), right after the mode switch. */
+.app-shell:not(.is-keypad-mode):not(.office-dialog-shell) > .app-header > .document-toolbar-slot {
+  flex: 0 0 auto;
+  min-width: max-content;
+  display: flex;
+  align-items: center;
+}
+.app-header > .document-toolbar-slot > .document-top-toolbar {
+  width: auto;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  flex-wrap: nowrap;
+}
+
+/* Priority levels, least important first (2026-11-27 header: undo/redo, 识别▾, 视图▾, zoom, settings; document mode
+   adds its toolbar after the mode switch). The category buttons never leave: they are the only way to their items.
+   1 formula title · 2 zoom percentage · 3 识别/视图 labels · 4 the document toolbar's labels but the paragraph's ·
+   5 the paragraph's label · 6 the document toolbar on a row of its own (labels back) · 7 undo/redo · 8 zoom ·
+   9 the keypad window's header controls. Levels 4-6 change nothing in formula mode. */
 .app-header[data-vt-collapse~="1"] > .document-title-area,
 .app-header[data-vt-collapse~="2"] .canvas-controls > span,
-.app-header[data-vt-collapse~="3"] .header-menu-label,
-.app-header[data-vt-collapse~="4"] .edit-actions,
-.app-header[data-vt-collapse~="5"] .canvas-controls,
-.app-header[data-vt-collapse~="6"] .desktop-editor-header-controls {
+.app-header[data-vt-collapse~="3"] > .header-actions .header-menu-label,
+.app-header[data-vt-collapse~="4"]:not([data-vt-collapse~="6"]) > .document-toolbar-slot .header-menu:not([data-header-menu="doc-paragraph"]) .header-menu-label,
+.app-header[data-vt-collapse~="5"]:not([data-vt-collapse~="6"]) > .document-toolbar-slot .header-menu-label,
+.app-header[data-vt-collapse~="7"] .edit-actions,
+.app-header[data-vt-collapse~="8"] .canvas-controls,
+.app-header[data-vt-collapse~="9"] .desktop-editor-header-controls {
   display: none !important;
+}
+
+/* level 6: the header wraps and the toolbar takes the second row (the layout before 2026-11-28) */
+.app-shell:not(.is-keypad-mode):not(.office-dialog-shell):has(> .app-header[data-vt-collapse~="6"] > .document-toolbar-slot) {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.app-shell:not(.is-keypad-mode):not(.office-dialog-shell) > .app-header[data-vt-collapse~="6"]:has(> .document-toolbar-slot) {
+  height: auto;
+  min-height: var(--panel-header-height, 52px);
+  flex-wrap: wrap;
+  row-gap: 10px;
+  padding-top: 10px;
+}
+.app-shell:not(.is-keypad-mode):not(.office-dialog-shell) > .app-header[data-vt-collapse~="6"] > .document-toolbar-slot {
+  order: 10;
+  flex: 0 0 calc(100% + 16px);
+  min-width: 0;
+  margin: 0 -8px;
+  padding: 5px 10px;
+  border-top: 1px solid var(--border);
+}
+.app-header[data-vt-collapse~="6"] > .document-toolbar-slot > .document-top-toolbar {
+  flex-wrap: wrap;
 }
 
 /* ---- Standard layout ----------------------------------------------------

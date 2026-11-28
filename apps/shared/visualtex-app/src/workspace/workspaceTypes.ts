@@ -34,6 +34,8 @@ export interface EditorWorkspaceProps {
   officeHeaderTrailingActions?: ReactNode;
   desktopHeaderControls?: ReactNode;
   desktopTopToolsMount?: HTMLElement | null;
+  /** Document mode: where the document's toolbar goes (the app header); none = above the document. */
+  documentToolbarMount?: HTMLElement | null;
   keypadMode?: boolean;
 
   onPrimaryAction?: () => Promise<void>;

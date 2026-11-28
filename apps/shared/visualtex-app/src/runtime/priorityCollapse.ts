@@ -77,8 +77,9 @@ export function trackPriorityCollapse(
 
 /** Sum of the in-flow children's widths plus gaps and padding fits the row.
     Children must not shrink or grow (`flex: none`); margins are ignored, so an
-    `auto` margin can be used to push a group to the far side. */
-export function childrenFitRow(row: HTMLElement) {
+    `auto` margin can be used to push a group to the far side. `ownRow`: a child
+    that has moved to a row of its own (not counted). */
+export function childrenFitRow(row: HTMLElement, ownRow?: (child: HTMLElement) => boolean) {
   const style = window.getComputedStyle(row);
   const gap = Number.parseFloat(style.columnGap) || 0;
   let required =
@@ -86,7 +87,7 @@ export function childrenFitRow(row: HTMLElement) {
     (Number.parseFloat(style.paddingRight) || 0);
   let count = 0;
   for (const child of Array.from(row.children)) {
-    if (!(child instanceof HTMLElement)) continue;
+    if (!(child instanceof HTMLElement) || ownRow?.(child)) continue;
     const childStyle = window.getComputedStyle(child);
     if (
       childStyle.display === "none" ||

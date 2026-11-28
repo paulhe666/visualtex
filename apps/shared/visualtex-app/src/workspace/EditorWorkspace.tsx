@@ -238,6 +238,7 @@ export function EditorWorkspace({
   officeHeaderTrailingActions,
   desktopHeaderControls,
   desktopTopToolsMount,
+  documentToolbarMount,
   keypadMode = false,
   onOpenImageOcr,
   onKeypadToggle,
@@ -1264,7 +1265,7 @@ export function EditorWorkspace({
       return (
         <section className="editor-surface document-editor-surface">
           {/* the document library, the document's own buttons and the page; the formula tools stay in the bottom dock */}
-          <DocumentWorkspace editorRef={editorRef} onPasteImage={showOcrActions ? onPasteImage : undefined} />
+          <DocumentWorkspace editorRef={editorRef} onPasteImage={showOcrActions ? onPasteImage : undefined} toolbarMount={documentToolbarMount} />
           {/* OCR's progress, as over the formula rows */}
           {ocrOverlay}
         </section>

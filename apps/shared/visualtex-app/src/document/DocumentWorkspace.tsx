@@ -3,6 +3,7 @@
 // export) and an editor handle so that formula commands from the rest of the app (tools, tiles, OCR) go into the
 // document.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import type { Node } from "prosemirror-model";
 import { NodeSelection, Selection, TextSelection } from "prosemirror-state";
 import { invoke, isTauri } from "@tauri-apps/api/core";
@@ -244,6 +245,9 @@ interface Props {
   editorRef: RefObject<MathEditorHandle | null>;
   /** An image pasted or dropped into the document: the app's OCR, the formula going in at `target`. */
   onPasteImage?: (file: File, target: MathEditorInsertionTarget) => void;
+  /** The app header's place for the document's toolbar (the main window); none: the toolbar is a row above the
+   *  document (the keypad window, other hosts). */
+  toolbarMount?: HTMLElement | null;
 }
 
 /**
@@ -297,7 +301,7 @@ function restorePlace(id: string, view: EditorView | null | undefined) {
   window.setTimeout(stop, 2100);
 }
 
-export function DocumentWorkspace({ editorRef, onPasteImage }: Props) {
+export function DocumentWorkspace({ editorRef, onPasteImage, toolbarMount }: Props) {
   const documentRef = useRef<DocumentEditorHandle>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const language = useEditorStore((state) => state.language);
@@ -982,8 +986,9 @@ export function DocumentWorkspace({ editorRef, onPasteImage }: Props) {
     <section className={"vtx-document-workspace" + (libraryOpen ? " has-library" : "")} aria-label={t("Document", "文档")}>
       {libraryOpen && <DocumentLibrary isEn={isEn} library={library} currentId={currentId} actions={libraryActions} />}
       <div className="vtx-document-main">
-        {/* the document's own buttons above it; the formula tools stay in the bottom dock */}
-        <DocumentTextToolbar />
+        {/* the document's own buttons: in the header row when the app has one (more room for the page), else above
+            the document; the formula tools stay in the bottom dock */}
+        {toolbarMount ? createPortal(<DocumentTextToolbar />, toolbarMount) : <DocumentTextToolbar />}
         <DocumentEditor
           ref={documentRef}
           onChange={onChange}

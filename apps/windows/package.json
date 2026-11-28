@@ -46,6 +46,7 @@
     "test:document-scrollbar-style": "npm run build:desktop && node ../shared/visualtex-app/tests/document_scrollbar_style_regression.mjs",
     "test:document-tutorial-cards": "tsx --import ../shared/visualtex-app/testing/node-loader.mjs ../shared/visualtex-app/tests/document_tutorial_cards_regression.mts",
     "test:document-tutorial-fit": "npm run build:desktop && node ../shared/visualtex-app/tests/document_tutorial_fit_regression.mjs",
+    "test:document-toolbar-header": "npm run build:desktop && node ../shared/visualtex-app/tests/document_toolbar_header_regression.mjs",
     "test:dotnet": "dotnet test src-windows/VisualTeX.WindowsOffice.Tests/VisualTeX.WindowsOffice.Tests.csproj --configuration Release && dotnet test src-windows/VisualTeX.NativeRender.Tests/VisualTeX.NativeRender.Tests.csproj --configuration Release",
     "test:editor": "npm run build && npm run test:editor:run",
     "test:editor-history": "npm run build && npm run test:editor-history:run",
