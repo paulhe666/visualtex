@@ -1,7 +1,8 @@
 // Document mode's toolbar sits in the app header row (2026-11-28, the user: no row of its own, more room for the
-// document): right after the mode switch, the document starting under the header. As the window narrows its labels go
-// first (the paragraph's last), and only when even its icons do not fit does it take a row of its own under the header
-// (labels back). Its buttons still act on the document from there, and the document keeps the keyboard.
+// document): right after the mode switch, the document starting under the header. The header stays one row at every
+// width (the user: when it does not fit, icons only): labels go first (the paragraph's last), then the menus' ▾, then
+// undo/redo and zoom, and last B I U S and the colours fold into one 格式 menu. Its buttons still act on the document
+// from there, and the document keeps the keyboard.
 import assert from "node:assert/strict";
 import { withAppBrowser } from "../testing/browser_test_runtime.mjs";
 
@@ -43,6 +44,10 @@ await withAppBrowser(async ({ baseUrl, client }) => {
       actionsLeft: box(header.querySelector(".header-actions")).left,
       docTop: box(document.querySelector(".vtx-document-main")).top,
       overflow: header.scrollWidth > header.clientWidth + 1,
+      clipped: slot ? slot.scrollWidth > slot.clientWidth + 1 : false,
+      formatMenu: shown(header.querySelector('[data-header-menu="doc-format"]')),
+      undo: shown(header.querySelector(".edit-actions")),
+      boldButton: [...(toolbar?.querySelectorAll("button") ?? [])].some((n) => (n.getAttribute("aria-label") || "").startsWith("加粗") && shown(n)),
       labels,
     };
   })()`);
@@ -70,15 +75,20 @@ await withAppBrowser(async ({ baseUrl, client }) => {
   assert.ok(middle.labels.length < 5, "labels go first");
   assert.ok(!middle.overflow && middle.slotLeft < middle.actionsLeft, "nothing overlaps");
 
-  // narrow: a row of its own under the header, labels back, nothing overflowing
-  await resize(820, 640);
-  const narrow = await measure();
-  console.log("820:", JSON.stringify(narrow));
-  assert.ok(narrow.level >= 6, "the toolbar's own row");
-  assert.ok(narrow.slotTop >= narrow.headerTop + 40, "under the first header row");
-  assert.ok(Math.abs(narrow.docTop - narrow.headerBottom) <= 2, "the document under it");
-  assert.equal(narrow.labels.length, 5, "labels back on its own row");
-  assert.ok(!narrow.overflow, "nothing overflows");
+  // narrow (the user's window, the Windows and the Mac minimum widths): still one row, icons only, nothing cut off;
+  // at the narrowest the format buttons are behind the 格式 menu
+  for (const width of [740, 640, 500]) {
+    await resize(width, 640);
+    const row = await measure();
+    console.log(width + ":", JSON.stringify(row));
+    assert.ok(row.inSlot && row.headerBottom - row.headerTop <= 53, `${width}: one header row`);
+    assert.ok(Math.abs(row.docTop - row.headerBottom) <= 2, `${width}: the document under the header`);
+    assert.equal(row.labels.length, 0, `${width}: icons only`);
+    assert.ok(!row.overflow && !row.clipped && row.slotLeft < row.actionsLeft, `${width}: nothing overflows`);
+    assert.ok(row.formatMenu !== row.boldButton, `${width}: the format buttons or the 格式 menu`);
+    if (width === 500) assert.ok(row.formatMenu, "500: the 格式 menu");
+    if (width === 740) assert.ok(row.boldButton, "740: the format buttons themselves");
+  }
 
   // from the header, Bold acts on the selected word and the document keeps the keyboard
   await resize(1280, 820);
@@ -96,6 +106,23 @@ await withAppBrowser(async ({ baseUrl, client }) => {
   console.log("bold from the header:", JSON.stringify(after));
   assert.equal(after.strong, "entropy", "the word is bold");
   assert.ok(after.focus, "the document keeps the keyboard");
+
+  // at 500 the 格式 menu does the same: Italic on the still selected word
+  await resize(500, 640);
+  const click = async (selector) => {
+    const p = await evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+    await client.send("Input.dispatchMouseEvent", { type: "mousePressed", x: p.x, y: p.y, button: "left", clickCount: 1 });
+    await client.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: p.x, y: p.y, button: "left", clickCount: 1 });
+    await sleep(300);
+  };
+  await click('[data-header-menu="doc-format"] .header-menu-trigger');
+  const boldChecked = await evaluate(`document.querySelector('[data-header-menu-popover="doc-format"] [data-header-menu-item="strong"]')?.getAttribute("aria-checked")`);
+  assert.equal(boldChecked, "true", "the menu shows Bold on");
+  await click('[data-header-menu-popover="doc-format"] [data-header-menu-item="em"]');
+  const italic = await evaluate(`({ em: document.querySelector(".vtx-document p .md-em:not(.md-mark)")?.textContent ?? document.querySelector(".vtx-document p").innerHTML.slice(0, 300), focus: Boolean(document.activeElement?.closest(".ProseMirror")), menu: Boolean(document.querySelector('[data-header-menu-popover="doc-format"]')) })`);
+  console.log("italic from the 格式 menu:", JSON.stringify(italic));
+  assert.equal(italic.em, "entropy", "the word is italic");
+  assert.ok(italic.focus && !italic.menu, "the menu closed, the document keeps the keyboard");
 }, { windowSize: "1280,820" });
 
 console.log("document toolbar in the header row: passed");

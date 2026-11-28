@@ -75,42 +75,42 @@
 }
 
 /* Priority levels, least important first (2026-11-27 header: undo/redo, 识别▾, 视图▾, zoom, settings; document mode
-   adds its toolbar after the mode switch). The category buttons never leave: they are the only way to their items.
+   adds its toolbar after the mode switch). The header stays one row at every width (2026-11-28, the user: no second
+   row; when it does not fit, icons only). The category buttons never leave: they are the only way to their items.
    1 formula title · 2 zoom percentage · 3 识别/视图 labels · 4 the document toolbar's labels but the paragraph's ·
-   5 the paragraph's label · 6 the document toolbar on a row of its own (labels back) · 7 undo/redo · 8 zoom ·
-   9 the keypad window's header controls. Levels 4-6 change nothing in formula mode. */
+   5 the paragraph's label · 6 the menus' ▾ · 7 undo/redo · 8 zoom · 9 the keypad window's header controls ·
+   10 B I U S and the colours fold into one 格式 menu. Levels 4, 5 and 10 change nothing in formula mode. */
 .app-header[data-vt-collapse~="1"] > .document-title-area,
 .app-header[data-vt-collapse~="2"] .canvas-controls > span,
 .app-header[data-vt-collapse~="3"] > .header-actions .header-menu-label,
-.app-header[data-vt-collapse~="4"]:not([data-vt-collapse~="6"]) > .document-toolbar-slot .header-menu:not([data-header-menu="doc-paragraph"]) .header-menu-label,
-.app-header[data-vt-collapse~="5"]:not([data-vt-collapse~="6"]) > .document-toolbar-slot .header-menu-label,
+.app-header[data-vt-collapse~="4"] > .document-toolbar-slot .header-menu:not([data-header-menu="doc-paragraph"]) .header-menu-label,
+.app-header[data-vt-collapse~="5"] > .document-toolbar-slot .header-menu-label,
+.app-header[data-vt-collapse~="6"] .header-menu-caret,
 .app-header[data-vt-collapse~="7"] .edit-actions,
 .app-header[data-vt-collapse~="8"] .canvas-controls,
-.app-header[data-vt-collapse~="9"] .desktop-editor-header-controls {
+.app-header[data-vt-collapse~="9"] .desktop-editor-header-controls,
+.app-header[data-vt-collapse~="10"] > .document-toolbar-slot .document-format-buttons {
   display: none !important;
 }
+.app-header[data-vt-collapse~="6"] .header-menu-trigger {
+  padding: 0 6px;
+}
 
-/* level 6: the header wraps and the toolbar takes the second row (the layout before 2026-11-28) */
-.app-shell:not(.is-keypad-mode):not(.office-dialog-shell):has(> .app-header[data-vt-collapse~="6"] > .document-toolbar-slot) {
-  grid-template-rows: auto minmax(0, 1fr);
+/* the document toolbar's format buttons: in the row as they are, or (level 10) behind the 格式 menu */
+.document-top-toolbar > .document-format-buttons {
+  display: contents;
 }
-.app-shell:not(.is-keypad-mode):not(.office-dialog-shell) > .app-header[data-vt-collapse~="6"]:has(> .document-toolbar-slot) {
-  height: auto;
-  min-height: var(--panel-header-height, 52px);
-  flex-wrap: wrap;
-  row-gap: 10px;
-  padding-top: 10px;
+.document-top-toolbar > .document-format-menu {
+  display: none;
 }
-.app-shell:not(.is-keypad-mode):not(.office-dialog-shell) > .app-header[data-vt-collapse~="6"] > .document-toolbar-slot {
-  order: 10;
-  flex: 0 0 calc(100% + 16px);
+.app-header[data-vt-collapse~="10"] > .document-toolbar-slot .document-format-menu {
+  display: inline-flex;
+}
+/* below the window's minimum width nothing wraps either: the toolbar is cut at the right */
+.app-shell:not(.is-keypad-mode):not(.office-dialog-shell) > .app-header[data-vt-collapse~="10"] > .document-toolbar-slot {
+  flex-shrink: 1;
   min-width: 0;
-  margin: 0 -8px;
-  padding: 5px 10px;
-  border-top: 1px solid var(--border);
-}
-.app-header[data-vt-collapse~="6"] > .document-toolbar-slot > .document-top-toolbar {
-  flex-wrap: wrap;
+  overflow: hidden;
 }
 
 /* ---- Standard layout ----------------------------------------------------

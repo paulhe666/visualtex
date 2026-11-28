@@ -40,6 +40,8 @@ import {
   SquarePlus,
   FileText,
   Type,
+  Highlighter,
+  CaseSensitive,
 } from "lucide-react";
 import {
   FONT_SIZES,
@@ -87,7 +89,8 @@ import { CitationPicker } from "./CitationPicker";
 import { useDocumentEditorStore } from "../stores/documentEditorStore";
 import { useEditorStore } from "../stores/editorStore";
 import { openDocumentFormula } from "./openDocumentFormula";
-import { ColorMenuButton } from "./ColorPalette";
+import { ColorMenuButton, ColorPaletteBody } from "./ColorPalette";
+import { FontColorIcon } from "../components/FontColorIcon";
 import { setMathLivePersistentTypingStyle, type MathLivePersistentTypingStyle } from "../editor/mathLiveKernelCommands";
 import { onPlatform } from "../runtime/platformConventions";
 import { HeaderMenu, type HeaderMenuItem } from "../components/HeaderMenu";
@@ -710,38 +713,77 @@ export function DocumentTextToolbar() {
     },
   ];
 
+  // B I U S and the two colours folded into one category button when the window is too narrow for them
+  // (the app header's last collapse level, styles/responsive.css)
+  const formatChoices = [
+    ["strong", Bold, t(lang, "Bold", "加粗"), "Mod-b", sourceBold],
+    ["em", Italic, t(lang, "Italic", "斜体"), "Mod-i", toggleSourceFormat("em")],
+    ["underline", Underline, t(lang, "Underline", "下划线"), "Mod-u", toggleSourceFormat("underline")],
+    ["strike", Strikethrough, t(lang, "Strikethrough", "删除线"), "Shift-Alt-5", toggleSourceFormat("strike")],
+  ] as const;
+  const formatItems: HeaderMenuItem[] = [
+    ...formatChoices.map(([mark, Icon, label, keys, command]): HeaderMenuItem => ({
+      kind: "check",
+      id: mark,
+      label,
+      icon: <Icon size={15} strokeWidth={2.2} />,
+      shortcut: chord(keys),
+      checked: sourceFormatActive(state, mark),
+      onSelect: exec(command),
+    })),
+    { kind: "divider", id: "d1" },
+    {
+      kind: "panel",
+      id: "text-color",
+      label: t(lang, "Font color", "字体颜色"),
+      icon: <FontColorIcon />,
+      render: (close) => <ColorPaletteBody kind="color" lang={lang} value={color} onApply={(c) => { close(); run(view, setAttrMark("textColor", c ? { color: c } : null)); }} />,
+    },
+    {
+      kind: "panel",
+      id: "highlight",
+      label: t(lang, "Highlight", "文字底色"),
+      icon: <Highlighter size={15} strokeWidth={2} />,
+      render: (close) => <ColorPaletteBody kind="backgroundColor" lang={lang} value={highlight} onApply={(c) => { close(); run(view, setAttrMark("highlight", c ? { color: c } : null)); }} />,
+    },
+  ];
+  const formatOn = formatChoices.some(([mark]) => sourceFormatActive(state, mark));
+
   return (
     <div className={"document-controls document-top-toolbar" + (inMath ? " is-in-formula" : "")} role="toolbar" aria-label={t(lang, "Document", "文档")}>
       <HeaderMenu id="doc-paragraph" align="start" icon={level > 0 ? [<Heading1 size={15} />, <Heading2 size={15} />, <Heading3 size={15} />][Math.min(level, 3) - 1] : <Pilcrow size={15} />} label={paragraphLabel} title={t(lang, "Paragraph", "段落")} items={paragraphItems} />
       <Divider />
-      <Button label={t(lang, `Bold (${chord("Mod-b")})`, `加粗 (${chord("Mod-b")})`)} active={sourceFormatActive(state, "strong")} onClick={() => run(view, sourceBold)}>
-        <Bold size={15} strokeWidth={2.2} />
-      </Button>
-      <Button label={t(lang, `Italic (${chord("Mod-i")})`, `斜体 (${chord("Mod-i")})`)} active={sourceFormatActive(state, "em")} onClick={() => run(view, toggleSourceFormat("em"))}>
-        <Italic size={15} strokeWidth={2.2} />
-      </Button>
-      <Button label={t(lang, `Underline (${chord("Mod-u")})`, `下划线 (${chord("Mod-u")})`)} active={sourceFormatActive(state, "underline")} onClick={() => run(view, toggleSourceFormat("underline"))}>
-        <Underline size={15} strokeWidth={2.2} />
-      </Button>
-      <Button label={t(lang, `Strikethrough (${chord("Shift-Alt-5")})`, `删除线 (${chord("Shift-Alt-5")})`)} active={sourceFormatActive(state, "strike")} onClick={() => run(view, toggleSourceFormat("strike"))}>
-        <Strikethrough size={15} strokeWidth={2.2} />
-      </Button>
-      <ColorMenuButton
-        kind="color"
-        lang={lang}
-        value={color}
-        label={t(lang, "Font color", "字体颜色")}
-        title={t(lang, "Font color", "字体颜色")}
-        onApply={(c) => run(view, setAttrMark("textColor", c ? { color: c } : null))}
-      />
-      <ColorMenuButton
-        kind="backgroundColor"
-        lang={lang}
-        value={highlight}
-        label={t(lang, "Highlight", "文字底色")}
-        title={t(lang, "Highlight", "文字底色")}
-        onApply={(c) => run(view, setAttrMark("highlight", c ? { color: c } : null))}
-      />
+      <div className="document-format-buttons">
+        <Button label={t(lang, `Bold (${chord("Mod-b")})`, `加粗 (${chord("Mod-b")})`)} active={sourceFormatActive(state, "strong")} onClick={() => run(view, sourceBold)}>
+          <Bold size={15} strokeWidth={2.2} />
+        </Button>
+        <Button label={t(lang, `Italic (${chord("Mod-i")})`, `斜体 (${chord("Mod-i")})`)} active={sourceFormatActive(state, "em")} onClick={() => run(view, toggleSourceFormat("em"))}>
+          <Italic size={15} strokeWidth={2.2} />
+        </Button>
+        <Button label={t(lang, `Underline (${chord("Mod-u")})`, `下划线 (${chord("Mod-u")})`)} active={sourceFormatActive(state, "underline")} onClick={() => run(view, toggleSourceFormat("underline"))}>
+          <Underline size={15} strokeWidth={2.2} />
+        </Button>
+        <Button label={t(lang, `Strikethrough (${chord("Shift-Alt-5")})`, `删除线 (${chord("Shift-Alt-5")})`)} active={sourceFormatActive(state, "strike")} onClick={() => run(view, toggleSourceFormat("strike"))}>
+          <Strikethrough size={15} strokeWidth={2.2} />
+        </Button>
+        <ColorMenuButton
+          kind="color"
+          lang={lang}
+          value={color}
+          label={t(lang, "Font color", "字体颜色")}
+          title={t(lang, "Font color", "字体颜色")}
+          onApply={(c) => run(view, setAttrMark("textColor", c ? { color: c } : null))}
+        />
+        <ColorMenuButton
+          kind="backgroundColor"
+          lang={lang}
+          value={highlight}
+          label={t(lang, "Highlight", "文字底色")}
+          title={t(lang, "Highlight", "文字底色")}
+          onApply={(c) => run(view, setAttrMark("highlight", c ? { color: c } : null))}
+        />
+      </div>
+      <HeaderMenu id="doc-format" className="document-format-menu" align="start" icon={<CaseSensitive size={17} strokeWidth={2} />} label={t(lang, "Format", "格式")} active={formatOn} items={formatItems} />
       <Divider />
       <HeaderMenu id="doc-list" align="start" icon={<ListIcon size={15} />} label={t(lang, "List", "列表")} active={list !== null} items={listItems} />
       <HeaderMenu id="doc-align" align="start" icon={<AlignIcon size={15} />} label={t(lang, "Align", "对齐")} items={alignItems} />

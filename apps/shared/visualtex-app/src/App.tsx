@@ -145,9 +145,7 @@ interface InlineOcrState {
 }
 
 const OCR_MODEL_STORAGE_KEY = "visualtex.ocr.model";
-const APP_HEADER_COLLAPSE_LEVELS = 9;
-/** From this level on, the document's toolbar has a row of its own under the header (styles/responsive.css). */
-const APP_HEADER_TOOLBAR_ROW_LEVEL = 6;
+const APP_HEADER_COLLAPSE_LEVELS = 10;
 
 function documentContentKey() {
   const { title, lines } = useEditorStore.getState();
@@ -355,8 +353,7 @@ function App() {
     if (!appHeader) return;
     return trackPriorityCollapse(appHeader, {
       maxLevel: APP_HEADER_COLLAPSE_LEVELS,
-      fits: (row, level) =>
-        childrenFitRow(row, level >= APP_HEADER_TOOLBAR_ROW_LEVEL ? (child) => child.classList.contains("document-toolbar-slot") : undefined),
+      fits: (row) => childrenFitRow(row),
     });
   }, [appHeader]);
 
