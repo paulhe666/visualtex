@@ -2,7 +2,7 @@
 // position after the atom at that offset (a slot's start is the offset of its
 // "first" atom). This module is the one rule for which offsets the caret may
 // stand at; keys, Tab, extension and (later) clicks only ever produce these.
-import { inIndexList, inMacroInternals, isPlaceholder, slotItems, slotOf, type CoreAtom } from "./structures.ts";
+import { bodyItems, inIndexList, inMacroInternals, isPlaceholder, isTransparentWrapper, slotItems, slotOf, type CoreAtom } from "./structures.ts";
 
 /** The part of the kernel model the core reads and drives. */
 export interface CoreModel {
@@ -59,9 +59,13 @@ export function isAllowedStop(model: CoreModel, offset: number): boolean {
     else if (p.type === "macro") inExpansion = false;
     else if (p.captureSelection && !inExpansion && !hasEditableBody(p)) return false;
   }
+  // a transparent wrapper ({…}, \displaystyle …) has no stops of its own: not after it (the stop after its last item
+  // is that place) and not at its start (the stop before it is) — an empty one keeps both, as an empty group did
+  if (isTransparentWrapper(atom) && bodyItems(atom).length > 0) return false;
+  if (atom.type === "first" && isTransparentWrapper(atom.parent) && !isEmptySlotStart(atom)) return false;
   // structures that skip their inner boundaries still have the one stop of an
   // empty slot (an accent's or an over/under's body, \underarc's, has all its stops)
-  if (atom.parent?.skipBoundary && atom.parent.type !== "accent" && atom.parent.type !== "overunder" && !isEmptySlotStart(atom)) {
+  if (atom.parent?.skipBoundary && !isTransparentWrapper(atom.parent) && atom.parent.type !== "accent" && atom.parent.type !== "overunder" && !isEmptySlotStart(atom)) {
     if (!atom.isFirstSibling && atom.isLastSibling) return false;
     if (atom.type === "first") return false;
   }

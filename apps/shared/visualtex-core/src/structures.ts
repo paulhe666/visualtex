@@ -108,6 +108,38 @@ export function slotOf(atom: CoreAtom): Slot | null {
 
 export const isPlaceholder = (a: CoreAtom | undefined): boolean => a?.type === "placeholder";
 
+/** Style switches: they set how the rest of their group is laid out and draw nothing of their own. */
+const STYLE_SWITCHES = new Set(["\\displaystyle", "\\textstyle", "\\scriptstyle", "\\scriptscriptstyle"]);
+
+/**
+ * A wrapper nobody sees: a bare group {…} (not one that holds its content as one item, as the decimal comma {,}) or
+ * a style switch (\displaystyle …). It has no caret stops of its own and keys reach through it: its start is the stop
+ * before it, its end the stop after its last item; Backspace and Delete take the item at its edge, and it goes when
+ * it is emptied (DESIGN.md §3). (Each was a structure: LaTeX written by OCR or MathType, {{\displaystyle …}} per row,
+ * had a second stop at the end of every row whose Backspace deleted the whole row, 2026-11-29.)
+ */
+export function isTransparentWrapper(atom: CoreAtom | undefined): boolean {
+  if (!atom) return false;
+  if (atom.type === "group") return !atom.captureSelection;
+  return STYLE_SWITCHES.has(atom.command ?? "") && atom._branches?.body !== undefined;
+}
+
+/** The atom whose stop stands for the place after `atom`: through transparent wrappers, the item at their end. */
+export function wrapperEnd(atom: CoreAtom): CoreAtom {
+  let at = atom;
+  while (isTransparentWrapper(at)) {
+    const items = bodyItems(at);
+    if (!items.length) break;
+    at = items[items.length - 1];
+  }
+  return at;
+}
+
+/** The items of a transparent wrapper (or of any atom's body). */
+export function bodyItems(atom: CoreAtom): CoreAtom[] {
+  return slotItems({ owner: atom, key: "body" });
+}
+
 /** An empty slot: no items, or only a placeholder (its persistence form). */
 export function isEmptySlot(slot: Slot): boolean {
   const items = slotItems(slot);

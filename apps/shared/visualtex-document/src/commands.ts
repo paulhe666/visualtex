@@ -3,7 +3,7 @@
 // (horizontalExit/verticalExit) and the formula session's.
 import { NodeSelection, Selection, TextSelection, type Command, type EditorState, type Transaction } from "prosemirror-state";
 import type { Node } from "prosemirror-model";
-import { formulaKey, openFormula, openFormulaId } from "./formulas.ts";
+import { formulaKey, openFormula, openFormulaId, pressInOpenFormula } from "./formulas.ts";
 import { isFormulaNodeName } from "./schema.ts";
 import { newNodeId } from "./ids.ts";
 
@@ -160,9 +160,14 @@ export const enterFormulaBackward = enterAdjacent(-1, false);
 export const enterFormulaDown = enterAdjacent(1, true);
 export const enterFormulaUp = enterAdjacent(-1, true);
 
-/** Backspace right after a formula / Delete right before one: the whole formula goes (Mathcha). */
+/**
+ * Backspace right after an inline formula / Delete right before one deletes the formula's last (first) item, as a key
+ * deletes one character of text: the caret goes into the formula and the key is pressed there; the formula goes once it
+ * is empty. (It used to delete the whole formula, as Mathcha does: a formula ending in a period lost everything when
+ * Backspace was pressed after it to delete the period, 2026-11-29.)
+ */
 function deleteAdjacentFormula(direction: -1 | 1): Command {
-  return (state, dispatch) => {
+  return (state, dispatch, view) => {
     const sel = state.selection;
     if (!(sel instanceof TextSelection) || !sel.empty || !sel.$cursor) return false;
     const $c = sel.$cursor;
@@ -190,7 +195,13 @@ function deleteAdjacentFormula(direction: -1 | 1): Command {
       if (dispatch) dispatch(state.tr.setSelection(NodeSelection.create(state.doc, pos)).scrollIntoView());
       return true;
     }
-    if (dispatch) dispatch(state.tr.delete(pos, pos + node!.nodeSize).scrollIntoView());
+    if (dispatch) {
+      if (!view) dispatch(state.tr.delete(pos, pos + node!.nodeSize).scrollIntoView());
+      else {
+        dispatch(openFormula(state.tr, pos, { kind: direction < 0 ? "end" : "start" }).scrollIntoView());
+        pressInOpenFormula(view, direction < 0 ? "Backspace" : "Delete");
+      }
+    }
     return true;
   };
 }

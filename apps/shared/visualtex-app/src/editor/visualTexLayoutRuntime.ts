@@ -341,6 +341,7 @@ export function createAppLayoutEngine(measure: NativeMeasure = measureNative): E
         pathGlyphs: paths,
         alphabetGlyphs: doubleStruck ? { bbm: doubleStruck } : undefined,
         caretState: visualTexEditingCore.caretState,
+        isCaretStop: (model, offset) => visualTexEditingCore.isAllowedStop(model, offset),
         letterFamilies: currentLetterFamilies,
         faceFamilies: currentFaceFamilies,
         spacing: currentSpacing,

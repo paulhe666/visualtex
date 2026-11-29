@@ -12,7 +12,7 @@ import { caretMode, inTextRun } from "./text.ts";
 import { ampersandAction, collapseToEnd, enterAction, escapeAction, type AmpersandAction, type EnterAction, type EscapeAction, type KeyModifiers } from "./keys.ts";
 import { captureCaret, restoreCaret, type CaretSnapshot } from "./restore.ts";
 import { allowedStops, isAllowedStop, type CoreModel } from "./stops.ts";
-import { slotOrder, type CoreAtom, type FractionOrder, type Slot, type SlotKey } from "./structures.ts";
+import { isTransparentWrapper, slotOrder, type CoreAtom, type FractionOrder, type Slot, type SlotKey } from "./structures.ts";
 
 export type { EditingHost, SelectionDragHost, SpaceKernel, TabKernel } from "./navigation.ts";
 export type { AmpersandAction, EnterAction, EscapeAction, KeyModifiers } from "./keys.ts";
@@ -94,6 +94,8 @@ export interface EditingCore {
   slotOrder(atom: CoreAtom, fractionOrder: FractionOrder): SlotKey[];
   /** Whether the caret may stand at a kernel offset. */
   isAllowedStop(model: CoreModel, offset: number): boolean;
+  /** A bare group or a style switch: no stops of its own, keys reach through it (structures.ts). */
+  isTransparentWrapper(atom: CoreAtom | undefined): boolean;
   /** Every allowed stop, in keyboard order. */
   allowedStops(model: CoreModel): number[];
   moveHorizontal(model: CoreModel, direction: -1 | 1): boolean;
@@ -143,10 +145,20 @@ function frameOf(mathfield: KernelMathfield, geometry: EditorGeometry): Frame | 
   const root = mathfield.field?.querySelector<HTMLElement>(".ML__vtx");
   if (!root) return null;
   const box = root.getBoundingClientRect();
-  // geometry.height/depth are the drawn box's (it covers markers and carets)
+  // The scale and the baseline are read from what is drawn: the root's font size and its strut, whose bottom is the
+  // baseline (painter.ts formulaHtml). They used to come from the box's height taken as the geometry's, which covers
+  // the caret's room — but a document's formula is drawn without that room (visualTexNoCaretRoom: the size of its
+  // picture), so its scale came out 10-20% small and every click landed further right of its caret the further right
+  // it was in the formula (2026-11-29, the user: "off by a fixed distance").
+  const fontPx = parseFloat(getComputedStyle(root).fontSize) || 0;
+  const strut = root.querySelector<HTMLElement>(":scope > .ML__strut");
+  const strutEm = strut ? parseFloat(strut.style.height) : NaN;
+  const strutBox = strut?.getBoundingClientRect();
+  // (a transform or a zoom scales the strut with the rest)
+  const drawn = strutBox && strutEm > 0 && fontPx > 0 ? strutBox.height / (strutEm * fontPx) : 1;
   const total = geometry.height + geometry.depth;
-  const px = box.height > 0 && total > 0 ? box.height / total : parseFloat(getComputedStyle(root).fontSize) / TEN_PT;
-  const height = geometry.height;
+  const px = fontPx > 0 ? (fontPx * drawn) / TEN_PT : box.height > 0 && total > 0 ? box.height / total : 0;
+  const baselineTop = strutBox && strutEm > 0 ? strutBox.bottom : box.top + geometry.height * px;
   const markers = geometry.alignMarkers;
   let spaces: number[] = [];
   if (markers.length > 0) {
@@ -161,7 +173,7 @@ function frameOf(mathfield: KernelMathfield, geometry: EditorGeometry): Frame | 
     for (let j = 0; j < markers.length && markers[j] <= x; j++) s += spaces[j];
     return s;
   };
-  return { left: box.left, baselineTop: box.top + height * px, px, align, markers, spaces };
+  return { left: box.left, baselineTop, px, align, markers, spaces };
 }
 
 /** A page point in formula units (a point inside an alignment space is at its marker). */
@@ -324,6 +336,7 @@ export function createEditingCore(): EditingCore {
 
     slotOrder,
     isAllowedStop,
+    isTransparentWrapper,
     allowedStops,
     moveHorizontal(model, direction) {
       return moveHorizontal(model, direction, hostOf(model));

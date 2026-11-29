@@ -49,7 +49,8 @@ formula's top level. Items in a slot are atoms.
 **Stop** — a caret position: `(slot, i)`, between item `i-1` and item `i`, `0 ≤ i ≤ length`. During migration a stop
 is stored as the kernel offset it maps to (offset of the slot's `first` atom for `i = 0`, otherwise the offset of item
 `i-1`); every stop maps to exactly one offset. A stop is **allowed** unless its slot lies inside an atomic structure's
-internals (see `atomic`). Arrows, Tab, clicks, insertions and restores only ever produce allowed stops.
+internals (see `atomic`) or it is a transparent wrapper's own (see the table). Arrows, Tab, clicks, insertions and
+restores only ever produce allowed stops.
 
 **Structure spec** — one entry per structure kind, the only place its behaviour is described:
 - `slots`: slot names in navigation order (used identically by arrows, Tab, Shift+Tab, Backspace order and hit-testing);
@@ -82,7 +83,8 @@ Order is reading order, the same for every key. Decisions marked ★ change toda
 | root `\sqrt[n]{x}` | index, radicand | — | index: drop; radicand: marker | one order for arrows and Tab ★ |
 | `\left…\right` | body | — | marker | |
 | accents, over/under (`\hat`, `\overline`, `\overset`, `\underbrace`, `\underarc`), `\mathop` | body, then above/below | above/below body | marker | the body is a slot with all its stops, filled or empty (2026-11-15: `\hat{a}` could be typed but never edited again) ★ |
-| array, matrix, cases, aligned | cells row by row | rows | marker | last-cell Tab adds a row and keeps the column for align/split ★ |
+| array, matrix, cases, aligned | cells row by row | rows | marker | last-cell Tab adds a row and keeps the column for align/split ★; Backspace after it goes to the end of its last filled cell, Delete before it to the start of its first cell, as other structures are entered first (user 2026-11-29: a system of equations went in one press) ★ |
+| transparent wrapper: bare group `{…}`, style switch (`\displaystyle`, `\textstyle`, `\scriptstyle`, `\scriptscriptstyle`) | — (its items count as the slot's) | — | — | no stops of its own (none after it, none at its start unless it is empty); Backspace/Delete reach through it to the character beside it and remove a wrapper they empty; saving writes no extra braces. OCR and MathType write rows as `{{\displaystyle …}}`, and the wrappers' stops looked like an invisible place where Backspace deleted the whole row (user 2026-11-29) ★. `{,}` is not a wrapper: it stays one item |
 | macro (`\ket`, `\bra`, `\braket`, …) | its arguments | — | marker | atomic: one Tab from an argument leaves the macro; no stops inside its expansion, but every argument is reachable whatever the expansion wraps it in (`\mel`'s `\smash`, `\va`'s `\vec`) ★ |
 | text run (`\text{…}`) | — (items are characters) | — | — | caret inside the run is text mode; at either edge math (§6.6) |
 | top level | — | — | — | |
@@ -136,19 +138,26 @@ The engine already places every glyph in TeX's layout. It additionally returns a
   the slot's x-box), drawn by the engine itself; the caret in that slot touches its left edge and spans its height;
 - `selectionRects(range)`, `insideCue(stop)` — rectangles for the selection highlight; the delimiters/sign of the
   structure holding the caret are tinted with the caret colour (as the old build did);
-- `hitTest(point)` — page point → allowed stop, by AxMath's rule (research: `claude-work/axmath-mouse-reverse`,
-  `selection-caret.md` §2; `rectHit.ts`): no nearest-point search and no glyph outlines, but one rectangle per atom in
-  device pixels (truncated as Windows does; left and top edges in, right and bottom out). Across, an atom's rectangle
-  runs from the caret before it to the caret after it (its advance: the space around an operator is the operator's),
-  1 px wider each side, 3 px on the left of a slot's start (the caret before the first item is easy to reach; an
-  empty slot's start is its marker); up and down, its own box 0.2em higher and lower (`HIT_VERTICAL_MARGIN_EM`, a
-  choice: AxMath reads this margin from its style profile), at the top level of the formula the whole row (the
-  field's box). The point is tested along a slot's atoms in order (where two rectangles meet, the first one's: a base
-  takes the pixel or two where its scripts start); in an atom its slots come first, in their order; when no slot
-  holds the point the middle of the atom's rectangle decides: the stop after it (right half) or before it (left
-  half). A stop the caret may not take (a macro's expansion, a phantom) becomes the nearest enclosing
-  atom's stop before or after it. Nothing in the row: the formula's first stop if the point is left of it, else its
-  last.
+- `hitTest(point)` — page point → allowed stop, after AxMath's rule (research: `claude-work/axmath-mouse-reverse`,
+  `selection-caret.md` §2; `rectHit.ts`): no nearest-point search and no glyph outlines, but rectangles per atom in
+  device pixels (truncated as Windows does; left and top edges in, right and bottom out). An atom's box runs across
+  from the caret before it to the caret after it (its advance: the space around an operator is the operator's; a base
+  ends where its scripts begin) and up and down over its own box, at the top level of the formula over the whole row
+  (the field's box); its reach is that box 1 px wider each side, 3 px on the left of a slot's start (a slot's start
+  has only a reach: an empty slot's is its marker), and 0.2em higher and lower (`HIT_VERTICAL_MARGIN_EM`, a choice:
+  AxMath reads this margin from its style profile). One rule decides between neighbours: a box holding the point wins
+  over a reach — along a slot's atoms and among an atom's slots. (AxMath takes the first rectangle in order, so a base
+  took the pixel or two where its scripts start and a subscript's margin the foot of the superscript above it; with
+  scripts drawn 3 px wide in a document fit to the window that was half a letter, user 2026-11-29.) In an atom its
+  slots come first, in their order; when no slot holds the point the middle of the atom's own box decides: the stop
+  after it (right half) or before it (left half). A stop the caret may not take (a macro's expansion, a phantom)
+  becomes the nearest enclosing atom's stop before or after it. In an array each cell's box is its row's band times
+  its column's band (neighbouring bands meet halfway between their items, the outer ones reach the array's edges), so
+  a point beside a short row lands at that row's end, not after the array; an atom with no box of its own (a group,
+  an array) spans the boxes of what it holds. Nothing in the row: the formula's first stop if the
+  point is left of it, else its last. The formula's page frame (scale and baseline) is read from what is drawn — the
+  root's font size and its strut, whose bottom is the baseline — not from the geometry's height: a document draws its
+  formulas without the caret's room (the size of their pictures), and the geometry's height includes it.
 
 **The L-shaped caret** (user, 2026-11-16: "when the cursor is inside an accent the underline covers only the characters
 inside the accent; the same for everything else", learnt from AxMath: its caret walked through ~14 formulas with
