@@ -4,7 +4,7 @@
 // the formula out; the kernel and the app ask this module instead of
 // measuring the drawn page.
 import { caretReach, stopAt, type CaretState, type EditorGeometry, type GeometryRect } from "../../tex-layout/src/index.ts";
-import { enterSlot, firstEmptySlotStop, goToStop, moveHorizontal, moveToSlotEdge, space, tab, vertical, type EditingHost, type SelectionDragHost, type SpaceKernel, type TabKernel } from "./navigation.ts";
+import { enterSlot, firstEmptySlotStop, goToStop, moveHorizontal, moveToSlotEdge, space, tab, vertical, type EditingHost, type SelectionDragHost, type SpaceKernel } from "./navigation.ts";
 import { itemAt, type FormulaPoint } from "./pointer.ts";
 import { rectHitTest, type RectHitView } from "./rectHit.ts";
 import { extend, extendTo, select, selectGroup, selectItem, selectSlot } from "./selection.ts";
@@ -14,7 +14,7 @@ import { captureCaret, restoreCaret, type CaretSnapshot } from "./restore.ts";
 import { allowedStops, isAllowedStop, type CoreModel } from "./stops.ts";
 import { isTransparentWrapper, slotOrder, type CoreAtom, type FractionOrder, type Slot, type SlotKey } from "./structures.ts";
 
-export type { EditingHost, SelectionDragHost, SpaceKernel, TabKernel } from "./navigation.ts";
+export type { EditingHost, SelectionDragHost, SpaceKernel } from "./navigation.ts";
 export type { AmpersandAction, EnterAction, EscapeAction, KeyModifiers } from "./keys.ts";
 export type { CaretSnapshot } from "./restore.ts";
 export type { CoreAtom, SlotKey } from "./structures.ts";
@@ -101,7 +101,7 @@ export interface EditingCore {
   moveHorizontal(model: CoreModel, direction: -1 | 1): boolean;
   /** Home/End (thenFormula: a second press goes to the formula's start/end) and Ctrl+Arrow. */
   moveToSlotEdge(model: CoreModel, direction: -1 | 1, thenFormula: boolean): boolean;
-  tab(model: CoreModel, direction: -1 | 1, fractionOrder: FractionOrder, kernel: TabKernel): boolean;
+  tab(model: CoreModel, direction: -1 | 1, fractionOrder: FractionOrder): boolean;
   vertical(model: CoreModel, direction: -1 | 1, fractionOrder: FractionOrder, extend?: boolean): boolean;
   /** Space in math: a word space beside text, else a visible space (\ ); it never moves the caret. */
   space(model: CoreModel, kernel: SpaceKernel): boolean;
@@ -342,8 +342,8 @@ export function createEditingCore(): EditingCore {
       return moveHorizontal(model, direction, hostOf(model));
     },
     moveToSlotEdge,
-    tab(model, direction, fractionOrder, kernel) {
-      return tab(model, direction, { fractionOrder, host: hostOf(model) }, kernel);
+    tab(model, direction, fractionOrder) {
+      return tab(model, direction, { fractionOrder, host: hostOf(model) });
     },
     vertical(model, direction, fractionOrder, extend = false) {
       return vertical(model, direction, { fractionOrder, host: hostOf(model) }, extend);

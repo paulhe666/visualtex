@@ -521,7 +521,7 @@ export function DocumentFormulaField({ id, latex, display, entry, fontSize, call
           // an empty display formula takes no empty line
           if (field.getValue("latex-without-placeholders").trim())
             mutate(field, () => insertMathLiveRowBreak(field, /^\s*\\begin\{gathered\}/.test(field.value) ? "gathered" : "aligned"));
-        } else if (action === "case-row") mutate(field, () => field.executeCommand("addRowAfter"));
+        } else if (action === "table-row") mutate(field, () => field.executeCommand("addRowAfter"));
         else splitAtCaret(field);
         return;
       }

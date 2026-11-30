@@ -2,7 +2,7 @@
 // at the caret, decided in one place. The core performs what it owns
 // (collapsing a selection); the editor performs row commands (rows are its
 // model) and the kernel completes the LaTeX box.
-import { goTo } from "./navigation.ts";
+import { goTo, isLineBlock } from "./navigation.ts";
 import type { CoreModel } from "./stops.ts";
 import type { CoreAtom } from "./structures.ts";
 
@@ -20,8 +20,8 @@ export type EnterAction =
   | "row-break"
   /** in the LaTeX box: the kernel completes the typed command */
   | "complete"
-  /** inside cases: a new case row */
-  | "case-row"
+  /** in a table (cases, a matrix, an array of columns): a new row after the caret's */
+  | "table-row"
   /** elsewhere: split the formula row at the caret (a new row after it at its end or inside a structure) */
   | "split-row";
 
@@ -49,13 +49,23 @@ function environmentAt(model: CoreModel): string | undefined {
   return undefined;
 }
 
+/** The innermost array holding the caret when it is a table (cases, a matrix, an array of columns), not a block of
+ *  lines (aligned, gathered, a one-column array), whose lines are Shift+Enter's. */
+function tableAt(model: CoreModel): CoreAtom | undefined {
+  for (let a: CoreAtom | undefined = model.at(model.position)?.parent; a; a = a.parent) {
+    if (a.type === "array") return isLineBlock(a) ? undefined : a;
+  }
+  return undefined;
+}
+
 const plain = (keys: KeyModifiers) => !keys.altKey && !keys.ctrlKey && !keys.metaKey;
 
 /** Enter (rawLatex: the LaTeX box holds typed text). The editor's row hotkeys are matched before this. */
 export function enterAction(model: CoreModel, keys: KeyModifiers, rawLatex: boolean): EnterAction {
   if (keys.shiftKey && plain(keys) && !keys.isComposing && !rawLatex) return "row-break";
   if (rawLatex || model.mode === "latex") return "complete";
-  if (environmentAt(model) === "cases") return "case-row";
+  // (Tab only moves, also from a table's last cell: rows are Enter's, user 2026-11-30)
+  if (tableAt(model)) return "table-row";
   return "split-row";
 }
 

@@ -56,6 +56,7 @@
     "test:editor-scenarios": "npm run build:desktop && node ../shared/visualtex-app/tests/editor-scenarios/runner.mjs --all",
     "test:editor:run": "node scripts/editor_regression_smoke.mjs",
     "test:formula-slot-reachability": "npm run build:desktop && node ../shared/visualtex-app/tests/formula_slot_reachability_regression.mjs",
+    "test:formula-tab-moves": "npm run build:desktop && node ../shared/visualtex-app/tests/formula_tab_moves_regression.mjs",
     "test:formula-script-click": "npm run build:desktop && node ../shared/visualtex-app/tests/formula_script_click_regression.mjs",
     "test:formula-transparent-wrapper": "npm run build:desktop && node ../shared/visualtex-app/tests/formula_transparent_wrapper_regression.mjs",
     "test:formula-hotkeys": "npm run build:desktop && node scripts/formula_hotkey_regression.mjs",

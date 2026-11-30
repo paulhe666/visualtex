@@ -66,12 +66,6 @@ export interface NavigationContext {
   host: EditingHost | undefined;
 }
 
-/** Kernel operations a Tab may need (the kernel owns the array model). */
-export interface TabKernel {
-  /** Add a row after the caret's row of the array the caret is in; true if added. */
-  addRowAfter(): boolean;
-}
-
 type Direction = -1 | 1;
 
 /** The stop the caret moves from: the slot start in an empty slot, the moving edge of a range. */
@@ -249,14 +243,19 @@ function caretOperand(model: CoreModel, from: number): { end: number; level: num
  * Rows that are lines of a formula rather than rows of a table: the multi-line environments, and an array of one
  * column (what a pasted \begin{array}{r} of lines is).
  */
-function isLineBlock(structure: CoreAtom): boolean {
+export function isLineBlock(structure: CoreAtom): boolean {
   const name = structure.environmentName ?? "";
   if (/^(lines|aligned|alignedat|gathered|split|multlined|subarray|substack)$/.test(name)) return true;
   if (/^(align|flalign|alignat|gather|multline|eqnarray)\*?$/.test(name)) return true;
   return name === "array" && (structure.rows?.[0]?.length ?? 0) <= 1;
 }
 
-export function tab(model: CoreModel, direction: Direction, context: NavigationContext, kernel: TabKernel): boolean {
+/**
+ * Tab / Shift+Tab (DESIGN §6.3) only move: the next empty slot, else the next slot of the structure, else out of it,
+ * for an array's last cell as for any structure's last slot. Rows are Enter's (keys.ts enterAction): Tab used to add
+ * one in a matrix's or cases' last cell, so it never left them and did what Enter does (user 2026-11-30).
+ */
+export function tab(model: CoreModel, direction: Direction, context: NavigationContext): boolean {
   if (model.mode === "latex") return false;
   const from = originStop(model, direction);
   const atom = model.at(from);
@@ -294,13 +293,8 @@ export function tab(model: CoreModel, direction: Direction, context: NavigationC
   const next = current < 0 ? undefined : slots[current + direction];
   const inLastCell = !!structure.rows && Array.isArray(slot.key) && next === undefined && direction > 0;
   if (next) return enterSlot(model, next, direction);
-  // 3. The last cell of a matrix or cases: a new row (the kernel puts the caret in it). A block of lines does not
-  // grow with Tab: its lines are made with Enter, and a row nobody asked for is what Tab left behind there.
   const lines = isLineBlock(structure);
-  if (inLastCell && !lines) {
-    if (kernel.addRowAfter()) return true;
-  }
-  // 4. Out of the structure, one level. At the top level the host may leave the formula forward (a
+  // 3. Out of the structure, one level. At the top level the host may leave the formula forward (a
   // document's formula, as Mathcha's Tab does); otherwise there is nowhere to go.
   if (!structure.parent || structure.type === "root") {
     if (direction > 0 && context.host?.horizontalExit?.(1)) return true;

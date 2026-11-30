@@ -1446,7 +1446,7 @@ export function AnywhereApp() {
       }
       // Enter takes the highlighted candidate.
       if (candidates) return;
-      // Enter completes a command being typed, and adds a row in cases.
+      // Enter completes a command being typed, and adds a row in a table (cases, a matrix).
       if (field && hasRawLatexInput(field)) return;
       const action = model ? visualTexEditingCore.enterAction(model, event, false) : "split-row";
       if (action !== "split-row") {

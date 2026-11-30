@@ -83,7 +83,7 @@ Order is reading order, the same for every key. Decisions marked ★ change toda
 | root `\sqrt[n]{x}` | index, radicand | — | index: drop; radicand: marker | one order for arrows and Tab ★ |
 | `\left…\right` | body | — | marker | |
 | accents, over/under (`\hat`, `\overline`, `\overset`, `\underbrace`, `\underarc`), `\mathop` | body, then above/below | above/below body | marker | the body is a slot with all its stops, filled or empty (2026-11-15: `\hat{a}` could be typed but never edited again) ★ |
-| array, matrix, cases, aligned | cells row by row | rows | marker | last-cell Tab adds a row and keeps the column for align/split ★; Backspace after it goes to the end of its last filled cell, Delete before it to the start of its first cell, as other structures are entered first (user 2026-11-29: a system of equations went in one press) ★ |
+| array, matrix, cases, aligned | cells row by row | rows | marker | Tab from the last cell leaves the array like any structure's last slot; Enter adds a row to a table (cases, a matrix, an array of columns), Shift+Enter a line to a block of lines (user 2026-11-30: Tab added a row there, as Enter does, and never left) ★; Backspace after it goes to the end of its last filled cell, Delete before it to the start of its first cell, as other structures are entered first (user 2026-11-29: a system of equations went in one press) ★ |
 | transparent wrapper: bare group `{…}`, style switch (`\displaystyle`, `\textstyle`, `\scriptstyle`, `\scriptscriptstyle`) | — (its items count as the slot's) | — | — | no stops of its own (none after it, none at its start unless it is empty); Backspace/Delete reach through it to the character beside it and remove a wrapper they empty; saving writes no extra braces. OCR and MathType write rows as `{{\displaystyle …}}`, and the wrappers' stops looked like an invisible place where Backspace deleted the whole row (user 2026-11-29) ★. `{,}` is not a wrapper: it stays one item |
 | macro (`\ket`, `\bra`, `\braket`, …) | its arguments | — | marker | atomic: one Tab from an argument leaves the macro; no stops inside its expansion, but every argument is reachable whatever the expansion wraps it in (`\mel`'s `\smash`, `\va`'s `\vec`) ★ |
 | text run (`\text{…}`) | — (items are characters) | — | — | caret inside the run is text mode; at either edge math (§6.6) |
@@ -197,8 +197,8 @@ Within the structure holding the caret: next empty slot ahead in the current slo
 structure, else out of the structure (after it). Atomic structures are left in one press. In a big operator's operand
 (§4) Tab looks for empty slots in the operand only, then leaves it at its end, outside it (the caret's next level
 there): out of the integral or sum, one operand per press, before the row's own rules (the host leaves the formula only
-from outside every operand). Test: `caret_operand_regression.mjs`. In the last cell of an
-array, Tab adds a row. While a command is being typed, Tab accepts the suggestion (handled by the completion, which
+from outside every operand). Test: `caret_operand_regression.mjs`. Tab only moves: from an array's last cell it
+leaves the array as from any structure's last slot; rows are Enter's (§6.11). While a command is being typed, Tab accepts the suggestion (handled by the completion, which
 reports back to the core). Tab never moves focus out of the field; Esc-then-Tab leaves the formula as today.
 
 ### 6.4 Up/Down
@@ -280,7 +280,8 @@ at 0 ms, next frame and 80 ms reversed fast typing — ArrowUp, x, y gave "yx" �
 
 ### 6.11 Enter and Escape
 Enter: Shift+Enter (no other modifier, not composing, no LaTeX typed in the box) breaks the line inside the formula
-(it becomes aligned or gathered); in the LaTeX box Enter completes the command; inside `cases` it adds a case row;
+(it becomes aligned or gathered); in the LaTeX box Enter completes the command; in a table (`cases`, a matrix, an array of columns; the innermost array
+holding the caret, not a block of lines) it adds a row after the caret's;
 elsewhere, with or without modifiers (after the editor's row hotkeys), it splits the formula row at the caret — a new
 row after it when the caret is at its end or inside a structure. Escape with a selection collapses it to its end
 (the kernel would turn it into a raw LaTeX group whose text the saved value drops); otherwise it opens the LaTeX box,
@@ -335,7 +336,7 @@ DOM, style geometry.
    creates one).
 5. The fraction-order setting applies to Tab as well.
 6. An accent's body (and `\mathop`'s, an over/under's) is a slot like any other: reachable by keys and clicks, filled or empty (2026-11-15).
-7. Last-cell Tab in align/split keeps the column of the new row.
+7. Tab only moves; rows are Enter's: from the last cell of a matrix or `cases` Tab leaves it (it used to add a row, user 2026-11-30).
 8. Space is a visible space `\ ` everywhere (a word space beside text); it never moves the caret. Besides that it only
    chooses a candidate, confirms a quick escape and finishes a function name. Leaving a structure is Tab, Right or its
    closing character. (2026-11-11: Space used to leave the structure it was typed in: "(n mod p)" lost its parentheses
