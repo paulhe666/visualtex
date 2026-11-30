@@ -872,7 +872,8 @@ kbd {
   border: 1px solid var(--border);
   background: var(--surface);
   transform: translate(-50%, -50%);
-  overflow: hidden;
+  /* the frame never scrolls; its pages do */
+  overflow: clip;
   animation: dialog-in 170ms ease-out;
 }
 
@@ -1562,6 +1563,12 @@ kbd {
   font-weight: 700;
 }
 
+.switch-row {
+  position: relative;
+}
+
+/* hidden in its row (the row holds it: placed by the dialog instead, it lay outside the page's scrolling, and focusing
+   it scrolled the dialog's frame, user 2026-11-30) */
 .switch-row input {
   position: absolute;
   opacity: 0;
@@ -6611,6 +6618,7 @@ html body #mathlive-suggestion-popover .ML__popover__keybinding {
 
 /* Formula input method: the English-input switch, a row like the shortcuts' (the switch where their keys are) */
 .anywhere-english-input-row {
+  position: relative;
   cursor: pointer;
 }
 

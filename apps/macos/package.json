@@ -45,6 +45,7 @@
     "test:document-tutorial-cards": "tsx --import ../shared/visualtex-app/testing/node-loader.mjs ../shared/visualtex-app/tests/document_tutorial_cards_regression.mts",
     "test:document-tutorial-fit": "npm run build:desktop && node ../shared/visualtex-app/tests/document_tutorial_fit_regression.mjs",
     "test:document-toolbar-header": "npm run build:desktop && node ../shared/visualtex-app/tests/document_toolbar_header_regression.mjs",
+    "test:settings-switch-focus": "npm run build:desktop && node ../shared/visualtex-app/tests/settings_switch_focus_regression.mjs",
     "test:document-backspace-after-formula": "npm run build:desktop && node ../shared/visualtex-app/tests/document_backspace_after_formula_regression.mjs",
     "test:editor-cleanup": "tsx --import ../shared/visualtex-app/testing/node-loader.mjs scripts/command_registry_contract_regression.mts && node scripts/editor_cleanup_regression.mjs",
     "test:editor-lifecycle": "node scripts/editor_lifecycle_regression.mjs",
