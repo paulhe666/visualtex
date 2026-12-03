@@ -1,0 +1,52 @@
+{
+ "name": "f01-quadratic",
+ "profile": "mixed",
+ "elapsed_s": 1.188,
+ "result": {
+  "text": "$$\n\\begin{aligned}\n- b \\pm \\sqrt { b ^ { 2 } - 4 a c } \\\\\nx &= \\fbox { 2 a }\n\\end{aligned}\n$$",
+  "regions": [],
+  "blocks": [
+   {
+    "kind": "formula",
+    "box": [
+     [
+      0.0,
+      0.0
+     ],
+     [
+      440.0,
+      0.0
+     ],
+     [
+      440.0,
+      182.0
+     ],
+     [
+      0.0,
+      182.0
+     ]
+    ],
+    "text": "\\begin{aligned}\n- b \\pm \\sqrt { b ^ { 2 } - 4 a c } \\\\\nx &= \\fbox { 2 a }\n\\end{aligned}",
+    "score": 0.9295373862499701,
+    "source": "formula_rec",
+    "page_index": null,
+    "image_size": [
+     440,
+     182
+    ],
+    "line_id": 0,
+    "reading_order": 0,
+    "is_display": true,
+    "role": "formula",
+    "column": 0,
+    "paragraph_id": 0,
+    "confidence_flags": [
+     "display_formula"
+    ],
+    "heading_level": null,
+    "markdown_text": ""
+   }
+  ],
+  "provider": "CPUExecutionProvider"
+ }
+}

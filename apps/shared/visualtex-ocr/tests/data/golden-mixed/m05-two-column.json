@@ -1,0 +1,747 @@
+{
+ "name": "m05-two-column",
+ "profile": "mixed",
+ "elapsed_s": 2.633,
+ "result": {
+  "text": "In the canonical ensemble the probability of $^ \\mathrm { a }$ state The heat capacity is related to the energy fluctuations\nwith energy $E _ { i }$ .s $p _ { i } = e ^ { - \\beta E _ { i } } / Z$ . The mean energy by\nfollows from\n\n$$\nC _ { V } = k _ { B } \\beta ^ { 2 } \\left( \\langle E ^ { 2 } \\rangle - \\langle E \\rangle ^ { 2 } \\right),\n$$\n\n$$\n\\langle E \\rangle = - \\frac { \\partial \\operatorname { l n } Z } { \\partial \\beta }.\n$$\n\nwhich is always non-negative.",
+  "regions": [
+   {
+    "box": [
+     [
+      1048.0,
+      222.0
+     ],
+     [
+      1575.0,
+      222.0
+     ],
+     [
+      1575.0,
+      274.0
+     ],
+     [
+      1048.0,
+      274.0
+     ]
+    ],
+    "text": "which is always non-negative.",
+    "score": 0.99875
+   },
+   {
+    "box": [
+     [
+      27.0,
+      130.0
+     ],
+     [
+      256.0,
+      130.0
+     ],
+     [
+      256.0,
+      187.0
+     ],
+     [
+      27.0,
+      187.0
+     ]
+    ],
+    "text": "follows from",
+    "score": 0.98527
+   },
+   {
+    "box": [
+     [
+      1048.0,
+      85.0
+     ],
+     [
+      1103.0,
+      85.0
+     ],
+     [
+      1103.0,
+      133.0
+     ],
+     [
+      1048.0,
+      133.0
+     ]
+    ],
+    "text": "by",
+    "score": 0.99974
+   },
+   {
+    "box": [
+     [
+      23.0,
+      67.0
+     ],
+     [
+      248.83377075195312,
+      67.0
+     ],
+     [
+      248.83377075195312,
+      139.0
+     ],
+     [
+      23.0,
+      139.0
+     ]
+    ],
+    "text": "with energy",
+    "score": 0.99943
+   },
+   {
+    "box": [
+     [
+      297.1394348144531,
+      67.0
+     ],
+     [
+      339.88775634765625,
+      67.0
+     ],
+     [
+      339.88775634765625,
+      139.0
+     ],
+     [
+      297.1394348144531,
+      139.0
+     ]
+    ],
+    "text": ".s",
+    "score": 0.56718
+   },
+   {
+    "box": [
+     [
+      577.636962890625,
+      67.0
+     ],
+     [
+      906.0,
+      67.0
+     ],
+     [
+      906.0,
+      139.0
+     ],
+     [
+      577.636962890625,
+      139.0
+     ]
+    ],
+    "text": ". The mean energy",
+    "score": 0.98219
+   },
+   {
+    "box": [
+     [
+      1046.0,
+      22.0
+     ],
+     [
+      2000.0,
+      22.0
+     ],
+     [
+      2000.0,
+      81.0
+     ],
+     [
+      1046.0,
+      81.0
+     ]
+    ],
+    "text": "The heat capacity is related to the energy fluctuations",
+    "score": 0.9879
+   },
+   {
+    "box": [
+     [
+      27.0,
+      24.0
+     ],
+     [
+      804.2970581054688,
+      24.0
+     ],
+     [
+      804.2970581054688,
+      78.0
+     ],
+     [
+      27.0,
+      78.0
+     ]
+    ],
+    "text": "In the canonical ensemble the probability of",
+    "score": 0.9707
+   },
+   {
+    "box": [
+     [
+      831.1973876953125,
+      24.0
+     ],
+     [
+      931.0,
+      24.0
+     ],
+     [
+      931.0,
+      78.0
+     ],
+     [
+      831.1973876953125,
+      78.0
+     ]
+    ],
+    "text": "state",
+    "score": 0.99869
+   }
+  ],
+  "blocks": [
+   {
+    "kind": "text",
+    "box": [
+     [
+      27.0,
+      24.0
+     ],
+     [
+      804.2970581054688,
+      24.0
+     ],
+     [
+      804.2970581054688,
+      78.0
+     ],
+     [
+      27.0,
+      78.0
+     ]
+    ],
+    "text": "In the canonical ensemble the probability of",
+    "score": 0.9707,
+    "source": "text_rec",
+    "page_index": null,
+    "image_size": [
+     2032,
+     348
+    ],
+    "line_id": 0,
+    "reading_order": 0,
+    "is_display": false,
+    "role": "paragraph",
+    "column": 0,
+    "paragraph_id": 0,
+    "confidence_flags": [],
+    "heading_level": null,
+    "markdown_text": ""
+   },
+   {
+    "kind": "embedding",
+    "box": [
+     [
+      804.2970581054688,
+      35.17106246948242
+     ],
+     [
+      831.1973876953125,
+      35.17106246948242
+     ],
+     [
+      831.1973876953125,
+      70.5926742553711
+     ],
+     [
+      804.2970581054688,
+      70.5926742553711
+     ]
+    ],
+    "text": "^ \\mathrm { a }",
+    "score": 0.5893198847770691,
+    "source": "formula_rec",
+    "page_index": null,
+    "image_size": [
+     2032,
+     348
+    ],
+    "line_id": 0,
+    "reading_order": 1,
+    "is_display": false,
+    "role": "formula",
+    "column": 0,
+    "paragraph_id": 0,
+    "confidence_flags": [],
+    "heading_level": null,
+    "markdown_text": ""
+   },
+   {
+    "kind": "text",
+    "box": [
+     [
+      831.1973876953125,
+      24.0
+     ],
+     [
+      931.0,
+      24.0
+     ],
+     [
+      931.0,
+      78.0
+     ],
+     [
+      831.1973876953125,
+      78.0
+     ]
+    ],
+    "text": "state",
+    "score": 0.99869,
+    "source": "text_rec",
+    "page_index": null,
+    "image_size": [
+     2032,
+     348
+    ],
+    "line_id": 0,
+    "reading_order": 2,
+    "is_display": false,
+    "role": "paragraph",
+    "column": 0,
+    "paragraph_id": 0,
+    "confidence_flags": [],
+    "heading_level": null,
+    "markdown_text": ""
+   },
+   {
+    "kind": "text",
+    "box": [
+     [
+      1046.0,
+      22.0
+     ],
+     [
+      2000.0,
+      22.0
+     ],
+     [
+      2000.0,
+      81.0
+     ],
+     [
+      1046.0,
+      81.0
+     ]
+    ],
+    "text": "The heat capacity is related to the energy fluctuations",
+    "score": 0.9879,
+    "source": "text_rec",
+    "page_index": null,
+    "image_size": [
+     2032,
+     348
+    ],
+    "line_id": 0,
+    "reading_order": 3,
+    "is_display": false,
+    "role": "paragraph",
+    "column": 0,
+    "paragraph_id": 0,
+    "confidence_flags": [],
+    "heading_level": null,
+    "markdown_text": ""
+   },
+   {
+    "kind": "text",
+    "box": [
+     [
+      23.0,
+      67.0
+     ],
+     [
+      248.83377075195312,
+      67.0
+     ],
+     [
+      248.83377075195312,
+      139.0
+     ],
+     [
+      23.0,
+      139.0
+     ]
+    ],
+    "text": "with energy",
+    "score": 0.99943,
+    "source": "text_rec",
+    "page_index": null,
+    "image_size": [
+     2032,
+     348
+    ],
+    "line_id": 1,
+    "reading_order": 4,
+    "is_display": false,
+    "role": "paragraph",
+    "column": 0,
+    "paragraph_id": 1,
+    "confidence_flags": [],
+    "heading_level": null,
+    "markdown_text": ""
+   },
+   {
+    "kind": "embedding",
+    "box": [
+     [
+      248.83377075195312,
+      87.20333099365234
+     ],
+     [
+      297.1394348144531,
+      87.20333099365234
+     ],
+     [
+      297.1394348144531,
+      128.81320190429688
+     ],
+     [
+      248.83377075195312,
+      128.81320190429688
+     ]
+    ],
+    "text": "E _ { i }",
+    "score": 0.8708525896072388,
+    "source": "formula_rec",
+    "page_index": null,
+    "image_size": [
+     2032,
+     348
+    ],
+    "line_id": 1,
+    "reading_order": 5,
+    "is_display": false,
+    "role": "formula",
+    "column": 0,
+    "paragraph_id": 1,
+    "confidence_flags": [],
+    "heading_level": null,
+    "markdown_text": ""
+   },
+   {
+    "kind": "text",
+    "box": [
+     [
+      297.1394348144531,
+      67.0
+     ],
+     [
+      339.88775634765625,
+      67.0
+     ],
+     [
+      339.88775634765625,
+      139.0
+     ],
+     [
+      297.1394348144531,
+      139.0
+     ]
+    ],
+    "text": ".s",
+    "score": 0.56718,
+    "source": "text_rec",
+    "page_index": null,
+    "image_size": [
+     2032,
+     348
+    ],
+    "line_id": 1,
+    "reading_order": 6,
+    "is_display": false,
+    "role": "paragraph",
+    "column": 0,
+    "paragraph_id": 1,
+    "confidence_flags": [],
+    "heading_level": null,
+    "markdown_text": ""
+   },
+   {
+    "kind": "embedding",
+    "box": [
+     [
+      339.88775634765625,
+      82.18490600585938
+     ],
+     [
+      577.636962890625,
+      82.18490600585938
+     ],
+     [
+      577.636962890625,
+      132.6482391357422
+     ],
+     [
+      339.88775634765625,
+      132.6482391357422
+     ]
+    ],
+    "text": "p _ { i } = e ^ { - \\beta E _ { i } } / Z",
+    "score": 0.8932803273200989,
+    "source": "formula_rec",
+    "page_index": null,
+    "image_size": [
+     2032,
+     348
+    ],
+    "line_id": 1,
+    "reading_order": 7,
+    "is_display": false,
+    "role": "formula",
+    "column": 0,
+    "paragraph_id": 1,
+    "confidence_flags": [],
+    "heading_level": null,
+    "markdown_text": ""
+   },
+   {
+    "kind": "text",
+    "box": [
+     [
+      577.636962890625,
+      67.0
+     ],
+     [
+      906.0,
+      67.0
+     ],
+     [
+      906.0,
+      139.0
+     ],
+     [
+      577.636962890625,
+      139.0
+     ]
+    ],
+    "text": ". The mean energy",
+    "score": 0.98219,
+    "source": "text_rec",
+    "page_index": null,
+    "image_size": [
+     2032,
+     348
+    ],
+    "line_id": 1,
+    "reading_order": 8,
+    "is_display": false,
+    "role": "paragraph",
+    "column": 0,
+    "paragraph_id": 1,
+    "confidence_flags": [],
+    "heading_level": null,
+    "markdown_text": ""
+   },
+   {
+    "kind": "text",
+    "box": [
+     [
+      1048.0,
+      85.0
+     ],
+     [
+      1103.0,
+      85.0
+     ],
+     [
+      1103.0,
+      133.0
+     ],
+     [
+      1048.0,
+      133.0
+     ]
+    ],
+    "text": "by",
+    "score": 0.99974,
+    "source": "text_rec",
+    "page_index": null,
+    "image_size": [
+     2032,
+     348
+    ],
+    "line_id": 1,
+    "reading_order": 9,
+    "is_display": false,
+    "role": "paragraph",
+    "column": 0,
+    "paragraph_id": 1,
+    "confidence_flags": [],
+    "heading_level": null,
+    "markdown_text": ""
+   },
+   {
+    "kind": "text",
+    "box": [
+     [
+      27.0,
+      130.0
+     ],
+     [
+      256.0,
+      130.0
+     ],
+     [
+      256.0,
+      187.0
+     ],
+     [
+      27.0,
+      187.0
+     ]
+    ],
+    "text": "follows from",
+    "score": 0.98527,
+    "source": "text_rec",
+    "page_index": null,
+    "image_size": [
+     2032,
+     348
+    ],
+    "line_id": 2,
+    "reading_order": 10,
+    "is_display": false,
+    "role": "paragraph",
+    "column": 0,
+    "paragraph_id": 2,
+    "confidence_flags": [],
+    "heading_level": null,
+    "markdown_text": ""
+   },
+   {
+    "kind": "isolated",
+    "box": [
+     [
+      1284.2786865234375,
+      148.2902069091797
+     ],
+     [
+      1768.4002685546875,
+      148.2902069091797
+     ],
+     [
+      1768.4002685546875,
+      212.813232421875
+     ],
+     [
+      1284.2786865234375,
+      212.813232421875
+     ]
+    ],
+    "text": "C _ { V } = k _ { B } \\beta ^ { 2 } \\left( \\langle E ^ { 2 } \\rangle - \\langle E \\rangle ^ { 2 } \\right),",
+    "score": 0.9198044538497925,
+    "source": "formula_rec",
+    "page_index": null,
+    "image_size": [
+     2032,
+     348
+    ],
+    "line_id": 3,
+    "reading_order": 11,
+    "is_display": true,
+    "role": "formula",
+    "column": 0,
+    "paragraph_id": 3,
+    "confidence_flags": [
+     "display_formula"
+    ],
+    "heading_level": null,
+    "markdown_text": ""
+   },
+   {
+    "kind": "isolated",
+    "box": [
+     [
+      364.720458984375,
+      202.65267944335938
+     ],
+     [
+      652.104736328125,
+      202.65267944335938
+     ],
+     [
+      652.104736328125,
+      309.7459411621094
+     ],
+     [
+      364.720458984375,
+      309.7459411621094
+     ]
+    ],
+    "text": "\\langle E \\rangle = - \\frac { \\partial \\operatorname { l n } Z } { \\partial \\beta }.",
+    "score": 0.9314019680023193,
+    "source": "formula_rec",
+    "page_index": null,
+    "image_size": [
+     2032,
+     348
+    ],
+    "line_id": 4,
+    "reading_order": 12,
+    "is_display": true,
+    "role": "formula",
+    "column": 0,
+    "paragraph_id": 4,
+    "confidence_flags": [
+     "display_formula"
+    ],
+    "heading_level": null,
+    "markdown_text": ""
+   },
+   {
+    "kind": "text",
+    "box": [
+     [
+      1048.0,
+      222.0
+     ],
+     [
+      1575.0,
+      222.0
+     ],
+     [
+      1575.0,
+      274.0
+     ],
+     [
+      1048.0,
+      274.0
+     ]
+    ],
+    "text": "which is always non-negative.",
+    "score": 0.99875,
+    "source": "text_rec",
+    "page_index": null,
+    "image_size": [
+     2032,
+     348
+    ],
+    "line_id": 5,
+    "reading_order": 13,
+    "is_display": false,
+    "role": "paragraph",
+    "column": 0,
+    "paragraph_id": 5,
+    "confidence_flags": [],
+    "heading_level": null,
+    "markdown_text": ""
+   }
+  ],
+  "provider": "CPUExecutionProvider"
+ }
+}

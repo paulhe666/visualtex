@@ -1,0 +1,52 @@
+{
+ "name": "f10-system",
+ "profile": "mixed",
+ "elapsed_s": 1.245,
+ "result": {
+  "text": "$$\n\\left\\{ \\begin{array} { l } { P = \\frac { k _ { B } T } { v - b } - \\frac { a } { v ^ { 2 } }, } \\\\ { \\left. \\frac { \\partial P } { \\partial v } \\right| _ { T } = - \\frac { k _ { B } T } { ( v - b ) ^ { 2 } } + \\frac { 2 a } { v ^ { 3 } } = 0 } \\\\ \\end{array} \\right.\n$$",
+  "regions": [],
+  "blocks": [
+   {
+    "kind": "formula",
+    "box": [
+     [
+      0.0,
+      0.0
+     ],
+     [
+      676.0,
+      0.0
+     ],
+     [
+      676.0,
+      278.0
+     ],
+     [
+      0.0,
+      278.0
+     ]
+    ],
+    "text": "\\left\\{ \\begin{array} { l } { P = \\frac { k _ { B } T } { v - b } - \\frac { a } { v ^ { 2 } }, } \\\\ { \\left. \\frac { \\partial P } { \\partial v } \\right| _ { T } = - \\frac { k _ { B } T } { ( v - b ) ^ { 2 } } + \\frac { 2 a } { v ^ { 3 } } = 0 } \\\\ \\end{array} \\right.",
+    "score": 0.9973966188919849,
+    "source": "formula_rec",
+    "page_index": null,
+    "image_size": [
+     676,
+     278
+    ],
+    "line_id": 0,
+    "reading_order": 0,
+    "is_display": true,
+    "role": "formula",
+    "column": 0,
+    "paragraph_id": 0,
+    "confidence_flags": [
+     "display_formula"
+    ],
+    "heading_level": null,
+    "markdown_text": ""
+   }
+  ],
+  "provider": "CPUExecutionProvider"
+ }
+}

@@ -352,14 +352,15 @@ mod tests {
         Some((r["text"].as_str()?.to_string(), blocks))
     }
 
-    /// Upstream's own mixed results (`~/claude/vtx-ocr/golden/upstream`): the merged text is
-    /// rebuilt from the blocks, and there is one row per non-empty Markdown line outside `$$`.
+    /// The blocks of upstream's mixed results (`tests/data/golden-mixed`): one row per non-empty line of
+    /// our Markdown outside `$$` (our merge writes equation numbers as `\tag`, so its text is not
+    /// upstream's).
     #[test]
     fn golden_rows_follow_markdown_lines() {
         let names = ["m01-english", "m02-chinese", "m03-numbered", "m04-heading-list", "m05-two-column", "m06-page-number", "m07-dark-mixed", "f01-quadratic", "f10-system"];
         for name in names {
-            let (text, blocks) = load_golden(name).unwrap_or_else(|| panic!("tests/data/golden-mixed/{name}.json"));
-            assert_eq!(layout::merge_blocks_text(&blocks), text, "{name}: merge");
+            let (_, blocks) = load_golden(name).unwrap_or_else(|| panic!("tests/data/golden-mixed/{name}.json"));
+            let text = layout::merge_blocks_text(&blocks);
             let rows = formula_rows(&blocks);
             // A `$$` block (with whatever shares its line) is one line; the other lines one each.
             let mut expected = 0;

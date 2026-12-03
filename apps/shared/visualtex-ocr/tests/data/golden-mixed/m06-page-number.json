@@ -1,0 +1,587 @@
+{
+ "name": "m06-page-number",
+ "profile": "mixed",
+ "elapsed_s": 1.944,
+ "result": {
+  "text": "Chapter 2 Thermodynamics\nThe fi rst law states that $d U = \\delta Q - \\delta W$ . For a quasi-static process $\\delta W = p \\, d V$ , so\n\n$$\nd U = T \\, d S - p \\, d V.\n$$\n\nTaking the Legendre transform gives the Helmholtz free energy $F = U - T S$ .",
+  "regions": [
+   {
+    "box": [
+     [
+      773.0,
+      331.0
+     ],
+     [
+      818.0,
+      331.0
+     ],
+     [
+      818.0,
+      364.0
+     ],
+     [
+      773.0,
+      364.0
+     ]
+    ],
+    "text": "27",
+    "score": 0.99888
+   },
+   {
+    "box": [
+     [
+      25.0,
+      231.0
+     ],
+     [
+      1149.13525390625,
+      231.0
+     ],
+     [
+      1149.13525390625,
+      292.0
+     ],
+     [
+      25.0,
+      292.0
+     ]
+    ],
+    "text": "Taking the Legendre transform gives the Helmholtz free energy",
+    "score": 0.97732
+   },
+   {
+    "box": [
+     [
+      1380.8134765625,
+      231.0
+     ],
+     [
+      1393.0,
+      231.0
+     ],
+     [
+      1393.0,
+      292.0
+     ],
+     [
+      1380.8134765625,
+      292.0
+     ]
+    ],
+    "text": ".",
+    "score": 0.57355
+   },
+   {
+    "box": [
+     [
+      26.0,
+      88.0
+     ],
+     [
+      454.1177673339844,
+      88.0
+     ],
+     [
+      454.1177673339844,
+      149.0
+     ],
+     [
+      26.0,
+      149.0
+     ]
+    ],
+    "text": "The fi rst law states that",
+    "score": 0.95466
+   },
+   {
+    "box": [
+     [
+      734.614501953125,
+      88.0
+     ],
+     [
+      1205.681640625,
+      88.0
+     ],
+     [
+      1205.681640625,
+      149.0
+     ],
+     [
+      734.614501953125,
+      149.0
+     ]
+    ],
+    "text": ". For a quasi-static process",
+    "score": 0.98094
+   },
+   {
+    "box": [
+     [
+      1410.6524658203125,
+      88.0
+     ],
+     [
+      1474.0,
+      88.0
+     ],
+     [
+      1474.0,
+      149.0
+     ],
+     [
+      1410.6524658203125,
+      149.0
+     ]
+    ],
+    "text": ", so",
+    "score": 0.78951
+   },
+   {
+    "box": [
+     [
+      32.0,
+      25.0
+     ],
+     [
+      411.0,
+      25.0
+     ],
+     [
+      411.0,
+      66.0
+     ],
+     [
+      32.0,
+      66.0
+     ]
+    ],
+    "text": "Chapter 2 Thermodynamics",
+    "score": 0.97923
+   }
+  ],
+  "blocks": [
+   {
+    "kind": "text",
+    "box": [
+     [
+      32.0,
+      25.0
+     ],
+     [
+      411.0,
+      25.0
+     ],
+     [
+      411.0,
+      66.0
+     ],
+     [
+      32.0,
+      66.0
+     ]
+    ],
+    "text": "Chapter 2 Thermodynamics",
+    "score": 0.97923,
+    "source": "text_rec",
+    "page_index": null,
+    "image_size": [
+     1592,
+     402
+    ],
+    "line_id": 0,
+    "reading_order": 0,
+    "is_display": false,
+    "role": "paragraph",
+    "column": 0,
+    "paragraph_id": 0,
+    "confidence_flags": [],
+    "heading_level": null,
+    "markdown_text": ""
+   },
+   {
+    "kind": "text",
+    "box": [
+     [
+      26.0,
+      88.0
+     ],
+     [
+      454.1177673339844,
+      88.0
+     ],
+     [
+      454.1177673339844,
+      149.0
+     ],
+     [
+      26.0,
+      149.0
+     ]
+    ],
+    "text": "The fi rst law states that",
+    "score": 0.95466,
+    "source": "text_rec",
+    "page_index": null,
+    "image_size": [
+     1592,
+     402
+    ],
+    "line_id": 1,
+    "reading_order": 1,
+    "is_display": false,
+    "role": "paragraph",
+    "column": 0,
+    "paragraph_id": 0,
+    "confidence_flags": [],
+    "heading_level": null,
+    "markdown_text": ""
+   },
+   {
+    "kind": "embedding",
+    "box": [
+     [
+      454.1177673339844,
+      98.92977142333984
+     ],
+     [
+      734.614501953125,
+      98.92977142333984
+     ],
+     [
+      734.614501953125,
+      144.5041961669922
+     ],
+     [
+      454.1177673339844,
+      144.5041961669922
+     ]
+    ],
+    "text": "d U = \\delta Q - \\delta W",
+    "score": 0.8883898258209229,
+    "source": "formula_rec",
+    "page_index": null,
+    "image_size": [
+     1592,
+     402
+    ],
+    "line_id": 1,
+    "reading_order": 2,
+    "is_display": false,
+    "role": "formula",
+    "column": 0,
+    "paragraph_id": 0,
+    "confidence_flags": [],
+    "heading_level": null,
+    "markdown_text": ""
+   },
+   {
+    "kind": "text",
+    "box": [
+     [
+      734.614501953125,
+      88.0
+     ],
+     [
+      1205.681640625,
+      88.0
+     ],
+     [
+      1205.681640625,
+      149.0
+     ],
+     [
+      734.614501953125,
+      149.0
+     ]
+    ],
+    "text": ". For a quasi-static process",
+    "score": 0.98094,
+    "source": "text_rec",
+    "page_index": null,
+    "image_size": [
+     1592,
+     402
+    ],
+    "line_id": 1,
+    "reading_order": 3,
+    "is_display": false,
+    "role": "paragraph",
+    "column": 0,
+    "paragraph_id": 0,
+    "confidence_flags": [],
+    "heading_level": null,
+    "markdown_text": ""
+   },
+   {
+    "kind": "embedding",
+    "box": [
+     [
+      1205.681640625,
+      99.48051452636719
+     ],
+     [
+      1410.6524658203125,
+      99.48051452636719
+     ],
+     [
+      1410.6524658203125,
+      145.0940399169922
+     ],
+     [
+      1205.681640625,
+      145.0940399169922
+     ]
+    ],
+    "text": "\\delta W = p \\, d V",
+    "score": 0.8836537003517151,
+    "source": "formula_rec",
+    "page_index": null,
+    "image_size": [
+     1592,
+     402
+    ],
+    "line_id": 1,
+    "reading_order": 4,
+    "is_display": false,
+    "role": "formula",
+    "column": 0,
+    "paragraph_id": 0,
+    "confidence_flags": [],
+    "heading_level": null,
+    "markdown_text": ""
+   },
+   {
+    "kind": "text",
+    "box": [
+     [
+      1410.6524658203125,
+      88.0
+     ],
+     [
+      1474.0,
+      88.0
+     ],
+     [
+      1474.0,
+      149.0
+     ],
+     [
+      1410.6524658203125,
+      149.0
+     ]
+    ],
+    "text": ", so",
+    "score": 0.78951,
+    "source": "text_rec",
+    "page_index": null,
+    "image_size": [
+     1592,
+     402
+    ],
+    "line_id": 1,
+    "reading_order": 5,
+    "is_display": false,
+    "role": "paragraph",
+    "column": 0,
+    "paragraph_id": 0,
+    "confidence_flags": [],
+    "heading_level": null,
+    "markdown_text": ""
+   },
+   {
+    "kind": "isolated",
+    "box": [
+     [
+      623.6880493164062,
+      168.85711669921875
+     ],
+     [
+      971.3507080078125,
+      168.85711669921875
+     ],
+     [
+      971.3507080078125,
+      219.36282348632812
+     ],
+     [
+      623.6880493164062,
+      219.36282348632812
+     ]
+    ],
+    "text": "d U = T \\, d S - p \\, d V.",
+    "score": 0.8874790072441101,
+    "source": "formula_rec",
+    "page_index": null,
+    "image_size": [
+     1592,
+     402
+    ],
+    "line_id": 2,
+    "reading_order": 6,
+    "is_display": true,
+    "role": "formula",
+    "column": 0,
+    "paragraph_id": 1,
+    "confidence_flags": [
+     "display_formula"
+    ],
+    "heading_level": null,
+    "markdown_text": ""
+   },
+   {
+    "kind": "text",
+    "box": [
+     [
+      25.0,
+      231.0
+     ],
+     [
+      1149.13525390625,
+      231.0
+     ],
+     [
+      1149.13525390625,
+      292.0
+     ],
+     [
+      25.0,
+      292.0
+     ]
+    ],
+    "text": "Taking the Legendre transform gives the Helmholtz free energy",
+    "score": 0.97732,
+    "source": "text_rec",
+    "page_index": null,
+    "image_size": [
+     1592,
+     402
+    ],
+    "line_id": 3,
+    "reading_order": 7,
+    "is_display": false,
+    "role": "paragraph",
+    "column": 0,
+    "paragraph_id": 2,
+    "confidence_flags": [],
+    "heading_level": null,
+    "markdown_text": ""
+   },
+   {
+    "kind": "embedding",
+    "box": [
+     [
+      1149.13525390625,
+      244.023681640625
+     ],
+     [
+      1380.8134765625,
+      244.023681640625
+     ],
+     [
+      1380.8134765625,
+      280.8895568847656
+     ],
+     [
+      1149.13525390625,
+      280.8895568847656
+     ]
+    ],
+    "text": "F = U - T S",
+    "score": 0.8867995142936707,
+    "source": "formula_rec",
+    "page_index": null,
+    "image_size": [
+     1592,
+     402
+    ],
+    "line_id": 3,
+    "reading_order": 8,
+    "is_display": false,
+    "role": "formula",
+    "column": 0,
+    "paragraph_id": 2,
+    "confidence_flags": [],
+    "heading_level": null,
+    "markdown_text": ""
+   },
+   {
+    "kind": "text",
+    "box": [
+     [
+      1380.8134765625,
+      231.0
+     ],
+     [
+      1393.0,
+      231.0
+     ],
+     [
+      1393.0,
+      292.0
+     ],
+     [
+      1380.8134765625,
+      292.0
+     ]
+    ],
+    "text": ".",
+    "score": 0.57355,
+    "source": "text_rec",
+    "page_index": null,
+    "image_size": [
+     1592,
+     402
+    ],
+    "line_id": 3,
+    "reading_order": 9,
+    "is_display": false,
+    "role": "paragraph",
+    "column": 0,
+    "paragraph_id": 2,
+    "confidence_flags": [],
+    "heading_level": null,
+    "markdown_text": ""
+   },
+   {
+    "kind": "text",
+    "box": [
+     [
+      773.0,
+      331.0
+     ],
+     [
+      818.0,
+      331.0
+     ],
+     [
+      818.0,
+      364.0
+     ],
+     [
+      773.0,
+      364.0
+     ]
+    ],
+    "text": "27",
+    "score": 0.99888,
+    "source": "text_rec",
+    "page_index": null,
+    "image_size": [
+     1592,
+     402
+    ],
+    "line_id": 4,
+    "reading_order": 10,
+    "is_display": false,
+    "role": "paragraph",
+    "column": 0,
+    "paragraph_id": 3,
+    "confidence_flags": [],
+    "heading_level": null,
+    "markdown_text": ""
+   }
+  ],
+  "provider": "CPUExecutionProvider"
+ }
+}

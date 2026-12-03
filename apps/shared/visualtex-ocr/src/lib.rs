@@ -35,6 +35,8 @@ pub mod edges;
 pub mod flatten;
 pub mod prep;
 pub mod rows;
+/// VisualTeX: captures with two polarities (a dark box on a light page, a light image in a dark app).
+pub mod regions;
 pub mod ink;
 pub mod equation_numbers;
 /// The mixed reading, stage by stage (see `pipeline/mod.rs`).

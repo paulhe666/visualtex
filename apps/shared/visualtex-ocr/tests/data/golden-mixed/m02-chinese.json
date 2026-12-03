@@ -1,0 +1,625 @@
+{
+ "name": "m02-chinese",
+ "profile": "mixed",
+ "elapsed_s": 3.503,
+ "result": {
+  "text": "由理想气体状态方程 $p V = n R T$ 可知，当温度 $^ { T }$ 保持不变时，压强与体积成反比。对于范德瓦尔\n斯气体，状态方程写为\n\n$$\n\\left( p + \\frac { a } { V _ { m } ^ { 2 } } \\right) ( V _ { m } - b ) = R T,\n$$\n\n其中 ${ \\it a }$ 和 $^ { b }$ 是与气体种类有关的常数。",
+  "regions": [
+   {
+    "box": [
+     [
+      32.0,
+      274.0
+     ],
+     [
+      109.63247680664062,
+      274.0
+     ],
+     [
+      109.63247680664062,
+      317.0
+     ],
+     [
+      32.0,
+      317.0
+     ]
+    ],
+    "text": "其中",
+    "score": 0.99998
+   },
+   {
+    "box": [
+     [
+      141.25477600097656,
+      274.0
+     ],
+     [
+      186.16688537597656,
+      274.0
+     ],
+     [
+      186.16688537597656,
+      317.0
+     ],
+     [
+      141.25477600097656,
+      317.0
+     ]
+    ],
+    "text": "和",
+    "score": 0.99997
+   },
+   {
+    "box": [
+     [
+      215.02308654785156,
+      274.0
+     ],
+     [
+      612.0,
+      274.0
+     ],
+     [
+      612.0,
+      317.0
+     ],
+     [
+      215.02308654785156,
+      317.0
+     ]
+    ],
+    "text": "是与气体种类有关的常数。",
+    "score": 0.99989
+   },
+   {
+    "box": [
+     [
+      33.0,
+      83.0
+     ],
+     [
+      378.0,
+      83.0
+     ],
+     [
+      378.0,
+      127.0
+     ],
+     [
+      33.0,
+      127.0
+     ]
+    ],
+    "text": "斯气体，状态方程写为",
+    "score": 0.99967
+   },
+   {
+    "box": [
+     [
+      36.0,
+      32.0
+     ],
+     [
+      346.91204833984375,
+      32.0
+     ],
+     [
+      346.91204833984375,
+      70.0
+     ],
+     [
+      36.0,
+      70.0
+     ]
+    ],
+    "text": "由理想气体状态方程",
+    "score": 0.99981
+   },
+   {
+    "box": [
+     [
+      552.514892578125,
+      32.0
+     ],
+     [
+      766.0369262695312,
+      32.0
+     ],
+     [
+      766.0369262695312,
+      70.0
+     ],
+     [
+      552.514892578125,
+      70.0
+     ]
+    ],
+    "text": "可知，当温度",
+    "score": 0.99789
+   },
+   {
+    "box": [
+     [
+      808.801513671875,
+      32.0
+     ],
+     [
+      1529.0,
+      32.0
+     ],
+     [
+      1529.0,
+      70.0
+     ],
+     [
+      808.801513671875,
+      70.0
+     ]
+    ],
+    "text": "保持不变时，压强与体积成反比。对于范德瓦尔",
+    "score": 0.99743
+   }
+  ],
+  "blocks": [
+   {
+    "kind": "text",
+    "box": [
+     [
+      36.0,
+      32.0
+     ],
+     [
+      346.91204833984375,
+      32.0
+     ],
+     [
+      346.91204833984375,
+      70.0
+     ],
+     [
+      36.0,
+      70.0
+     ]
+    ],
+    "text": "由理想气体状态方程",
+    "score": 0.99981,
+    "source": "text_rec",
+    "page_index": null,
+    "image_size": [
+     1592,
+     374
+    ],
+    "line_id": 0,
+    "reading_order": 0,
+    "is_display": false,
+    "role": "paragraph",
+    "column": 0,
+    "paragraph_id": 0,
+    "confidence_flags": [],
+    "heading_level": null,
+    "markdown_text": ""
+   },
+   {
+    "kind": "embedding",
+    "box": [
+     [
+      346.91204833984375,
+      31.2983341217041
+     ],
+     [
+      552.514892578125,
+      31.2983341217041
+     ],
+     [
+      552.514892578125,
+      76.03570556640625
+     ],
+     [
+      346.91204833984375,
+      76.03570556640625
+     ]
+    ],
+    "text": "p V = n R T",
+    "score": 0.8864896893501282,
+    "source": "formula_rec",
+    "page_index": null,
+    "image_size": [
+     1592,
+     374
+    ],
+    "line_id": 0,
+    "reading_order": 1,
+    "is_display": false,
+    "role": "formula",
+    "column": 0,
+    "paragraph_id": 0,
+    "confidence_flags": [],
+    "heading_level": null,
+    "markdown_text": ""
+   },
+   {
+    "kind": "text",
+    "box": [
+     [
+      552.514892578125,
+      32.0
+     ],
+     [
+      766.0369262695312,
+      32.0
+     ],
+     [
+      766.0369262695312,
+      70.0
+     ],
+     [
+      552.514892578125,
+      70.0
+     ]
+    ],
+    "text": "可知，当温度",
+    "score": 0.99789,
+    "source": "text_rec",
+    "page_index": null,
+    "image_size": [
+     1592,
+     374
+    ],
+    "line_id": 0,
+    "reading_order": 2,
+    "is_display": false,
+    "role": "paragraph",
+    "column": 0,
+    "paragraph_id": 0,
+    "confidence_flags": [],
+    "heading_level": null,
+    "markdown_text": ""
+   },
+   {
+    "kind": "embedding",
+    "box": [
+     [
+      766.0369262695312,
+      32.44499206542969
+     ],
+     [
+      808.801513671875,
+      32.44499206542969
+     ],
+     [
+      808.801513671875,
+      71.63733673095703
+     ],
+     [
+      766.0369262695312,
+      71.63733673095703
+     ]
+    ],
+    "text": "^ { T }",
+    "score": 0.8250645399093628,
+    "source": "formula_rec",
+    "page_index": null,
+    "image_size": [
+     1592,
+     374
+    ],
+    "line_id": 0,
+    "reading_order": 3,
+    "is_display": false,
+    "role": "formula",
+    "column": 0,
+    "paragraph_id": 0,
+    "confidence_flags": [],
+    "heading_level": null,
+    "markdown_text": ""
+   },
+   {
+    "kind": "text",
+    "box": [
+     [
+      808.801513671875,
+      32.0
+     ],
+     [
+      1529.0,
+      32.0
+     ],
+     [
+      1529.0,
+      70.0
+     ],
+     [
+      808.801513671875,
+      70.0
+     ]
+    ],
+    "text": "保持不变时，压强与体积成反比。对于范德瓦尔",
+    "score": 0.99743,
+    "source": "text_rec",
+    "page_index": null,
+    "image_size": [
+     1592,
+     374
+    ],
+    "line_id": 0,
+    "reading_order": 4,
+    "is_display": false,
+    "role": "paragraph",
+    "column": 0,
+    "paragraph_id": 0,
+    "confidence_flags": [],
+    "heading_level": null,
+    "markdown_text": ""
+   },
+   {
+    "kind": "text",
+    "box": [
+     [
+      33.0,
+      83.0
+     ],
+     [
+      378.0,
+      83.0
+     ],
+     [
+      378.0,
+      127.0
+     ],
+     [
+      33.0,
+      127.0
+     ]
+    ],
+    "text": "斯气体，状态方程写为",
+    "score": 0.99967,
+    "source": "text_rec",
+    "page_index": null,
+    "image_size": [
+     1592,
+     374
+    ],
+    "line_id": 1,
+    "reading_order": 5,
+    "is_display": false,
+    "role": "paragraph",
+    "column": 0,
+    "paragraph_id": 0,
+    "confidence_flags": [],
+    "heading_level": null,
+    "markdown_text": ""
+   },
+   {
+    "kind": "isolated",
+    "box": [
+     [
+      556.480712890625,
+      146.32717895507812
+     ],
+     [
+      1037.70654296875,
+      146.32717895507812
+     ],
+     [
+      1037.70654296875,
+      261.1952819824219
+     ],
+     [
+      556.480712890625,
+      261.1952819824219
+     ]
+    ],
+    "text": "\\left( p + \\frac { a } { V _ { m } ^ { 2 } } \\right) ( V _ { m } - b ) = R T,",
+    "score": 0.9445441365242004,
+    "source": "formula_rec",
+    "page_index": null,
+    "image_size": [
+     1592,
+     374
+    ],
+    "line_id": 2,
+    "reading_order": 6,
+    "is_display": true,
+    "role": "formula",
+    "column": 0,
+    "paragraph_id": 1,
+    "confidence_flags": [
+     "display_formula"
+    ],
+    "heading_level": null,
+    "markdown_text": ""
+   },
+   {
+    "kind": "text",
+    "box": [
+     [
+      32.0,
+      274.0
+     ],
+     [
+      109.63247680664062,
+      274.0
+     ],
+     [
+      109.63247680664062,
+      317.0
+     ],
+     [
+      32.0,
+      317.0
+     ]
+    ],
+    "text": "其中",
+    "score": 0.99998,
+    "source": "text_rec",
+    "page_index": null,
+    "image_size": [
+     1592,
+     374
+    ],
+    "line_id": 3,
+    "reading_order": 7,
+    "is_display": false,
+    "role": "paragraph",
+    "column": 0,
+    "paragraph_id": 2,
+    "confidence_flags": [],
+    "heading_level": null,
+    "markdown_text": ""
+   },
+   {
+    "kind": "embedding",
+    "box": [
+     [
+      109.63247680664062,
+      277.2473449707031
+     ],
+     [
+      141.25477600097656,
+      277.2473449707031
+     ],
+     [
+      141.25477600097656,
+      314.4728088378906
+     ],
+     [
+      109.63247680664062,
+      314.4728088378906
+     ]
+    ],
+    "text": "{ \\it a }",
+    "score": 0.71193528175354,
+    "source": "formula_rec",
+    "page_index": null,
+    "image_size": [
+     1592,
+     374
+    ],
+    "line_id": 3,
+    "reading_order": 8,
+    "is_display": false,
+    "role": "formula",
+    "column": 0,
+    "paragraph_id": 2,
+    "confidence_flags": [],
+    "heading_level": null,
+    "markdown_text": ""
+   },
+   {
+    "kind": "text",
+    "box": [
+     [
+      141.25477600097656,
+      274.0
+     ],
+     [
+      186.16688537597656,
+      274.0
+     ],
+     [
+      186.16688537597656,
+      317.0
+     ],
+     [
+      141.25477600097656,
+      317.0
+     ]
+    ],
+    "text": "和",
+    "score": 0.99997,
+    "source": "text_rec",
+    "page_index": null,
+    "image_size": [
+     1592,
+     374
+    ],
+    "line_id": 3,
+    "reading_order": 9,
+    "is_display": false,
+    "role": "paragraph",
+    "column": 0,
+    "paragraph_id": 2,
+    "confidence_flags": [],
+    "heading_level": null,
+    "markdown_text": ""
+   },
+   {
+    "kind": "embedding",
+    "box": [
+     [
+      186.16688537597656,
+      276.72088623046875
+     ],
+     [
+      215.02308654785156,
+      276.72088623046875
+     ],
+     [
+      215.02308654785156,
+      314.7956848144531
+     ],
+     [
+      186.16688537597656,
+      314.7956848144531
+     ]
+    ],
+    "text": "^ { b }",
+    "score": 0.7812876105308533,
+    "source": "formula_rec",
+    "page_index": null,
+    "image_size": [
+     1592,
+     374
+    ],
+    "line_id": 3,
+    "reading_order": 10,
+    "is_display": false,
+    "role": "formula",
+    "column": 0,
+    "paragraph_id": 2,
+    "confidence_flags": [],
+    "heading_level": null,
+    "markdown_text": ""
+   },
+   {
+    "kind": "text",
+    "box": [
+     [
+      215.02308654785156,
+      274.0
+     ],
+     [
+      612.0,
+      274.0
+     ],
+     [
+      612.0,
+      317.0
+     ],
+     [
+      215.02308654785156,
+      317.0
+     ]
+    ],
+    "text": "是与气体种类有关的常数。",
+    "score": 0.99989,
+    "source": "text_rec",
+    "page_index": null,
+    "image_size": [
+     1592,
+     374
+    ],
+    "line_id": 3,
+    "reading_order": 11,
+    "is_display": false,
+    "role": "paragraph",
+    "column": 0,
+    "paragraph_id": 2,
+    "confidence_flags": [],
+    "heading_level": null,
+    "markdown_text": ""
+   }
+  ],
+  "provider": "CPUExecutionProvider"
+ }
+}

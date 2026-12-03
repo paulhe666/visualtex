@@ -1,0 +1,269 @@
+{
+ "name": "m07-dark-mixed",
+ "profile": "mixed",
+ "elapsed_s": 1.318,
+ "result": {
+  "text": "The Schrödinger equation $i \\hbar \\, \\partial _ { t } \\psi = \\hat { H } \\psi$ has stationary solutions\n\n[]$$\n\\psi ( x, t ) = \\phi ( x ) \\, e ^ { - i E t / \\hbar }.\n$$",
+  "regions": [
+   {
+    "box": [
+     [
+      591.0,
+      95.0
+     ],
+     [
+      600.2085571289062,
+      95.0
+     ],
+     [
+      600.2085571289062,
+      171.0
+     ],
+     [
+      591.0,
+      171.0
+     ]
+    ],
+    "text": "[]",
+    "score": 0.58026
+   },
+   {
+    "box": [
+     [
+      30.0,
+      29.0
+     ],
+     [
+      495.0148620605469,
+      29.0
+     ],
+     [
+      495.0148620605469,
+      81.0
+     ],
+     [
+      30.0,
+      81.0
+     ]
+    ],
+    "text": "The Schrödinger equation",
+    "score": 0.99651
+   },
+   {
+    "box": [
+     [
+      726.3114624023438,
+      29.0
+     ],
+     [
+      1153.0,
+      29.0
+     ],
+     [
+      1153.0,
+      81.0
+     ],
+     [
+      726.3114624023438,
+      81.0
+     ]
+    ],
+    "text": "has stationary solutions",
+    "score": 0.98201
+   }
+  ],
+  "blocks": [
+   {
+    "kind": "text",
+    "box": [
+     [
+      30.0,
+      29.0
+     ],
+     [
+      495.0148620605469,
+      29.0
+     ],
+     [
+      495.0148620605469,
+      81.0
+     ],
+     [
+      30.0,
+      81.0
+     ]
+    ],
+    "text": "The Schrödinger equation",
+    "score": 0.99651,
+    "source": "text_rec",
+    "page_index": null,
+    "image_size": [
+     1592,
+     204
+    ],
+    "line_id": 0,
+    "reading_order": 0,
+    "is_display": false,
+    "role": "paragraph",
+    "column": 0,
+    "paragraph_id": 0,
+    "confidence_flags": [],
+    "heading_level": null,
+    "markdown_text": ""
+   },
+   {
+    "kind": "embedding",
+    "box": [
+     [
+      495.0148620605469,
+      25.753307342529297
+     ],
+     [
+      726.3114624023438,
+      25.753307342529297
+     ],
+     [
+      726.3114624023438,
+      78.33585357666016
+     ],
+     [
+      495.0148620605469,
+      78.33585357666016
+     ]
+    ],
+    "text": "i \\hbar \\, \\partial _ { t } \\psi = \\hat { H } \\psi",
+    "score": 0.8918476700782776,
+    "source": "formula_rec",
+    "page_index": null,
+    "image_size": [
+     1592,
+     204
+    ],
+    "line_id": 0,
+    "reading_order": 1,
+    "is_display": false,
+    "role": "formula",
+    "column": 0,
+    "paragraph_id": 0,
+    "confidence_flags": [],
+    "heading_level": null,
+    "markdown_text": ""
+   },
+   {
+    "kind": "text",
+    "box": [
+     [
+      726.3114624023438,
+      29.0
+     ],
+     [
+      1153.0,
+      29.0
+     ],
+     [
+      1153.0,
+      81.0
+     ],
+     [
+      726.3114624023438,
+      81.0
+     ]
+    ],
+    "text": "has stationary solutions",
+    "score": 0.98201,
+    "source": "text_rec",
+    "page_index": null,
+    "image_size": [
+     1592,
+     204
+    ],
+    "line_id": 0,
+    "reading_order": 2,
+    "is_display": false,
+    "role": "paragraph",
+    "column": 0,
+    "paragraph_id": 0,
+    "confidence_flags": [],
+    "heading_level": null,
+    "markdown_text": ""
+   },
+   {
+    "kind": "text",
+    "box": [
+     [
+      591.0,
+      95.0
+     ],
+     [
+      600.2085571289062,
+      95.0
+     ],
+     [
+      600.2085571289062,
+      171.0
+     ],
+     [
+      591.0,
+      171.0
+     ]
+    ],
+    "text": "[]",
+    "score": 0.58026,
+    "source": "text_rec",
+    "page_index": null,
+    "image_size": [
+     1592,
+     204
+    ],
+    "line_id": 1,
+    "reading_order": 3,
+    "is_display": false,
+    "role": "paragraph",
+    "column": 0,
+    "paragraph_id": 1,
+    "confidence_flags": [],
+    "heading_level": null,
+    "markdown_text": ""
+   },
+   {
+    "kind": "isolated",
+    "box": [
+     [
+      600.2085571289062,
+      96.88797760009766
+     ],
+     [
+      993.4124145507812,
+      96.88797760009766
+     ],
+     [
+      993.4124145507812,
+      160.7077178955078
+     ],
+     [
+      600.2085571289062,
+      160.7077178955078
+     ]
+    ],
+    "text": "\\psi ( x, t ) = \\phi ( x ) \\, e ^ { - i E t / \\hbar }.",
+    "score": 0.9052027463912964,
+    "source": "formula_rec",
+    "page_index": null,
+    "image_size": [
+     1592,
+     204
+    ],
+    "line_id": 1,
+    "reading_order": 4,
+    "is_display": false,
+    "role": "formula",
+    "column": 0,
+    "paragraph_id": 1,
+    "confidence_flags": [],
+    "heading_level": null,
+    "markdown_text": ""
+   }
+  ],
+  "provider": "CPUExecutionProvider"
+ }
+}

@@ -1,8 +1,9 @@
 //! The mixed reading, the one algorithm for every capture, stage by stage in the order [`Ocr::read`]
 //! runs them:
 //!
-//! 1. prepare: polarity, the image preparation of [`crate::prep`] (dark captures, uneven paper,
-//!    ruled lines), text cut off at the capture edges cleared ([`crate::edges`]);
+//! 1. prepare: two polarities in one capture ([`crate::regions`]: crop to an inset canvas, invert dark
+//!    regions), polarity, the image preparation of [`crate::prep`] (dark captures, uneven paper, ruled
+//!    lines), text cut off at the capture edges cleared ([`crate::edges`]);
 //! 2. detect: formula boxes, uninformative ones dropped;
 //! 3. [`display`]: one display formula, or a page;
 //! 4. [`whole`]: a one-display capture read as one formula with its equation number;
@@ -47,7 +48,10 @@ pub(crate) struct Ocr<'a> {
 impl Ocr<'_> {
     /// The mixed reading of a loaded image; `enter` is called before each stage (see [`Stage`]).
     pub(crate) fn read(&mut self, rgb: Array3<u8>, enter: &dyn Fn(Stage) -> Result<()>, provider: String) -> Result<MixedResult> {
-        // 1. prepare
+        // 1. prepare (a capture with two polarities first: crop to an inset canvas, invert dark regions)
+        let mut rgb = rgb;
+        crate::regions::crop_to_content(&mut rgb);
+        crate::regions::invert_dark_regions(&mut rgb);
         let mut rgb = normalize_formula_polarity(rgb.view());
         crate::prep::prepare(&mut rgb);
         crate::edges::clear_edge_fragments(&mut rgb, self.m.text_rec.as_mut());
