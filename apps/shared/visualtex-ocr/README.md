@@ -13,7 +13,7 @@ The mixed reading is `src/pipeline/`, one module per stage, run in order by `pip
 
 | Stage | Module |
 |---|---|
-| 1 prepare: polarity, image preparation (`prep`, `flatten`), cut-off edge text cleared (`edges`); 2 detect formulas; 7 layout | `pipeline/mod.rs` |
+| 1 prepare: two polarities in one capture (`regions`: crop to the canvas inside an empty frame, dark regions inverted), polarity, image preparation (`prep`, `flatten`), cut-off edge text cleared (`edges`); 2 detect formulas; 7 layout | `pipeline/mod.rs` |
 | 3 one display formula or a page; display lines (text on a line of its own stays text) | `pipeline/display.rs` |
 | 4 a one-display capture read whole, with its equation number as `\tag{..}` | `pipeline/whole.rs` |
 | 5 the page's formula boxes, Chinese runs inside them as `\text{}` | `pipeline/formulas.rs`, `pipeline/chinese.rs` |
