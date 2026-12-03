@@ -87,8 +87,7 @@ import { formulaExportErrorMessage } from "./math/latexCompatibility";
 import { copyFormulasAsMathMl, type MathMlFormula } from "./export/mathMlClipboard";
 import { ask } from "@tauri-apps/plugin-dialog";
 import {
-  DEFAULT_OCR_MODEL,
-  OCR_MODELS,
+  LOCAL_OCR_MODEL,
   availableOcrRecognizerOptions,
   cancelOcrRecognition,
   fileToOcrRequest,
@@ -99,12 +98,12 @@ import {
   listenOcrRecognitionProgress,
   normalizeOcrFormulaLines,
   ocrProviderDisplayLabel,
+  ocrResultMarkdown,
   ocrRecognizerSelection,
   parseOcrRecognizerSelection,
   recognizeFormulaImage,
   setActiveOcrProvider,
   warmupOcrModel,
-  type OcrModelName,
   type OcrProviderId,
 } from "./ocr/ocrService";
 import {
@@ -142,11 +141,9 @@ interface InlineOcrState {
   status: InlineOcrStatus;
   message: string;
   seconds: number;
-  model: OcrModelName;
   sourceLabel?: string;
 }
 
-const OCR_MODEL_STORAGE_KEY = "visualtex.ocr.model";
 const APP_HEADER_COLLAPSE_LEVELS = 10;
 
 function documentContentKey() {
@@ -204,12 +201,6 @@ function App() {
     useState<HTMLDivElement | null>(null);
   const [appHeader, setAppHeader] = useState<HTMLElement | null>(null);
   const [sourceDocumentRevision, setSourceDocumentRevision] = useState(0);
-  const [ocrModel, setOcrModel] = useState<OcrModelName>(() => {
-    const stored = readLocalStorage(OCR_MODEL_STORAGE_KEY);
-    return OCR_MODELS.some((item) => item.id === stored)
-      ? (stored as OcrModelName)
-      : DEFAULT_OCR_MODEL;
-  });
   const [activeOcrProvider, setActiveOcrProviderId] =
     useState<OcrProviderId>("local");
   const [ocrProviderLoaded, setOcrProviderLoaded] = useState(false);
@@ -223,7 +214,6 @@ function App() {
   });
   const [quickOcrCaptureBusy, setQuickOcrCaptureBusy] = useState(false);
   const [inlineOcr, setInlineOcr] = useState<InlineOcrState | null>(null);
-  const startupOcrModelRef = useRef(ocrModel);
   const inlineOcrBusyRef = useRef(false);
   const inlineOcrCancelRequestedRef = useRef(false);
   const inlineOcrRunIdRef = useRef(0);
@@ -282,15 +272,7 @@ function App() {
     (latexFormatProfile.numbered ? "" : "*");
   const latexProfileSummary =
     `${inlineProfileLabel} · ${displayProfileLabel} · ${multilineProfileLabel}`;
-  const selectedOcrModel =
-    OCR_MODELS.find((item) => item.id === ocrModel) ??
-    OCR_MODELS.find((item) => item.id === DEFAULT_OCR_MODEL)!;
-  const selectedOcrRecognizer = ocrRecognizerSelection(
-    activeOcrProvider,
-    ocrModel,
-  );
-  const inlineOcrModel =
-    OCR_MODELS.find((item) => item.id === inlineOcr?.model) ?? selectedOcrModel;
+  const selectedOcrRecognizer = ocrRecognizerSelection(activeOcrProvider);
   const inlineOcrIsBusy =
     inlineOcr?.status === "running" || inlineOcr?.status === "cancelling";
 
@@ -431,7 +413,7 @@ function App() {
       return;
     }
     const timer = window.setTimeout(() => {
-      void warmupOcrModel(startupOcrModelRef.current).catch(() => undefined);
+      void warmupOcrModel().catch(() => undefined);
     }, 50);
     return () => window.clearTimeout(timer);
   }, [activeOcrProvider, ocrProviderLoaded]);
@@ -441,7 +423,6 @@ function App() {
     let cancelled = false;
     void configureSilentOcr(
       silentOcrEnabled,
-      ocrModel,
       latexCodeFormat,
       quickOcrCaptureMode,
     )
@@ -467,7 +448,7 @@ function App() {
     return () => {
       cancelled = true;
     };
-  }, [silentOcrEnabled, ocrModel, latexCodeFormat, quickOcrCaptureMode, isEn]);
+  }, [silentOcrEnabled, latexCodeFormat, quickOcrCaptureMode, isEn]);
 
   useEffect(() => {
     const menu = menuOpen ? appMenuRef.current : copyMenuOpen ? copyMenuRef.current : null;
@@ -555,16 +536,6 @@ function App() {
     }, delay);
   };
 
-  const handleOcrModelChange = (nextModel: OcrModelName) => {
-    if (inlineOcrBusyRef.current || nextModel === ocrModel) return;
-    startupOcrModelRef.current = nextModel;
-    setOcrModel(nextModel);
-    writeLocalStorage(OCR_MODEL_STORAGE_KEY, nextModel);
-    if (activeOcrProvider === "local") {
-      void warmupOcrModel(nextModel).catch(() => undefined);
-    }
-  };
-
   const handleOcrRecognizerChange = async (selection: string) => {
     if (inlineOcrBusyRef.current || quickOcrCaptureBusy) return;
     const parsed = parseOcrRecognizerSelection(selection);
@@ -573,12 +544,7 @@ function App() {
       if (parsed.provider === "local") {
         const saved = await setActiveOcrProvider("local");
         setActiveOcrProviderId(saved.activeProvider);
-        if (parsed.model) {
-          startupOcrModelRef.current = parsed.model;
-          setOcrModel(parsed.model);
-          writeLocalStorage(OCR_MODEL_STORAGE_KEY, parsed.model);
-          void warmupOcrModel(parsed.model).catch(() => undefined);
-        }
+        void warmupOcrModel().catch(() => undefined);
         return;
       }
       const saved = await setActiveOcrProvider(parsed.provider);
@@ -658,25 +624,14 @@ function App() {
           ? `Sending the image to ${remoteSourceLabel}…`
           : `正在通过 ${remoteSourceLabel} 识别公式…`,
       seconds: 0,
-      model: ocrModel,
       sourceLabel: remoteSourceLabel,
     });
 
     let unlisten: (() => void) | undefined;
     try {
-      // The native recognition command owns provider/runtime validation. The old
-      // frontend preflight called getOcrRuntimeStatus() here and recognize_local()
-      // immediately called runtime_status() again, scanning Python metadata and
-      // model storage twice before every local OCR request.
-      const availableOcrModel = ocrModel;
-
+      // The native recognition command owns provider and model validation (no status check before each request).
       unlisten = await listenOcrRecognitionProgress((progress) => {
-        if (
-          inlineOcrRunIdRef.current !== runId ||
-          progress.model !== ocrModel
-        ) {
-          return;
-        }
+        if (inlineOcrRunIdRef.current !== runId) return;
         setInlineOcr((current) =>
           current
             ? {
@@ -687,7 +642,9 @@ function App() {
         );
       });
 
-      const request = await fileToOcrRequest(file, availableOcrModel);
+      // a place that takes a page (document text) gets the image read as a page; a formula place, as one formula
+      const readMode = editorRef.current?.acceptsMarkdownAt?.(target) ? "document" : "formula";
+      const request = await fileToOcrRequest(file, readMode);
       if (inlineOcrCancelRequestedRef.current) throw new Error("OCR_CANCELLED");
       const result = await recognizeFormulaImage(request);
       if (
@@ -697,13 +654,21 @@ function App() {
         throw new Error("OCR_CANCELLED");
       }
 
+      // Document mode takes a local result's Markdown (text and formulas); a place that holds only a formula (a
+      // formula row, an open formula in a document) and online results: the formula rows.
+      const markdown = ocrResultMarkdown(result);
+      const markdownInserted = markdown
+        ? editorRef.current?.insertMarkdownAt?.(target, markdown) ?? null
+        : null;
       const recognizedLatex = normalizeOcrFormulaLines(result.formulas).join("\n");
-      if (!recognizedLatex) {
+      if (markdownInserted === null && !recognizedLatex) {
         throw new Error(isEn ? "OCR returned an empty formula" : "OCR 没有返回可用公式");
       }
 
       const inserted =
-        editorRef.current?.insertLatexAt(target, recognizedLatex, "ocr") ?? false;
+        markdownInserted ??
+        editorRef.current?.insertLatexAt(target, recognizedLatex, "ocr") ??
+        false;
       if (!inserted) {
         throw new Error(
           isEn
@@ -714,15 +679,8 @@ function App() {
 
       setInlineOcr((current) => ({
         status: "success",
-        message: result.backgroundInverted
-          ? isEn
-            ? "Inserted (background inverted)"
-            : "已插入（已反色）"
-          : isEn
-            ? "Inserted"
-            : "已插入",
+        message: isEn ? "Inserted" : "已插入",
         seconds: current?.seconds ?? 0,
-        model: ocrModel,
         sourceLabel: current?.sourceLabel,
       }));
       setToast(
@@ -747,7 +705,6 @@ function App() {
           status: "cancelled",
           message: isEn ? "OCR cancelled" : "OCR 已取消",
           seconds: current?.seconds ?? 0,
-          model: ocrModel,
           sourceLabel: current?.sourceLabel,
         }));
         scheduleInlineOcrClear(1200);
@@ -758,12 +715,11 @@ function App() {
           status: "error",
           message,
           seconds: current?.seconds ?? 0,
-          model: ocrModel,
           sourceLabel: current?.sourceLabel,
         }));
         if (
           usingLocalProvider &&
-          /(runtime is not installed|python executable is missing|model .* is not installed|package metadata is missing)/i.test(
+          /(not installed|OCR_MODEL_MISSING|未安装)/i.test(
             message,
           )
         ) {
@@ -2000,7 +1956,7 @@ function App() {
                 <strong>{inlineOcr.message}</strong>
                 <span>
                   {inlineOcr.sourceLabel ??
-                    (isEn ? inlineOcrModel.labelEn : inlineOcrModel.labelZh)}
+                    (isEn ? LOCAL_OCR_MODEL.labelEn : LOCAL_OCR_MODEL.labelZh)}
                   {" · "}
                   {inlineOcr.seconds}
                   {isEn ? "s" : " 秒"}
@@ -2093,11 +2049,19 @@ function App() {
       <OcrDialog
         open={ocrOpen}
         language={language}
-        model={ocrModel}
-        onModelChange={handleOcrModelChange}
         onClose={() => setOcrOpen(false)}
         onInsert={(value) => editorRef.current?.insertLatex(value, "ocr")}
         onAppend={(value) => editorRef.current?.appendLatex(value, "ocr")}
+        onInsertMarkdown={
+          workspaceContent === "document"
+            ? (markdown) => editorRef.current?.insertMarkdownAt?.(null, markdown) === true
+            : undefined
+        }
+        readsPage={
+          workspaceContent === "document"
+            ? () => editorRef.current?.acceptsMarkdownAt?.(null) === true
+            : undefined
+        }
         onNotify={setToast}
         onProviderConfigurationChange={(configuration) =>
           setActiveOcrProviderId(configuration.activeProvider)

@@ -1,17 +1,18 @@
-// The files of a Windows update, ready for the download server (publish_windows_update.mjs puts them there): both
-// installers, each with its signature, and latest.json, the signed manifest VisualTeX's updater reads
-// (src-tauri/src/updater.rs): the version, its notes and, for each installer flavour, the installer's address, size,
-// SHA-256 and signature. Everything is signed with the release key (`tauri signer`); the key's password comes from
+// The files of a Windows update, ready for the download server (publish_windows_update.mjs puts them there): the
+// installer with its signature, and latest.json, the signed manifest VisualTeX's updater reads
+// (src-tauri/src/updater.rs): the version, its notes and the installer's address, size, SHA-256 and signature, under
+// both platform keys: windows-x86_64, and windows-x86_64-noocr, which the no-OCR installs of 1.3.x still ask for
+// (there is one installer now; they update to it). Everything is signed with the release key (`tauri signer`); the key's password comes from
 // TAURI_SIGNING_PRIVATE_KEY_PASSWORD, or from password.dpapi beside the key (the password protected with Windows'
 // DPAPI for the user who made the key). At the end the folder is checked exactly as the updater checks what it
 // downloads (cargo test the_release_folder_checks_out), with the update key the program is built with.
 //
 // From apps/windows:
-//   node scripts/prepare_windows_update.mjs --full <VisualTeX_x.y.z_x64-setup.exe>
-//     --no-ocr <VisualTeX_x.y.z_x64-no-ocr-setup.exe> --out <new folder>
+//   node scripts/prepare_windows_update.mjs --installer <VisualTeX_x.y.z_x64-setup.exe> --out <new folder>
 //     [--key <release key file>] [--notes <release notes file>] [--release-page <url>] [--version <x.y.z>]
-// The key is VISUALTEX_RELEASE_KEY's (the user environment variable the key's maker set) unless given; the version
-// is tauri.conf.json's unless given, and the installers must carry it in their names.
+// (--full is the old name of --installer.) The key is VISUALTEX_RELEASE_KEY's (the user environment variable the
+// key's maker set) unless given; the version is tauri.conf.json's unless given, and the installer must carry it in
+// its name.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -20,7 +21,8 @@ import { basename, dirname, join, resolve } from "node:path";
 /** Where the updater looks (updater.rs MANIFEST_URL); installers must be on the same server. */
 const DOWNLOADS = "https://download.visualtex.pauljianliao.com/visualtex-downloads";
 const MANIFEST_FORMAT = "visualtex-update-1";
-const TARGETS = { full: "windows-x86_64", noOcr: "windows-x86_64-noocr" };
+/** Every platform key the installer is offered under (old no-OCR installs ask for the second). */
+const TARGETS = ["windows-x86_64", "windows-x86_64-noocr"];
 
 function fail(message) {
   console.error(`prepare_windows_update: ${message}`);
@@ -28,13 +30,14 @@ function fail(message) {
 }
 
 function options(argv) {
-  const known = new Set(["--full", "--no-ocr", "--key", "--out", "--notes", "--release-page", "--version"]);
+  const known = new Set(["--installer", "--full", "--key", "--out", "--notes", "--release-page", "--version"]);
   const values = {};
   for (let i = 0; i < argv.length; i += 2) {
     if (!known.has(argv[i]) || argv[i + 1] === undefined) fail(`unknown or empty option ${argv[i]}`);
     values[argv[i].slice(2)] = argv[i + 1];
   }
-  for (const name of ["full", "no-ocr", "out"]) if (!values[name]) fail(`--${name} is required`);
+  if (values.full && !values.installer) values.installer = values.full;
+  for (const name of ["installer", "out"]) if (!values[name]) fail(`--${name} is required`);
   return values;
 }
 
@@ -97,28 +100,21 @@ const out = resolve(args.out);
 if (existsSync(out) && readdirSync(out).length) fail(`${out} is not empty`);
 mkdirSync(out, { recursive: true });
 
-const installers = {
-  full: { path: resolve(args.full), name: `VisualTeX_${version}_x64-setup.exe` },
-  noOcr: { path: resolve(args["no-ocr"]), name: `VisualTeX_${version}_x64-no-ocr-setup.exe` },
-};
-for (const [flavour, installer] of Object.entries(installers)) {
-  if (!existsSync(installer.path)) fail(`no ${flavour} installer ${installer.path}`);
-  if (basename(installer.path) !== installer.name) fail(`the ${flavour} installer must be named ${installer.name} (it is ${basename(installer.path)})`);
-}
+const installer = { path: resolve(args.installer), name: `VisualTeX_${version}_x64-setup.exe` };
+if (!existsSync(installer.path)) fail(`no installer ${installer.path}`);
+if (basename(installer.path) !== installer.name) fail(`the installer must be named ${installer.name} (it is ${basename(installer.path)})`);
 
 const password = keyPassword(keyPath);
-const platforms = {};
-for (const [flavour, installer] of Object.entries(installers)) {
-  const copy = join(out, installer.name);
-  copyFileSync(installer.path, copy);
-  platforms[TARGETS[flavour]] = {
-    url: `${DOWNLOADS}/releases/v${version}/${installer.name}`,
-    size: statSync(copy).size,
-    sha256: await sha256(copy),
-    signature: sign(copy, keyPath, password),
-  };
-  console.log(`${installer.name}: ${platforms[TARGETS[flavour]].size} bytes, sha256 ${platforms[TARGETS[flavour]].sha256}, signed`);
-}
+const copy = join(out, installer.name);
+copyFileSync(installer.path, copy);
+const asset = {
+  url: `${DOWNLOADS}/releases/v${version}/${installer.name}`,
+  size: statSync(copy).size,
+  sha256: await sha256(copy),
+  signature: sign(copy, keyPath, password),
+};
+console.log(`${installer.name}: ${asset.size} bytes, sha256 ${asset.sha256}, signed`);
+const platforms = Object.fromEntries(TARGETS.map((target) => [target, { ...asset }]));
 
 const manifest = {
   product: "VisualTeX",

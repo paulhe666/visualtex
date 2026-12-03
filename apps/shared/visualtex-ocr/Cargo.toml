@@ -1,0 +1,43 @@
+[package]
+name = "visualtex-ocr"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "AGPL-3.0-only"
+description = "VisualTeX's OCR engine: the MathCraft OCR models on ONNX Runtime"
+publish = false
+
+[features]
+# No default: the apps pick `load-dynamic` + `directml` (Windows) / `coreml` (macOS).
+default = []
+# Development only: ort fetches a prebuilt ONNX Runtime at build time (pyke's build; parity needs
+# Microsoft's, see README).
+download-binaries = ["ort/download-binaries", "ort/tls-rustls", "ort/copy-dylibs"]
+# The app ships the official ONNX Runtime build and loads it at run time.
+load-dynamic = ["ort/load-dynamic"]
+directml = ["ort/directml"]
+coreml = ["ort/coreml"]
+# App-facing layer: worker thread, result conversion, model pack, legacy clean-up.
+service = ["dep:zip"]
+# Model pack download (async, reqwest + tokio, as in the Tauri apps).
+download = ["service", "dep:reqwest", "dep:tokio"]
+
+[dependencies]
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "api-22"] }
+ndarray = "0.17"
+image = { version = "0.25", default-features = false, features = ["png", "bmp", "tiff", "webp", "jpeg", "gif"] }
+sha2 = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+regex = { version = "1", default-features = false, features = ["std", "unicode"] }
+# service (the macOS app pins zip 8.6.0; the Windows app is on 2.x)
+zip = { version = "8.6", default-features = false, features = ["deflate-flate2"], optional = true }
+# download (both apps: reqwest 0.13.4 with rustls, tokio 1)
+reqwest = { version = "0.13.4", default-features = false, features = ["rustls"], optional = true }
+tokio = { version = "1", features = ["fs", "io-util", "macros", "sync", "time"], optional = true }
+
+[dev-dependencies]
+# Exact float parsing of the reference JSON (the default parser can be 1 ulp off).
+serde_json = { version = "1", features = ["float_roundtrip"] }
+tokio = { version = "1", features = ["rt", "macros", "time"] }
+zip = { version = "8.6", default-features = false, features = ["deflate-flate2"] }

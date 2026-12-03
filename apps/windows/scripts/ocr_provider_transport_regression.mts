@@ -4,8 +4,14 @@ import {
   configureOcrTransport,
   getOcrProviderConfiguration,
   listenOcrRecognitionProgress,
+  cancelOcrModelDownload,
+  downloadOcrModel,
+  installOcrModelFromFile,
   recognizeFormulaImage,
+  removeOcrModel,
   saveOcrProviderConfiguration,
+  setOcrDevice,
+  warmupOcrModel,
   type OcrProviderConfigurationUpdate,
   type OcrTransport,
 } from "../../shared/visualtex-app/src/ocr/ocrService.ts";
@@ -45,6 +51,22 @@ const providerView = {
   },
 };
 
+const localStatus = {
+  engine: "mathcraft-int8",
+  modelInstalled: true,
+  modelVersion: "1",
+  modelPath: "/data/ocr-models/mathcraft-int8",
+  modelProblems: [],
+  device: "gpu",
+  gpuRequested: true,
+  gpuName: "Test GPU",
+  gpuFallbackReason: null,
+  warm: true,
+  downloadUrl: "https://example.invalid/pack.zip",
+  downloadSizeBytes: 61_000_000,
+  message: null,
+};
+
 const transport: OcrTransport = {
   environment: "desktop",
   async invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
@@ -58,10 +80,17 @@ const transport: OcrTransport = {
         elapsedMs: 37,
         processedWidth: 800,
         processedHeight: 240,
-        backgroundInverted: false,
-        backgroundLuminance: 0,
         formulas: [{ latex: "x=1" }, { latex: "y=2" }],
       } as T;
+    }
+    if (command === "warmup_ocr_model" || command === "cancel_ocr_model_download") return null as T;
+    if (
+      command === "download_ocr_model" ||
+      command === "install_ocr_model_from_file" ||
+      command === "remove_ocr_model" ||
+      command === "set_ocr_device"
+    ) {
+      return localStatus as T;
     }
     throw new Error(`Unexpected command: ${command}`);
   },
@@ -113,7 +142,7 @@ assert.deepEqual(calls[1], {
 const recognition = await recognizeFormulaImage({
   bytes: [137, 80, 78, 71],
   extension: "png",
-  model: "PP-FormulaNet_plus-M",
+  model: "mathcraft-int8",
 });
 assert.equal(recognition.provider, "paddleocr");
 assert.deepEqual(recognition.formulas.map((item) => item.latex), ["x=1", "y=2"]);
@@ -123,7 +152,7 @@ assert.deepEqual(calls[2], {
     request: {
       bytes: [137, 80, 78, 71],
       extension: "png",
-      model: "PP-FormulaNet_plus-M",
+      model: "mathcraft-int8",
     },
   },
 });
@@ -141,7 +170,7 @@ for (const stage of ["api-submit", "api-queued", "api-inference", "api-result"])
       id: "remote-1",
       stage,
       message: `PaddleOCR ${stage}`,
-      model: "PP-FormulaNet_plus-M",
+      model: "mathcraft-int8",
     },
   });
 }
@@ -151,6 +180,27 @@ assert.deepEqual(receivedStages, [
   "api-inference",
   "api-result",
 ]);
+
+// the local engine's commands: the same names on both systems
+calls.length = 0;
+await warmupOcrModel();
+await downloadOcrModel();
+await cancelOcrModelDownload();
+await installOcrModelFromFile("/downloads/VisualTeX-OCR-MathCraft-int8-v1.zip");
+await removeOcrModel();
+const deviceStatus = await setOcrDevice(true);
+assert.equal(deviceStatus.engine, "mathcraft-int8");
+assert.deepEqual(
+  calls.map(({ command, args }) => [command, args ?? null]),
+  [
+    ["warmup_ocr_model", null],
+    ["download_ocr_model", null],
+    ["cancel_ocr_model_download", null],
+    ["install_ocr_model_from_file", { packagePath: "/downloads/VisualTeX-OCR-MathCraft-int8-v1.zip" }],
+    ["remove_ocr_model", null],
+    ["set_ocr_device", { useGpu: true }],
+  ],
+);
 
 for (const sourcePath of [
   "../../shared/visualtex-app/src/App.tsx",

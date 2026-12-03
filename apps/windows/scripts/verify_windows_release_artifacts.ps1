@@ -26,10 +26,14 @@ $powerPointBuildX64 = Join-Path $root "src-windows\VisualTeX.PowerPointVsto\bin\
 $powerPointBuildX86 = Join-Path $root "src-windows\VisualTeX.PowerPointVsto\bin\x86\Release\net472\VisualTeX.PowerPointVsto.dll"
 $oleServerBuildX64 = Join-Path $root "src-windows\artifacts\formula-ole-server\x64\Release\VisualTeX.FormulaOleServer.exe"
 $oleServerBuildX86 = Join-Path $root "src-windows\artifacts\formula-ole-server\Win32\Release\VisualTeX.FormulaOleServer.exe"
-$ocrPythonRoot = Join-Path $root "src-tauri\resources\ocr-python\windows-x64"
-$ocrPythonManifestPath = Join-Path $ocrPythonRoot "manifest.json"
-$ocrModelRoot = Join-Path $root "src-tauri\resources\ocr-models\windows-x64"
-$ocrModelCatalogPath = Join-Path $ocrModelRoot "catalog.json"
+$onnxRuntimeRoot = Join-Path $root "src-tauri\resources\onnxruntime"
+# ONNX Runtime for the local OCR engine (scripts/prepare_onnxruntime.mjs pins the same files):
+# Microsoft.ML.OnnxRuntime.DirectML 1.24.4 and Microsoft.AI.DirectML 1.15.4.
+$onnxRuntimeFiles = @(
+    @{ name = "onnxruntime.dll"; size = 17328152; sha256 = "e7eedec6a6f26dc39dc948276a75ef6d2bee3fff944d874ceed0bbd3b97bff40" },
+    @{ name = "onnxruntime_providers_shared.dll"; size = 22040; sha256 = "265c8daf29637cb259cac8be9f08f2cd45f3883f0f0e4949cbfddd5b4cbec3b6" },
+    @{ name = "DirectML.dll"; size = 18527776; sha256 = "9c9e6d822561c6c41b90e6994b3e8857cf1d66dbfb1e0c4c799c7c89b4e92da1" }
+)
 $officeUiRoot = Join-Path $root "dist-office-windows-native"
 $officeDialogIndex = Join-Path $officeUiRoot "dialog\index.html"
 $paths = @(
@@ -46,8 +50,6 @@ $paths = @(
     $powerPointBuildX86,
     $oleServerBuildX64,
     $oleServerBuildX86,
-    $ocrPythonManifestPath,
-    $ocrModelCatalogPath,
     $officeDialogIndex
 )
 
@@ -78,120 +80,30 @@ function Assert-ManifestFileRecord {
     }
 }
 
-$ocrPythonManifest = Get-Content -LiteralPath $ocrPythonManifestPath -Raw | ConvertFrom-Json
-if ([int]$ocrPythonManifest.schemaVersion -ne 2 -or
-    [string]$ocrPythonManifest.platform -ne "windows" -or
-    [string]$ocrPythonManifest.architecture -ne "x64" -or
-    [string]$ocrPythonManifest.pythonVersion -ne "3.12.10" -or
-    [string]$ocrPythonManifest.pipVersion -ne "25.1.1") {
-    throw "Unexpected private OCR Python manifest metadata: $ocrPythonManifestPath"
+foreach ($record in $onnxRuntimeFiles) {
+    Assert-ManifestFileRecord $onnxRuntimeRoot ([pscustomobject]$record) "ONNX Runtime file"
 }
-Assert-ManifestFileRecord $ocrPythonRoot $ocrPythonManifest.archive "Private Python archive"
-$openMpRecord = $ocrPythonManifest.appLocalRuntime.openMp.file
-if ($null -eq $openMpRecord -or [string]$openMpRecord.name -ne "vcomp140.dll" -or [int64]$openMpRecord.size -le 0) {
-    throw "The private OCR Python manifest is missing the app-local Microsoft OpenMP runtime record."
+$unexpectedOnnxRuntimeFiles = @(Get-ChildItem -LiteralPath $onnxRuntimeRoot -File | Where-Object { @($onnxRuntimeFiles | ForEach-Object { $_.name }) -notcontains $_.Name })
+if ($unexpectedOnnxRuntimeFiles.Count -ne 0) {
+    throw "The ONNX Runtime resource folder holds unexpected files: $($unexpectedOnnxRuntimeFiles.FullName -join ', ')"
 }
-$archivePath = Join-Path $ocrPythonRoot ([string]$ocrPythonManifest.archive.name)
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-$archive = [System.IO.Compression.ZipFile]::OpenRead($archivePath)
-try {
-    $entry = @($archive.Entries | Where-Object { [string]::Equals($_.FullName, "vcomp140.dll", [StringComparison]::OrdinalIgnoreCase) })
-    if ($entry.Count -ne 1) {
-        throw "The private OCR Python archive must contain exactly one app-local vcomp140.dll."
-    }
-    if ([int64]$entry[0].Length -ne [int64]$openMpRecord.size) {
-        throw "The archived vcomp140.dll size does not match the manifest."
-    }
-    $sha = [Security.Cryptography.SHA256]::Create()
-    $stream = $entry[0].Open()
-    try {
-        $digest = $sha.ComputeHash($stream)
-    } finally {
-        $stream.Dispose()
-        $sha.Dispose()
-    }
-    $actualOpenMpHash = -join ($digest | ForEach-Object { $_.ToString("X2") })
-    if (-not [string]::Equals($actualOpenMpHash, [string]$openMpRecord.sha256, [StringComparison]::OrdinalIgnoreCase)) {
-        throw "The archived vcomp140.dll checksum does not match the manifest."
-    }
-} finally {
-    $archive.Dispose()
-}
-Assert-ManifestFileRecord $ocrPythonRoot $ocrPythonManifest.wheelhouse.lock "Hash-locked OCR requirements"
-$wheelhouseRoot = Join-Path $ocrPythonRoot "wheelhouse"
-$manifestWheels = @($ocrPythonManifest.wheelhouse.files)
-if ($manifestWheels.Count -ne 71) {
-    throw "The fixed Windows OCR wheelhouse must contain exactly 71 wheels; manifest contains $($manifestWheels.Count)."
-}
-$manifestWheelNames = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-foreach ($wheel in $manifestWheels) {
-    if (-not $manifestWheelNames.Add([string]$wheel.name)) {
-        throw "Duplicate wheel in OCR manifest: $($wheel.name)"
-    }
-    Assert-ManifestFileRecord $wheelhouseRoot $wheel "OCR wheel"
-}
-$actualWheels = @(Get-ChildItem -LiteralPath $wheelhouseRoot -File -Filter "*.whl")
-if ($actualWheels.Count -ne $manifestWheels.Count) {
-    throw "OCR wheelhouse contains unexpected or missing files. Manifest=$($manifestWheels.Count); Actual=$($actualWheels.Count)."
-}
-foreach ($wheel in $actualWheels) {
-    if (-not $manifestWheelNames.Contains($wheel.Name)) {
-        throw "Unexpected wheel outside the fixed manifest: $($wheel.FullName)"
+Write-Host "ONNX Runtime 1.24.4 (DirectML) and DirectML 1.15.4 verified against their pinned SHA256."
+# What the installer carries is what the Tauri configs list; old build machines may still hold git-ignored leftovers
+# (resources\ocr-python, resources\ocr-models) that nothing bundles any more.
+foreach ($tauriConfigName in @("tauri.conf.json", "tauri.windows.conf.json")) {
+    $tauriConfigText = Get-Content -LiteralPath (Join-Path $root "src-tauri\$tauriConfigName") -Raw
+    foreach ($legacyOcrResource in @("ocr-python", "ocr-models", "worker.py", "vtxocrmodel")) {
+        if ($tauriConfigText.Contains($legacyOcrResource)) {
+            throw "The old Python OCR payload must not be bundled any more: $tauriConfigName lists $legacyOcrResource"
+        }
     }
 }
-foreach ($requiredWheelPattern in @(
-    "paddlepaddle-3.3.1-*.whl",
-    "paddleocr-3.7.0-*.whl",
-    "tokenizers-0.19.1-*.whl"
-)) {
-    if (@(Get-ChildItem -LiteralPath $wheelhouseRoot -File -Filter $requiredWheelPattern).Count -ne 1) {
-        throw "The fixed OCR wheelhouse is missing pinned package $requiredWheelPattern"
-    }
-}
-$lockText = Get-Content -LiteralPath (Join-Path $ocrPythonRoot ([string]$ocrPythonManifest.wheelhouse.lock.name)) -Raw
-foreach ($requiredLockMarker in @("paddlepaddle==3.3.1", "paddleocr==3.7.0", "tokenizers==0.19.1")) {
-    if (-not $lockText.Contains($requiredLockMarker)) {
-        throw "OCR requirements lock is missing $requiredLockMarker"
-    }
-}
-Write-Host "Private OCR Python 3.12.10 x64 archive, app-local Microsoft OpenMP runtime and exact 71-wheel offline closure verified."
-
-$ocrModelCatalog = Get-Content -LiteralPath $ocrModelCatalogPath -Raw | ConvertFrom-Json
-if ([int]$ocrModelCatalog.schemaVersion -ne 1 -or
-    [string]$ocrModelCatalog.platform -ne "windows" -or
-    [string]$ocrModelCatalog.architecture -ne "x64") {
-    throw "Unexpected OCR model catalog metadata: $ocrModelCatalogPath"
-}
-$expectedModels = @("PP-FormulaNet_plus-S", "PP-FormulaNet_plus-M", "PP-FormulaNet_plus-L")
-$expectedModelBaseUrl = "https://download.visualtex.pauljianliao.com/ppformula-model"
-$expectedModelPackages = @{
-    "PP-FormulaNet_plus-S" = "VisualTeX_PP-FormulaNet_plus-S_windows-x64.vtxocrmodel"
-    "PP-FormulaNet_plus-M" = "VisualTeX_PP-FormulaNet_plus-M_windows-x64.vtxocrmodel"
-    "PP-FormulaNet_plus-L" = "VisualTeX_PP-FormulaNet_plus-L_windows-x64.vtxocrmodel"
-}
-$modelEntries = @($ocrModelCatalog.entries)
-if ($modelEntries.Count -ne $expectedModels.Count) {
-    throw "OCR model catalog must contain S, M and L exactly once."
-}
-foreach ($model in $expectedModels) {
-    $entry = @($modelEntries | Where-Object { [string]$_.model -eq $model })
-    if ($entry.Count -ne 1 -or [int64]$entry[0].size -le 0 -or [string]$entry[0].sha256 -notmatch '^[0-9a-fA-F]{64}$') {
-        throw "OCR model catalog entry is invalid or duplicated: $model"
-    }
-    $expectedUrl = "$expectedModelBaseUrl/$($expectedModelPackages[$model])"
-    if ([string]$entry[0].url -ne $expectedUrl) {
-        throw "OCR model catalog URL does not match the deployed VisualTeX web download path for ${model}: $($entry[0].url)"
-    }
-}
-$bundledModelPacks = @(Get-ChildItem -LiteralPath (Join-Path $root "src-tauri\resources") -Recurse -File -Filter "*.vtxocrmodel")
+# (-Include is ignored together with -LiteralPath in Windows PowerShell 5.1, so filter by extension)
+$bundledModelPacks = @(Get-ChildItem -LiteralPath (Join-Path $root "src-tauri\resources") -Recurse -File |
+    Where-Object { $_.Extension -in @(".vtxocrmodel", ".onnx") -and $_.FullName -notlike "*\resources\ocr-python\*" -and $_.FullName -notlike "*\resources\ocr-models\*" })
 if ($bundledModelPacks.Count -ne 0) {
-    throw "OCR model packages must not be embedded in the NSIS resources: $($bundledModelPacks.FullName -join ', ')"
+    throw "OCR models must not be embedded in the NSIS resources (users download them): $($bundledModelPacks.FullName -join ', ')"
 }
-$unexpectedModelResourceFiles = @(Get-ChildItem -LiteralPath $ocrModelRoot -Recurse -File | Where-Object { $_.FullName -ne $ocrModelCatalogPath })
-if ($unexpectedModelResourceFiles.Count -ne 0) {
-    throw "The bundled OCR model resource directory must contain only catalog.json: $($unexpectedModelResourceFiles.FullName -join ', ')"
-}
-Write-Host "OCR model catalog verified; S/M/L model packages are excluded from bundled resources."
 
 # The desktop process refuses to start if the Windows Office companion UI is
 # absent from the packaged resources. Validate the finalized Office bundle
@@ -385,9 +297,9 @@ $directoryPageIndex = $customNsisSource.IndexOf($directoryPageMarker, [System.St
 if ($officePageIndex -lt 0 -or $maintenancePageIndex -lt 0 -or $officePageIndex -ge $maintenancePageIndex) {
     throw "The Office integration/process-guard page must run before Tauri's reinstall/uninstall maintenance page."
 }
-# The OCR choice is a box on the components page, not a page of its own.
-if ($directoryPageIndex -lt 0 -or $customNsisSource.Contains('VisualTeXOcrPageCreate')) {
-    throw "The installer must have the directory page and choose OCR on the components page."
+# OCR is always installed: no OCR page, no OCR box.
+if ($directoryPageIndex -lt 0 -or $customNsisSource.Contains('VisualTeXOcrPageCreate') -or $customNsisSource.Contains('VisualTeXRemoveOcr')) {
+    throw "The installer must have the directory page and no OCR choice."
 }
 $tauriConfig = Get-Content -LiteralPath (Join-Path $root "src-tauri\tauri.conf.json") -Raw -Encoding UTF8 | ConvertFrom-Json
 if ([string]$tauriConfig.bundle.windows.nsis.template -ne "./target/nsis-template/visualtex-installer.nsi") {
@@ -409,20 +321,16 @@ foreach ($requiredHookMarker in @(
     '-VisualTeXPath "$INSTDIR\${MAINBINARYNAME}.exe"',
     'Behavior:Win32/Persistence.A!ml',
     'Remove only known legacy application payloads.',
-    '%APPDATA%\VisualTeX\ocr-storage.json',
     'preserve %APPDATA%\com.visualtex.studio.',
     'Function VisualTeXOfficePageCreate',
-    'Pop $VisualTeXOcrCheckbox',
     'Pop $VisualTeXMsOfficeCheckbox',
     'Pop $VisualTeXWpsCheckbox',
     'Pop $VisualTeXImeCheckbox',
     'Function VisualTeXOfficePageLeave',
     '/VISUALTEXWPS=',
     '"Software\VisualTeX\OfficeIntegration" "Wps"',
-    '/VISUALTEXOCR=',
     '!macro VisualTeXCreateBundledResourceDirectory DESTINATION',
     '!macro VisualTeXInstallBundledResource DESTINATION SOURCE',
-    'no ocr*, wheel or private-Python resources will be written',
     'Function VisualTeXEnsureNativeRendererStopped',
     'Function un.VisualTeXEnsureNativeRendererStopped',
     'VisualTeX native-render service',
@@ -439,50 +347,15 @@ foreach ($requiredHookMarker in @(
 }
 foreach ($forbiddenUninstallPattern in @(
     '(?im)^\s*RMDir\s+/r\s+"\$APPDATA\\VisualTeX"\s*$',
-    '(?im)^\s*RMDir\s+/r\s+"\$APPDATA\\com\.visualtex\.studio"\s*$',
-    '(?im)^\s*Delete\s+"\$APPDATA\\VisualTeX\\ocr-storage\.json"\s*$'
+    '(?im)^\s*RMDir\s+/r\s+"\$APPDATA\\com\.visualtex\.studio"\s*$'
 )) {
     if ($nsisHooksSource -match $forbiddenUninstallPattern) {
-        throw "NSIS uninstall hooks must preserve the OCR storage pointer and legacy reusable OCR environment: $forbiddenUninstallPattern"
+        throw "NSIS uninstall hooks must preserve the settings folders: $forbiddenUninstallPattern"
     }
 }
-
-$ocrStorageSource = Get-Content -LiteralPath (Join-Path $root "src-tauri\src\ocr\storage.rs") -Raw -Encoding UTF8
-foreach ($requiredStorageMarker in @(
-    'pub const STORAGE_DIRECTORY_NAME: &str = "VisualTeX-OCR"',
-    'pub const STORAGE_CONFIG_FILE: &str = "ocr-storage.json"',
-    'pub const STORAGE_MARKER_FILE: &str = ".visualtex-ocr-root.json"',
-    'reset_source: source_has_payload',
-    'ocr-storage.invalid-'
-)) {
-    if (-not $ocrStorageSource.Contains($requiredStorageMarker)) {
-        throw "OCR independent-storage source is missing a release-safety marker: $requiredStorageMarker"
-    }
-}
-# lib.rs with the OCR runtime it hands its commands to (src\ocr and the part both backends share)
-$ocrRuntimeFiles = @(Join-Path $root "src-tauri\src\lib.rs") +
-    @(Get-ChildItem -LiteralPath (Join-Path $root "src-tauri\src\ocr") -Filter "*.rs" | Sort-Object Name | ForEach-Object { $_.FullName }) +
-    @(Join-Path $root "..\shared\visualtex-backend\src\ocr_common.rs")
-$ocrRuntimeSource = ($ocrRuntimeFiles | ForEach-Object { Get-Content -LiteralPath $_ -Raw -Encoding UTF8 }) -join "`n"
-foreach ($requiredRuntimeStorageMarker in @(
-    '.join("VisualTeXData")',
-    '.join("ocr-runtime")',
-    'storage_persistent_across_uninstall: true',
-    'configure_ocr_storage_location',
-    'reset_runtime_contents(&current.root)'
-)) {
-    if (-not $ocrRuntimeSource.Contains($requiredRuntimeStorageMarker)) {
-        throw "OCR runtime path resolution is missing a persistent-storage marker: $requiredRuntimeStorageMarker"
-    }
-}
-foreach ($forbiddenStorageMigrationMarker in @(
-    'copy_tree',
-    'source_to_remove',
-    'remove_migrated_source',
-    '.visualtex-ocr-migrating-'
-)) {
-    if ($ocrStorageSource.Contains($forbiddenStorageMigrationMarker) -or $ocrRuntimeSource.Contains($forbiddenStorageMigrationMarker)) {
-        throw "OCR storage must reset and reinstall instead of copying the previous environment: $forbiddenStorageMigrationMarker"
+foreach ($forbiddenOcrChoiceMarker in @('VISUALTEX_NO_OCR_BUNDLE', '/VISUALTEXOCR=', 'VisualTeXOcrChoice', 'VisualTeXRemoveOcr')) {
+    if ($nsisHooksSource.Contains($forbiddenOcrChoiceMarker)) {
+        throw "NSIS hooks still carry the removed OCR choice: $forbiddenOcrChoiceMarker"
     }
 }
 
@@ -502,7 +375,11 @@ foreach ($requiredResource in @(
     @{ Source = "resources/windows-office/VisualTeX-WindowsOffice-VSTO-x64.msi"; Destination = "windows-office/VisualTeX-WindowsOffice-VSTO-x64.msi" },
     @{ Source = "resources/windows-office/VisualTeX-WindowsOffice-VSTO-x64.sha256.json"; Destination = "windows-office/VisualTeX-WindowsOffice-VSTO-x64.sha256.json" },
     @{ Source = "resources/windows-office/VisualTeX-WindowsOffice-VSTO-x86.msi"; Destination = "windows-office/VisualTeX-WindowsOffice-VSTO-x86.msi" },
-    @{ Source = "resources/windows-office/VisualTeX-WindowsOffice-VSTO-x86.sha256.json"; Destination = "windows-office/VisualTeX-WindowsOffice-VSTO-x86.sha256.json" }
+    @{ Source = "resources/windows-office/VisualTeX-WindowsOffice-VSTO-x86.sha256.json"; Destination = "windows-office/VisualTeX-WindowsOffice-VSTO-x86.sha256.json" },
+    # ONNX Runtime beside visualtex.exe (the install root): DirectML.dll must be found next to onnxruntime.dll
+    @{ Source = "resources/onnxruntime/onnxruntime.dll"; Destination = "onnxruntime.dll" },
+    @{ Source = "resources/onnxruntime/onnxruntime_providers_shared.dll"; Destination = "onnxruntime_providers_shared.dll" },
+    @{ Source = "resources/onnxruntime/DirectML.dll"; Destination = "DirectML.dll" }
 )) {
     $record = @($windowsResources | Where-Object { $_.Name -eq $requiredResource.Source })
     if ($record.Count -ne 1 -or [string]$record[0].Value -ne [string]$requiredResource.Destination) {
@@ -517,4 +394,4 @@ if ($LASTEXITCODE -ne 0) {
     throw "The release VisualTeX.exe failed embedded frontend verification."
 }
 
-Write-Host "VisualTeX Windows release artifacts passed static verification, including the private offline OCR runtime, model-package exclusion, embedded main frontend and patched maintenance flow."
+Write-Host "VisualTeX Windows release artifacts passed static verification, including ONNX Runtime, model exclusion, embedded main frontend and patched maintenance flow."

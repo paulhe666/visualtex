@@ -75,7 +75,7 @@ RESOURCES="$APP_PATH/Contents/Resources"
 APP_ICON="$RESOURCES/icon.icns"
 STIX_LICENSE="$RESOURCES/licenses/STIXTwoMath-OFL-1.1.txt"
 OFFICE_ROOT="$RESOURCES/office/macos-offline"
-OCR_ROOT="$RESOURCES/ocr/offline/macos-arm64"
+ONNX_RUNTIME="$APP_PATH/Contents/Frameworks/libonnxruntime.1.24.4.dylib"
 
 require_directory "$APP_PATH" "VisualTeX.app"
 require_file "$INFO_PLIST" "Info.plist"
@@ -161,21 +161,33 @@ if grep -R -I -n -E 'office\.js|SourceLocation|trusted catalog|localhost:43127' 
 fi
 rm -f /tmp/visualtex-office-bundle-scan.txt
 
-# Offline OCR resources and notices are mandatory in the complete macOS build.
-require_file "$RESOURCES/ocr/worker.py" "OCR worker"
-for relative in \
-  manifest.json \
-  runtime-python310-macos-arm64.tar.gz \
-  model-PP-FormulaNet_plus-M.tar.gz \
-  licenses/CPYTHON-LICENSE.txt \
-  licenses/PYTHON-BUILD-STANDALONE-LICENSE.txt \
-  licenses/THIRD_PARTY_NOTICES.json; do
-  require_file "$OCR_ROOT/$relative" "Offline OCR resource $relative"
-done
-python3 "$PROJECT_ROOT/scripts/verify_offline_ocr_bundle.py" --bundle "$OCR_ROOT"
-if [[ "${FULL_OCR_VERIFY:-0}" == "1" ]]; then
-  python3 "$PROJECT_ROOT/scripts/verify_offline_ocr_bundle.py" --bundle "$OCR_ROOT" --full
+# ONNX Runtime for the local OCR engine (scripts/prepare_onnxruntime.mjs; bundle.macOS.frameworks). Signing
+# rewrites the library, so its pinned SHA-256 holds only for the source file; the bundled copy must be an arm64
+# library with ONNX Runtime 1.24.4's install name and a valid signature.
+require_file "$ONNX_RUNTIME" "ONNX Runtime"
+if ! lipo -archs "$ONNX_RUNTIME" | grep -qw arm64; then
+  echo "The bundled ONNX Runtime is not an arm64 library: $ONNX_RUNTIME" >&2
+  exit 1
 fi
+if ! otool -D "$ONNX_RUNTIME" | grep -Fq '@rpath/libonnxruntime.1.24.4.dylib'; then
+  echo "The bundled library is not ONNX Runtime 1.24.4: $ONNX_RUNTIME" >&2
+  exit 1
+fi
+codesign --verify --strict --verbose=2 "$ONNX_RUNTIME"
+SOURCE_ONNX_RUNTIME="$PROJECT_ROOT/src-tauri/resources/onnxruntime/libonnxruntime.1.24.4.dylib"
+if [[ -f "$SOURCE_ONNX_RUNTIME" ]]; then
+  SOURCE_ONNX_SHA256="$(shasum -a 256 "$SOURCE_ONNX_RUNTIME" | awk '{print $1}')"
+  if [[ "$SOURCE_ONNX_SHA256" != "0db33e160224e480c17932799d1dfaea59853b8e722b57bf61932c87e03586f0" ]]; then
+    echo "The ONNX Runtime the build bundled is not the pinned Microsoft build: $SOURCE_ONNX_RUNTIME" >&2
+    exit 1
+  fi
+fi
+for legacy in "$RESOURCES/ocr/worker.py" "$RESOURCES/ocr/offline"; do
+  if [[ -e "$legacy" ]]; then
+    echo "The app bundle still contains the old Python OCR payload: $legacy" >&2
+    exit 1
+  fi
+done
 
 # User-generated trust material and session state must never be shipped.
 PRIVATE_MATCHES="$(find "$RESOURCES" \
@@ -202,7 +214,7 @@ if grep -a -Fq '/Users/lpj/devspace/workspaces/visualtex' "$EXECUTABLE"; then
   exit 1
 fi
 LOCAL_PATH_MATCHES="$(grep -R -I -l -F '/Users/lpj/devspace/workspaces/visualtex' \
-  "$OFFICE_ROOT" "$RESOURCES/ocr/worker.py" 2>/dev/null || true)"
+  "$OFFICE_ROOT" 2>/dev/null || true)"
 if [[ -n "$LOCAL_PATH_MATCHES" ]]; then
   echo "Bundled text resources contain the developer workspace path:" >&2
   echo "$LOCAL_PATH_MATCHES" >&2
@@ -252,7 +264,7 @@ if [[ "${REQUIRE_NOTARIZATION:-0}" == "1" ]]; then
 fi
 
 RESOURCE_BYTES="$(du -sk "$RESOURCES" | awk '{print $1 * 1024}')"
-OCR_BYTES="$(du -sk "$OCR_ROOT" | awk '{print $1 * 1024}')"
+ONNX_RUNTIME_BYTES="$(stat -f %z "$ONNX_RUNTIME")"
 OFFICE_FILES="$(find "$OFFICE_ROOT" -type f | wc -l | tr -d ' ')"
 
 # Some macOS versions update the DMG image while detaching it, even when it was
@@ -271,7 +283,7 @@ echo "CodeResources: present"
 echo "Dock icon visibility: verified at 32x32"
 echo "Office files: $OFFICE_FILES"
 echo "Resources bytes: $RESOURCE_BYTES"
-echo "Offline OCR bytes: $OCR_BYTES"
+echo "ONNX Runtime bytes: $ONNX_RUNTIME_BYTES"
 echo "SHA-256: $SHA256"
 
 if [[ "$SIGNATURE_KIND" != "developer-id" ]]; then

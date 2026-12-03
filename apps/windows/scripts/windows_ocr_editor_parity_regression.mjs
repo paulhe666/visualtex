@@ -27,9 +27,10 @@ const windowsStyles = await source("src/platform/styles.css");
 const officeStyles = (await source("../shared/visualtex-app/src/styles/workspace.css")) + windowsStyles;
 const sharedStyles = await source("../shared/visualtex-app/src/styles/app.css");
 const latestStyles = sharedStyles + windowsStyles;
-// lib.rs with the OCR runtime it hands its commands to (src/ocr and the part both backends share)
+// lib.rs with the OCR state it hands its commands to (src/ocr and the parts both backends share)
 const tauriLib = (await source("src-tauri/src/lib.rs")) + (await rustModule("src-tauri/src/ocr")) +
-  (await source("../shared/visualtex-backend/src/ocr_common.rs"));
+  (await source("../shared/visualtex-backend/src/ocr_common.rs")) +
+  (await source("../shared/visualtex-backend/src/ocr_local.rs"));
 const appLifecycle = await source("src-tauri/src/app_lifecycle.rs");
 const quickOcrNative = await source("src-tauri/src/windows_quick_ocr.rs");
 const silentOcrNative = await source("src-tauri/src/windows_silent_ocr_hotkey.rs");
@@ -99,7 +100,7 @@ assert.ok(desktopApp.includes('"识别成功"'));
 assert.ok(latestStyles.includes(".silent-ocr-hud-page"));
 assert.ok(latestStyles.includes("visualtex-silent-ocr-spin"));
 
-// Every OCR entry point shares one native provider router. Local PP-FormulaNet
+// Every OCR entry point shares one native provider router. Local MathCraft OCR
 // remains the default, while OpenAI-compatible, Ollama, Mathpix and PaddleOCR
 // requests are normalized to the existing formulas[].latex result. Secrets stay
 // in the native backend and are protected with Windows DPAPI before persistence.
@@ -136,13 +137,18 @@ assert.ok(officeDialog.includes("handleOcrRecognizerChange"));
 assert.ok(app.includes("setActiveOcrProvider(parsed.provider)"));
 assert.ok(officeDialog.includes("setActiveOcrProvider(parsed.provider)"));
 // the recognisers are radio groups in 识别▾ (2026-11-27)
-assert.ok(editorWorkspace.includes('[localOcrRecognizers, isEn ? "Local models" : "本地模型"]'));
+assert.ok(editorWorkspace.includes('[localOcrRecognizers, isEn ? "Local" : "本地识别"]'));
 assert.ok(editorWorkspace.includes('[apiOcrRecognizers, isEn ? "OCR APIs" : "OCR API"]'));
 assert.ok(!app.includes("await getOcrRuntimeStatus("));
 assert.ok(!officeDialog.includes("await getOcrRuntimeStatus("));
-assert.ok(tauriLib.includes("recognize_with_local_fallback"));
-assert.ok(silentOcrNative.includes("recognize_with_local_fallback"));
-assert.ok(!silentOcrNative.includes("runtime_status(app.clone(), false).await"));
+// silent OCR goes through the same router as the editor (local MathCraft engine or the chosen OCR API) and reads
+// no status first: the local engine checks its model itself (OCR_MODEL_MISSING)
+assert.ok(tauriLib.includes("async fn recognize_local"));
+assert.ok(tauriLib.includes("OCR_MODEL_MISSING"));
+assert.ok(silentOcrNative.includes(".recognize(\n"));
+assert.ok(!silentOcrNative.includes("recognize_with_local_fallback"));
+assert.ok(!silentOcrNative.includes("runtime_status("));
+assert.ok(!silentOcrNative.includes("model: String"));
 assert.ok(ocrDialog.includes('value="openai-compatible"'));
 assert.ok(ocrDialog.includes('value="ollama"'));
 assert.ok(ocrDialog.includes('value="mathpix"'));

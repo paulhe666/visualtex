@@ -28,8 +28,8 @@ const tauri = process.platform === "win32" ? "tauri.cmd" : "tauri";
 
 if (process.platform === "darwin") {
   // Tauri may reuse generated resource and bundle directories between builds.
-  // Remove them after preparing the verified source bundle so stale interrupted
-  // OCR archive temporaries can never survive into a new app or DMG.
+  // Remove them after preparing the verified source bundle so stale resources
+  // of an interrupted build can never survive into a new app or DMG.
   const macosBundleDirectory = "src-tauri/target/release/bundle/macos";
   try {
     for (const entry of readdirSync(macosBundleDirectory)) {
@@ -44,13 +44,12 @@ if (process.platform === "darwin") {
   }
 
   for (const generatedPath of [
-    "src-tauri/target/release/ocr/offline/macos-arm64",
     "src-tauri/target/release/office/macos-offline",
     "src-tauri/target/release/bundle/macos/VisualTeX.app",
   ]) {
     rmSync(generatedPath, { recursive: true, force: true });
   }
-  // bundle/dmg: the other flavours' DMGs (-no-ocr, an older -personal) are moved aside while Tauri
+  // bundle/dmg: older flavours' DMGs (-no-ocr, -personal) are moved aside while Tauri
   // rebuilds the folder (its DMG bundler empties it) and put back when this build ends, so building one never
   // deletes another
   const dmgDirectory = "src-tauri/target/release/bundle/dmg";
@@ -85,11 +84,6 @@ const hasExplicitFeatures = forwardedArgs.some(
 const releaseFeatures = hasExplicitFeatures
   ? []
   : ["--features", "tauri/custom-protocol"];
-const apiOnlyOcr = process.env.VISUALTEX_API_ONLY_OCR === "1";
-const macosFullOcrConfig =
-  process.platform === "darwin" && !apiOnlyOcr
-    ? ["--config", "src-tauri/tauri.macos.full-ocr.conf.json"]
-    : [];
 
 // macOS remembers a user's "access data from other apps" answer for the app's
 // designated requirement. An ad-hoc signature's requirement is the exact build,
@@ -196,7 +190,7 @@ let tauriStatus;
 try {
   tauriStatus = runStatus(
     tauri,
-    ["build", ...releaseFeatures, ...macosFullOcrConfig, ...forwardedArgs],
+    ["build", ...releaseFeatures, ...forwardedArgs],
     {
       ...process.env,
       VISUALTEX_TAURI_NATIVE_PREBUILT: "1",

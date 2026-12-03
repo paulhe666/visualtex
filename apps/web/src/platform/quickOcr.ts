@@ -2,7 +2,6 @@
 // (APP_FEATURES.screenOcr is false, so the editor shows neither). The names exist for the shared code that reads
 // them: the capture mode setting kept in configuration backups, and the stored silent OCR switch.
 import type { LatexCodeFormat } from "../../../shared/visualtex-app/src/types/formula";
-import type { OcrModelName } from "../../../shared/visualtex-app/src/ocr/ocrService";
 import type { QuickOcrCaptureModeTexts } from "../../../shared/visualtex-app/src/ocr/quickOcrFile";
 import type { QuickOcrCapture } from "../../../shared/visualtex-app/src/ocr/quickOcrFile";
 export { quickOcrCaptureToFile, type QuickOcrCapture } from "../../../shared/visualtex-app/src/ocr/quickOcrFile";
@@ -40,7 +39,6 @@ export async function restoreQuickOcrWindow() {}
 
 export async function configureSilentOcr(
   _enabled: boolean,
-  _model: OcrModelName,
   _copyFormat: LatexCodeFormat,
   _captureMode?: QuickOcrCaptureMode,
 ) {

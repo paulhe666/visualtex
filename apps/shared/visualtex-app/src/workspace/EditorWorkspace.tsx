@@ -444,7 +444,7 @@ export function EditorWorkspace({
     }
     if (!keypadMode && ocrRecognizer && onOcrRecognizerChange) {
       for (const [group, title] of [
-        [localOcrRecognizers, isEn ? "Local models" : "本地模型"],
+        [localOcrRecognizers, isEn ? "Local" : "本地识别"],
         [apiOcrRecognizers, isEn ? "OCR APIs" : "OCR API"],
       ] as const) {
         if (group.length === 0) continue;

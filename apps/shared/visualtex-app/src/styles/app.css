@@ -2409,6 +2409,32 @@ kbd {
   color: var(--danger);
 }
 
+.ocr-model-warning.is-ready {
+  border-color: var(--border);
+  background: transparent;
+}
+
+.ocr-model-warning.is-ready svg {
+  color: var(--success);
+}
+
+.ocr-gpu-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ocr-gpu-switch input {
+  accent-color: var(--accent);
+}
+
+.ocr-runtime-card .ocr-install-error {
+  font-size: 11px;
+}
+
 .ocr-runtime-card,
 .ocr-result-card {
   border: 1px solid var(--border);

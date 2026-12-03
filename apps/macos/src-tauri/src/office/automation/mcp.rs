@@ -401,14 +401,13 @@ pub fn tool_definitions() -> Vec<Value> {
         json!({
             "name": "recognize_formula_image",
             "title": "Recognize a formula image",
-            "description": "Turns an image of a formula (a screenshot, a photo of a page) into LaTeX with the OCR model installed in VisualTeX. Give image_path (a PNG, JPEG, BMP or WebP file on this computer) or image_base64.",
+            "description": "Turns an image of formulas or of a page with text and formulas (a screenshot, a photo) into LaTeX with VisualTeX's OCR (its local model or the OCR service chosen in VisualTeX). Give image_path (a PNG, JPEG, BMP or WebP file on this computer) or image_base64. latex has one row a line (text in a line as \\text{...}); markdown, when given, is the page as Markdown with $...$ and $$...$$.",
             "inputSchema": { "type": "object", "properties": {
                 "image_path": { "type": "string" },
-                "image_base64": { "type": "string", "description": "At most 15 MB of image data." },
-                "model": { "type": "string", "description": "OCR model name. Default: VisualTeX's default model." } } },
+                "image_base64": { "type": "string", "description": "At most 15 MB of image data." } } },
             "outputSchema": { "type": "object", "properties": {
                 "latex": { "type": "string" }, "formulas": { "type": "array", "items": { "type": "string" } },
-                "model": { "type": "string" }, "provider": { "type": "string" } },
+                "markdown": { "type": "string" }, "model": { "type": "string" }, "provider": { "type": "string" } },
                 "required": ["latex", "formulas"] },
             "annotations": annotations("Recognize a formula image", false),
         }),
@@ -892,43 +891,35 @@ async fn recognize_formula_image(context: &ServerContext, arguments: &Map<String
     let Some(app) = context.companion.app.clone() else {
         return Err(CommandError::new("ocr_unavailable", "OCR is unavailable in this VisualTeX runtime"));
     };
-    let model = arguments
-        .get("model")
-        .and_then(Value::as_str)
-        .filter(|model| !model.trim().is_empty() && model.len() <= 80)
-        .unwrap_or("PP-FormulaNet_plus-M")
-        .to_string();
     let result = context
         .companion
         .ocr
-        .recognize(app, crate::ocr::OcrImageRequest { bytes, extension, model })
+        .recognize(app, crate::ocr::OcrImageRequest { bytes, extension, model: crate::ocr::local_ocr_model(), mode: crate::ocr::OcrMode::Formula })
         .await
         .map_err(|error| {
-            let code = if error.contains("not installed") || error.contains("Python executable is missing") {
+            let code = if error.contains("OCR_MODEL_MISSING") || error.contains("OCR_ENGINE_UNAVAILABLE") || error.contains("not installed") {
                 "ocr_unavailable"
             } else {
                 "ocr_failed"
             };
             CommandError::new(code, error)
         })?;
-    let result = serde_json::to_value(result).map_err(|error| CommandError::new("internal", error.to_string()))?;
     let formulas: Vec<String> = result
-        .get("formulas")
-        .and_then(Value::as_array)
-        .map(|formulas| {
-            formulas
-                .iter()
-                .filter_map(|formula| formula.get("latex").and_then(Value::as_str))
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default();
-    Ok(json!({
-        "latex": formulas.first().cloned().unwrap_or_default(),
+        .formulas
+        .iter()
+        .map(|formula| formula.latex.trim().to_string())
+        .filter(|latex| !latex.is_empty())
+        .collect();
+    let mut output = json!({
+        "latex": result.latex_lines(),
         "formulas": formulas,
-        "model": result.get("model").cloned().unwrap_or(Value::Null),
-        "provider": result.get("provider").cloned().unwrap_or(Value::Null),
-    }))
+        "model": result.model,
+        "provider": result.provider,
+    });
+    if let Some(markdown) = result.markdown {
+        output["markdown"] = Value::String(markdown);
+    }
+    Ok(output)
 }
 
 #[cfg(test)]

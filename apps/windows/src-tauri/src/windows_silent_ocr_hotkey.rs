@@ -31,7 +31,6 @@ const PM_REMOVE: u32 = 0x0001;
 const SILENT_OCR_CONFIG_FILE: &str = "silent-ocr.json";
 const SILENT_OCR_HUD_LABEL: &str = "silent-ocr-hud";
 const SILENT_OCR_HUD_EVENT: &str = "visualtex-silent-ocr-status";
-const DEFAULT_SILENT_OCR_MODEL: &str = "PP-FormulaNet_plus-M";
 const DEFAULT_SILENT_OCR_COPY_FORMAT: &str = "display-dollar";
 const DEFAULT_SILENT_OCR_CAPTURE_MODE: &str = "windows";
 const SILENT_OCR_CAPTURE_TIMEOUT_MS: u64 = 60_000;
@@ -106,7 +105,6 @@ unsafe extern "system" {
 #[serde(rename_all = "camelCase")]
 struct SilentOcrConfiguration {
     enabled: bool,
-    model: String,
     copy_format: String,
     #[serde(default = "default_silent_ocr_capture_mode")]
     capture_mode: String,
@@ -128,7 +126,6 @@ impl Default for SilentOcrConfiguration {
     fn default() -> Self {
         Self {
             enabled: false,
-            model: DEFAULT_SILENT_OCR_MODEL.to_string(),
             copy_format: DEFAULT_SILENT_OCR_COPY_FORMAT.to_string(),
             capture_mode: default_silent_ocr_capture_mode(),
         }
@@ -201,9 +198,6 @@ fn load_configuration(app: &AppHandle) -> SilentOcrConfiguration {
     let Ok(mut configuration) = serde_json::from_slice::<SilentOcrConfiguration>(&bytes) else {
         return SilentOcrConfiguration::default();
     };
-    if !crate::ocr::ALLOWED_MODELS.contains(&configuration.model.as_str()) {
-        configuration.model = DEFAULT_SILENT_OCR_MODEL.to_string();
-    }
     if !ALLOWED_SILENT_OCR_COPY_FORMATS.contains(&configuration.copy_format.as_str()) {
         configuration.copy_format = DEFAULT_SILENT_OCR_COPY_FORMAT.to_string();
     }
@@ -302,9 +296,12 @@ fn silent_ocr_progress_percent(stage: &str) -> u8 {
         "api-queued" => 48,
         "api-inference" => 76,
         "api-result" => 92,
+        "model-wait" => 30,
         "preprocess" => 38,
-        "model" => 58,
-        "inference" => 76,
+        "detect" => 50,
+        "recognize-formulas" => 66,
+        "recognize-text" => 78,
+        "layout" => 88,
         _ => 48,
     }
 }
@@ -711,17 +708,16 @@ async fn run_silent_ocr(app: AppHandle, configuration: SilentOcrConfiguration) -
         },
         24,
     );
-    // Keep silent OCR's installed-model fallback, but perform runtime validation,
-    // fallback selection and inference inside one OCR mutation. The previous path
-    // called runtime_status() here and recognize_local() immediately called it a
-    // second time, doubling the environment scan before every hotkey recognition.
+    // One recognition through the shared router (the local engine or the chosen OCR API); the
+    // local engine checks its model itself, no status read first.
     let recognition = ocr
-        .recognize_with_local_fallback(
+        .recognize(
             app.clone(),
             OcrImageRequest {
                 bytes,
                 extension: "png".to_string(),
-                model: configuration.model,
+                model: crate::ocr::local_ocr_model(),
+                mode: crate::ocr::OcrMode::Formula,
             },
         )
         .await?;
@@ -880,14 +876,9 @@ fn set_registered(enabled: bool) -> Result<String, String> {
 pub(crate) fn configure(
     app: &AppHandle,
     enabled: bool,
-    model: &str,
     copy_format: &str,
     capture_mode: &str,
 ) -> Result<String, String> {
-    let normalized_model = model.trim();
-    if !crate::ocr::ALLOWED_MODELS.contains(&normalized_model) {
-        return Err("Unsupported silent OCR model".to_string());
-    }
     let normalized_copy_format = copy_format.trim();
     if !ALLOWED_SILENT_OCR_COPY_FORMATS.contains(&normalized_copy_format) {
         return Err("Unsupported silent OCR LaTeX copy format".to_string());
@@ -898,7 +889,6 @@ pub(crate) fn configure(
     let registered_shortcut = set_registered(enabled)?;
     let next = SilentOcrConfiguration {
         enabled,
-        model: normalized_model.to_string(),
         copy_format: normalized_copy_format.to_string(),
         capture_mode: normalized_capture_mode.to_string(),
     };
@@ -956,7 +946,9 @@ mod tests {
         assert_eq!(silent_ocr_progress_percent("api-inference"), 76);
         assert_eq!(silent_ocr_progress_percent("api-result"), 92);
         assert_eq!(silent_ocr_progress_percent("preprocess"), 38);
-        assert_eq!(silent_ocr_progress_percent("model"), 58);
-        assert_eq!(silent_ocr_progress_percent("inference"), 76);
+        assert_eq!(silent_ocr_progress_percent("detect"), 50);
+        assert_eq!(silent_ocr_progress_percent("recognize-formulas"), 66);
+        assert_eq!(silent_ocr_progress_percent("recognize-text"), 78);
+        assert_eq!(silent_ocr_progress_percent("layout"), 88);
     }
 }

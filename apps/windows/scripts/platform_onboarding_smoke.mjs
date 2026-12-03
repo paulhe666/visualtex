@@ -135,7 +135,7 @@ assert(hooksSource.includes('DeleteRegKey HKCU "Software\\visualtex\\VisualTeX"'
 assert(hooksSource.includes('RMDir /r "$INSTDIR"'));
 assert(hooksSource.includes("OfficeSessions user data"));
 assert(hooksSource.includes("Remove only known legacy application payloads."));
-assert(hooksSource.includes("%APPDATA%\\VisualTeX\\ocr-storage.json"));
+assert(hooksSource.includes("ocr-storage.json included, itself at its first start"));
 assert(!hooksSource.includes('RMDir /r "$APPDATA\\VisualTeX"'));
 assert(!hooksSource.includes('Delete "$APPDATA\\VisualTeX\\ocr-storage.json"'));
 const postUninstallHookSource = hooksSource.slice(hooksSource.indexOf("!macro NSIS_HOOK_POSTUNINSTALL"));

@@ -14,8 +14,6 @@ mod document_export;
 mod document_files;
 #[path = "../../../shared/visualtex-backend/src/document_library.rs"]
 mod document_library;
-#[path = "../../../shared/visualtex-backend/src/ocr_offline.rs"]
-mod ocr_offline;
 mod ocr;
 mod anywhere;
 mod office;
@@ -728,6 +726,9 @@ pub fn run() {
                     if let Err(error) = office::hotkeys::initialize(app.handle()) {
                         eprintln!("VisualTeX Office hotkey initialization warning: {error}");
                     }
+                    // the bundled ONNX Runtime for local OCR (before the Office companion reports whether
+                    // OCR is available), and the first start's removal of the old Python OCR environment
+                    office_ocr_state.initialize(app.handle());
                     let office_state = office::initialize(app.handle(), office_ocr_state.clone())
                         .map_err(std::io::Error::other)?;
                     if let Err(error) = office::powerpoint_native::start_double_click_monitor(
@@ -767,6 +768,8 @@ pub fn run() {
                     if let Err(error) = anywhere::initialize(app.handle()) {
                         eprintln!("VisualTeX Anywhere initialization warning: {error}");
                     }
+                    // warm the local OCR engine after the start-up delay when its model is installed
+                    office_ocr_state.schedule_startup_warmup(app.handle().clone());
                     #[cfg(not(target_os = "macos"))]
                     office::lifecycle::start(office_state);
                     // The Mac add-ins need no companion server; AI agents reach /mcp on it.
@@ -865,14 +868,15 @@ pub fn run() {
             ocr::get_ocr_provider_configuration,
             ocr::save_ocr_provider_configuration,
             ocr::get_ocr_runtime_status,
-            ocr::install_ocr_runtime,
             ocr::recognize_formula_image,
-            ocr::prewarm_ocr_model,
             ocr::cancel_ocr_recognition,
-            ocr::restart_ocr_worker,
-            ocr::reset_ocr_runtime,
-            ocr::install_optional_ocr_model,
-            ocr::remove_optional_ocr_model,
+            ocr::warmup_ocr_model,
+            ocr::download_ocr_model,
+            ocr::cancel_ocr_model_download,
+            ocr::get_ocr_model_download_status,
+            ocr::install_ocr_model_from_file,
+            ocr::remove_ocr_model,
+            ocr::set_ocr_device,
             office::lifecycle::get_office_companion_status,
             office::automation::get_mcp_status,
             office::automation::set_mcp_settings,
@@ -1043,6 +1047,10 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             if let Err(error) = office::background::pause_launch_agent_for_quit() {
                 eprintln!("Unable to pause VisualTeX Office background service: {error}");
+            }
+            // a running recognition or model download stops with the app
+            if let Some(state) = app.try_state::<ocr::OcrState>() {
+                let _ = state.shutdown(app);
             }
         }
         _ => {}

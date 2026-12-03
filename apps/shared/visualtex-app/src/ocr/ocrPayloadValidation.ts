@@ -1,8 +1,4 @@
 import type {
-  OcrInstallProgress,
-  OcrInstallState,
-  OcrInstallStatus,
-  OcrModelCatalog,
   OcrModelDownloadSnapshot,
   OcrModelDownloadState,
   OcrProviderConfiguration,
@@ -13,21 +9,7 @@ import type {
 
 type JsonRecord = Record<string, unknown>;
 
-const OCR_MODEL_NAMES = new Set([
-  "PP-FormulaNet_plus-S",
-  "PP-FormulaNet_plus-M",
-  "PP-FormulaNet_plus-L",
-]);
-const OCR_INSTALL_STATES = new Set<OcrInstallState>([
-  "notInstalled",
-  "installing",
-  "installFailed",
-  "dependenciesInstalled",
-  "verifying",
-  "verificationFailed",
-  "complete",
-  "cancelled",
-]);
+const OCR_MODEL_NAMES = new Set(["mathcraft-int8"]);
 const OCR_DOWNLOAD_STATES = new Set<OcrModelDownloadState>([
   "idle",
   "downloading",
@@ -89,12 +71,6 @@ function nullableBoolean(value: unknown, path: string) {
   return booleanValue(value, path);
 }
 
-// A field the backend may leave out: it gets the fallback, a field that is there is checked.
-function optional(item: JsonRecord, key: string, fallback: unknown) {
-  if (item[key] === undefined) item[key] = fallback;
-  return item[key];
-}
-
 function finiteNumber(value: unknown, path: string) {
   if (typeof value !== "number" || !Number.isFinite(value)) {
     invalid(path, "a finite number");
@@ -111,12 +87,6 @@ function nonNegativeNumber(value: unknown, path: string) {
 function nonNegativeInteger(value: unknown, path: string) {
   const result = nonNegativeNumber(value, path);
   if (!Number.isSafeInteger(result)) invalid(path, "a non-negative integer");
-  return result;
-}
-
-function positiveInteger(value: unknown, path: string) {
-  const result = nonNegativeInteger(value, path);
-  if (result < 1) invalid(path, "a positive integer");
   return result;
 }
 
@@ -209,78 +179,23 @@ export function decodeOcrProviderConfiguration(
 
 export function decodeOcrRuntimeStatus(value: unknown): OcrRuntimeStatus {
   const status = record(value, "ocrRuntimeStatus");
-  booleanValue(status.installed, "ocrRuntimeStatus.installed");
-  nullableString(status.pythonPath, "ocrRuntimeStatus.pythonPath");
-  nullableString(status.pythonVersion, "ocrRuntimeStatus.pythonVersion");
-  nullableString(status.paddleVersion, "ocrRuntimeStatus.paddleVersion");
-  nullableString(status.paddleocrVersion, "ocrRuntimeStatus.paddleocrVersion");
-  stringValue(status.runtimePath, "ocrRuntimeStatus.runtimePath");
-  // the storage, quarantine and catalog fields of backends that manage them (OCR_BACKEND)
-  stringValue(optional(status, "storageConfigPath", ""), "ocrRuntimeStatus.storageConfigPath");
-  stringValue(optional(status, "storageSource", "default"), "ocrRuntimeStatus.storageSource");
-  booleanValue(optional(status, "storageManaged", false), "ocrRuntimeStatus.storageManaged");
-  if (optional(status, "storageAvailableBytes", null) !== null) {
-    nonNegativeNumber(
-      status.storageAvailableBytes,
-      "ocrRuntimeStatus.storageAvailableBytes",
-    );
+  supportedModel(status.engine, "ocrRuntimeStatus.engine");
+  booleanValue(status.modelInstalled, "ocrRuntimeStatus.modelInstalled");
+  nullableString(status.modelVersion, "ocrRuntimeStatus.modelVersion");
+  nullableString(status.modelPath, "ocrRuntimeStatus.modelPath");
+  stringArray(status.modelProblems, "ocrRuntimeStatus.modelProblems");
+  if (status.device !== "gpu" && status.device !== "cpu") {
+    invalid("ocrRuntimeStatus.device", '"gpu" or "cpu"');
   }
-  booleanValue(
-    optional(status, "storagePersistentAcrossUninstall", false),
-    "ocrRuntimeStatus.storagePersistentAcrossUninstall",
-  );
-  booleanValue(
-    optional(status, "runtimeBundleAvailable", false),
-    "ocrRuntimeStatus.runtimeBundleAvailable",
-  );
-  booleanValue(status.offlineBundleAvailable, "ocrRuntimeStatus.offlineBundleAvailable");
-  stringArray(status.installedModels, "ocrRuntimeStatus.installedModels");
-  stringArray(optional(status, "damagedModels", []), "ocrRuntimeStatus.damagedModels");
-  booleanValue(
-    optional(status, "modelCatalogAvailable", false),
-    "ocrRuntimeStatus.modelCatalogAvailable",
-  );
-  stringValue(status.defaultModel, "ocrRuntimeStatus.defaultModel");
-  stringValue(status.message, "ocrRuntimeStatus.message");
+  booleanValue(status.gpuAvailable, "ocrRuntimeStatus.gpuAvailable");
+  booleanValue(status.gpuRequested, "ocrRuntimeStatus.gpuRequested");
+  nullableString(status.gpuName, "ocrRuntimeStatus.gpuName");
+  nullableString(status.gpuFallbackReason, "ocrRuntimeStatus.gpuFallbackReason");
+  booleanValue(status.warm, "ocrRuntimeStatus.warm");
+  stringValue(status.downloadUrl, "ocrRuntimeStatus.downloadUrl");
+  nonNegativeInteger(status.downloadSizeBytes, "ocrRuntimeStatus.downloadSizeBytes");
+  nullableString(status.message, "ocrRuntimeStatus.message");
   return status as unknown as OcrRuntimeStatus;
-}
-
-function installState(value: unknown, path: string): OcrInstallState {
-  if (typeof value !== "string" || !OCR_INSTALL_STATES.has(value as OcrInstallState)) {
-    invalid(path, "a supported OCR install state");
-  }
-  return value as OcrInstallState;
-}
-
-export function decodeOcrInstallStatus(value: unknown): OcrInstallStatus {
-  const status = record(value, "ocrInstallStatus");
-  positiveInteger(status.schemaVersion, "ocrInstallStatus.schemaVersion");
-  installState(status.state, "ocrInstallStatus.state");
-  nullableString(status.currentStep, "ocrInstallStatus.currentStep");
-  stringArray(status.completedSteps, "ocrInstallStatus.completedSteps");
-  percentage(status.percent, "ocrInstallStatus.percent");
-  stringValue(status.message, "ocrInstallStatus.message");
-  nullableString(status.detail, "ocrInstallStatus.detail");
-  nullableString(status.error, "ocrInstallStatus.error");
-  stringValue(status.logPath, "ocrInstallStatus.logPath");
-  nonNegativeInteger(status.updatedAtMs, "ocrInstallStatus.updatedAtMs");
-  return status as unknown as OcrInstallStatus;
-}
-
-export function decodeOcrInstallProgress(value: unknown): OcrInstallProgress {
-  const progress = record(value, "ocrInstallProgress");
-  const stage = stringValue(progress.stage, "ocrInstallProgress.stage");
-  // A backend without install recovery reports progress only while it installs, ending with the "complete" stage.
-  installState(
-    optional(progress, "state", stage === "complete" ? "complete" : "installing"),
-    "ocrInstallProgress.state",
-  );
-  percentage(progress.percent, "ocrInstallProgress.percent");
-  stringValue(progress.message, "ocrInstallProgress.message");
-  nullableString(progress.detail, "ocrInstallProgress.detail");
-  nullableString(optional(progress, "error", null), "ocrInstallProgress.error");
-  nullableString(optional(progress, "logPath", null), "ocrInstallProgress.logPath");
-  return progress as unknown as OcrInstallProgress;
 }
 
 export function decodeOcrRecognitionResult(value: unknown): OcrRecognitionResult {
@@ -290,8 +205,6 @@ export function decodeOcrRecognitionResult(value: unknown): OcrRecognitionResult
   nonNegativeNumber(result.elapsedMs, "ocrRecognitionResult.elapsedMs");
   nonNegativeNumber(result.processedWidth, "ocrRecognitionResult.processedWidth");
   nonNegativeNumber(result.processedHeight, "ocrRecognitionResult.processedHeight");
-  booleanValue(result.backgroundInverted, "ocrRecognitionResult.backgroundInverted");
-  finiteNumber(result.backgroundLuminance, "ocrRecognitionResult.backgroundLuminance");
   if (!Array.isArray(result.formulas)) {
     invalid("ocrRecognitionResult.formulas", "an array of formula results");
   }
@@ -299,6 +212,17 @@ export function decodeOcrRecognitionResult(value: unknown): OcrRecognitionResult
     const formula = record(entry, `ocrRecognitionResult.formulas[${index}]`);
     stringValue(formula.latex, `ocrRecognitionResult.formulas[${index}].latex`);
   });
+  // local results carry the page as Markdown and the layout blocks; online results neither
+  if (result.markdown !== undefined && result.markdown !== null) {
+    stringValue(result.markdown, "ocrRecognitionResult.markdown");
+  } else {
+    delete result.markdown;
+  }
+  if (result.blocks !== undefined && result.blocks !== null) {
+    if (!Array.isArray(result.blocks)) invalid("ocrRecognitionResult.blocks", "an array");
+  } else {
+    delete result.blocks;
+  }
   return result as unknown as OcrRecognitionResult;
 }
 
@@ -310,26 +234,8 @@ export function decodeOcrRecognitionProgress(value: unknown): OcrRecognitionProg
   nonEmptyString(progress.id, "ocrRecognitionProgress.id");
   stringValue(progress.stage, "ocrRecognitionProgress.stage");
   stringValue(progress.message, "ocrRecognitionProgress.message");
-  supportedModel(progress.model, "ocrRecognitionProgress.model");
+  stringValue(progress.model, "ocrRecognitionProgress.model");
   return progress as unknown as OcrRecognitionProgress;
-}
-
-export function decodeOcrModelCatalog(value: unknown): OcrModelCatalog {
-  const catalog = record(value, "ocrModelCatalog");
-  positiveInteger(catalog.schemaVersion, "ocrModelCatalog.schemaVersion");
-  if (catalog.platform !== "windows") invalid("ocrModelCatalog.platform", '"windows"');
-  if (catalog.architecture !== "x64") invalid("ocrModelCatalog.architecture", '"x64"');
-  if (!Array.isArray(catalog.entries)) invalid("ocrModelCatalog.entries", "an array");
-  catalog.entries.forEach((entry, index) => {
-    const item = record(entry, `ocrModelCatalog.entries[${index}]`);
-    supportedModel(item.model, `ocrModelCatalog.entries[${index}].model`);
-    nonEmptyString(item.url, `ocrModelCatalog.entries[${index}].url`);
-    nonNegativeInteger(item.size, `ocrModelCatalog.entries[${index}].size`);
-    if (typeof item.sha256 !== "string" || !/^[0-9a-f]{64}$/i.test(item.sha256)) {
-      invalid(`ocrModelCatalog.entries[${index}].sha256`, "a SHA-256 digest");
-    }
-  });
-  return catalog as unknown as OcrModelCatalog;
 }
 
 function downloadState(value: unknown, path: string): OcrModelDownloadState {
@@ -367,8 +273,4 @@ export function decodeNullableOcrModelDownloadSnapshot(
   value: unknown,
 ): OcrModelDownloadSnapshot | null {
   return value === null ? null : decodeOcrModelDownloadSnapshot(value);
-}
-
-export function decodeBooleanOcrResult(value: unknown, path: string): boolean {
-  return booleanValue(value, path);
 }

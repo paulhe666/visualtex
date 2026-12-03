@@ -12,6 +12,9 @@ function run(command, args) {
 }
 
 run("node", ["scripts/verify_macos_offline_addins.mjs"]);
+// ONNX Runtime for the local OCR engine (bundled into Contents/Frameworks); first, because the app
+// crate's build script checks the bundled frameworks exist (the cargo test below builds it).
+run("node", ["scripts/prepare_onnxruntime.mjs"]);
 if (process.platform === "darwin") {
   // (first: the app's crate bundles the input method as a resource, and its build script
   // wants the folder there)
@@ -26,8 +29,3 @@ if (process.platform === "darwin") {
   ]);
 }
 run("npm", ["run", "build:desktop"]);
-if (process.env.VISUALTEX_API_ONLY_OCR !== "1") {
-  run("npm", ["run", "prepare:ocr-offline"]);
-} else {
-  process.stdout.write("Skipping bundled offline OCR runtime for API-only build.\n");
-}

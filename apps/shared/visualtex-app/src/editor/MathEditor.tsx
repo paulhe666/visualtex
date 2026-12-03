@@ -297,6 +297,13 @@ export interface MathEditorHandle {
     source?: FormulaEditSource,
   ) => boolean;
   appendLatex: (latex: string, source?: FormulaEditSource) => void;
+  /** Document mode: a recognised page's Markdown (text with $…$ / $$…$$) at a captured place (null: the caret's),
+   *  as pasted Markdown. Null: the place holds only a formula (an open formula), it takes the formula rows
+   *  (insertLatexAt); false: nothing inserted. Absent in formula mode. */
+  insertMarkdownAt?: (target: MathEditorInsertionTarget | null, markdown: string) => boolean | null;
+  /** Document mode: whether the place (null: the caret's) takes a recognised page (insertMarkdownAt inserts there),
+   *  so OCR reads the image as a page; false where only a formula fits. Absent in formula mode. */
+  acceptsMarkdownAt?: (target: MathEditorInsertionTarget | null) => boolean;
   focus: (options?: MathEditorFocusOptions) => void;
   addLine: () => void;
   commitPendingTransaction: () => void;

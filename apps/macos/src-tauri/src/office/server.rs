@@ -132,7 +132,10 @@ struct OcrEventsQuery {
 fn ocr_error_response(error: String) -> Response {
     let status = if error.contains("OCR_CANCELLED") {
         StatusCode::CONFLICT
-    } else if error.contains("not installed") || error.contains("Python executable is missing") {
+    } else if error.contains("OCR_MODEL_MISSING")
+        || error.contains("OCR_ENGINE_UNAVAILABLE")
+        || error.contains("not installed")
+    {
         StatusCode::SERVICE_UNAVAILABLE
     } else {
         StatusCode::BAD_REQUEST
@@ -204,17 +207,6 @@ async fn put_ocr_provider_configuration(
     }
 }
 
-async fn install_ocr(State(context): State<ServerContext>) -> Response {
-    let app = match ocr_app(&context) {
-        Ok(app) => app,
-        Err(response) => return *response,
-    };
-    match context.companion.ocr.install_runtime(app).await {
-        Ok(status) => Json(status).into_response(),
-        Err(error) => ocr_error_response(error),
-    }
-}
-
 fn ocr_header(headers: &HeaderMap, name: &'static str) -> Option<String> {
     headers
         .get(name)
@@ -262,8 +254,9 @@ async fn recognize_ocr(
             .into_response();
     }
 
+    // the editor names the local model ("mathcraft-int8"); the active provider decides where it goes
     let model = ocr_header(&headers, "x-visualtex-ocr-model")
-        .unwrap_or_else(|| "PP-FormulaNet_plus-M".to_string());
+        .unwrap_or_else(crate::ocr::local_ocr_model);
     let extension =
         ocr_header(&headers, "x-visualtex-ocr-extension").unwrap_or_else(|| "png".to_string());
     if model.len() > 80 || extension.len() > 12 {
@@ -278,10 +271,16 @@ async fn recognize_ocr(
         Ok(app) => app,
         Err(response) => return *response,
     };
+    // the Office editors read one formula; "document" reads a page (text and formulas)
+    let mode = match ocr_header(&headers, "x-visualtex-ocr-mode").as_deref() {
+        Some("document") => crate::ocr::OcrMode::Document,
+        _ => crate::ocr::OcrMode::Formula,
+    };
     let request = crate::ocr::OcrImageRequest {
         bytes: body.to_vec(),
         extension,
         model,
+        mode,
     };
     match context.companion.ocr.recognize(app, request).await {
         Ok(result) => Json(result).into_response(),
@@ -289,10 +288,9 @@ async fn recognize_ocr(
     }
 }
 
-async fn prewarm_ocr(State(context): State<ServerContext>, headers: HeaderMap) -> Response {
-    let model = ocr_header(&headers, "x-visualtex-ocr-model")
-        .unwrap_or_else(|| "PP-FormulaNet_plus-M".to_string());
-    if model.len() > 80 {
+async fn warmup_ocr(State(context): State<ServerContext>, headers: HeaderMap) -> Response {
+    // X-VisualTeX-Ocr-Model ("mathcraft-int8") is accepted and ignored: there is one local model
+    if ocr_header(&headers, "x-visualtex-ocr-model").is_some_and(|model| model.len() > 80) {
         return (
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({ "error": "Invalid OCR model" })),
@@ -303,7 +301,7 @@ async fn prewarm_ocr(State(context): State<ServerContext>, headers: HeaderMap) -
         Ok(app) => app,
         Err(response) => return *response,
     };
-    match context.companion.ocr.prewarm_model(app, model).await {
+    match context.companion.ocr.warmup(app).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(error) => ocr_error_response(error),
     }
@@ -316,28 +314,6 @@ async fn cancel_ocr(State(context): State<ServerContext>) -> Response {
     };
     match context.companion.ocr.cancel(&app) {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(error) => ocr_error_response(error),
-    }
-}
-
-async fn restart_ocr(State(context): State<ServerContext>) -> Response {
-    let app = match ocr_app(&context) {
-        Ok(app) => app,
-        Err(response) => return *response,
-    };
-    match context.companion.ocr.restart(app).await {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(error) => ocr_error_response(error),
-    }
-}
-
-async fn reset_ocr(State(context): State<ServerContext>) -> Response {
-    let app = match ocr_app(&context) {
-        Ok(app) => app,
-        Err(response) => return *response,
-    };
-    match context.companion.ocr.reset_runtime(app).await {
-        Ok(status) => Json(status).into_response(),
         Err(error) => ocr_error_response(error),
     }
 }
@@ -1011,12 +987,9 @@ pub(crate) fn build_router(companion: OfficeCompanionState) -> Router {
             "/ocr/providers",
             get(get_ocr_provider_configuration).put(put_ocr_provider_configuration),
         )
-        .route("/ocr/install", post(install_ocr))
         .route("/ocr/recognize", post(recognize_ocr))
-        .route("/ocr/prewarm", post(prewarm_ocr))
+        .route("/ocr/warmup", post(warmup_ocr))
         .route("/ocr/cancel", post(cancel_ocr))
-        .route("/ocr/restart", post(restart_ocr))
-        .route("/ocr/reset", post(reset_ocr))
         .route("/ocr/events", get(get_ocr_events))
         .fallback(api_not_found);
 

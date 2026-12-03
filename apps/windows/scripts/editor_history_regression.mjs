@@ -155,8 +155,6 @@ async function main() {
                 elapsedMs: 5,
                 processedWidth: 64,
                 processedHeight: 32,
-                backgroundInverted: false,
-                backgroundLuminance: 255,
                 formulas: [{ latex: "\\\\theta" }],
               };
             }
@@ -168,7 +166,6 @@ async function main() {
             }
             if (
               command === "cancel_ocr_recognition" ||
-              command === "restart_ocr_worker" ||
               command === "warmup_ocr_model"
             ) {
               return null;

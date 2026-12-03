@@ -116,7 +116,7 @@ rm -f \
 
 rm -rf "$APP_PATH" "$HOME/Applications/VisualTeX.app"
 
-# Preserve the large offline OCR runtime, but remove retired Office.js state,
+# Preserve the downloaded OCR models (ocr-models), but remove retired Office.js state,
 # old Office sessions, certificates, recovery data, and packaged add-in copies.
 rm -rf \
   "$APP_SUPPORT/office" \

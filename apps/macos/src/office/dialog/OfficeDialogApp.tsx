@@ -70,7 +70,7 @@ import {
 import { useOfficeSession } from "./useOfficeSession";
 import { registerOfficeApplyShortcut } from "../../../../shared/visualtex-app/src/office/dialog/officeApplyShortcut";
 import {
-  OCR_MODELS,
+  LOCAL_OCR_MODEL,
   cancelOcrRecognition,
   fileToOcrRequest,
   getOcrProviderConfiguration,
@@ -79,7 +79,6 @@ import {
   normalizeOcrFormulaLines,
   formatOcrError,
   recognizeFormulaImage,
-  type OcrModelName,
 } from "../../../../shared/visualtex-app/src/ocr/ocrService";
 import { useOcrQuickSelection } from "../../ocr/useOcrQuickSelection";
 import {
@@ -105,14 +104,11 @@ interface InlineOcrState {
   status: InlineOcrStatus;
   message: string;
   seconds: number;
-  model: OcrModelName;
 }
 
-const DEFAULT_OCR_MODEL: OcrModelName = "PP-FormulaNet_plus-M";
 const OFFICE_EDITOR_ZOOM_60_MIGRATION_KEY =
   "visualtex-office-editor-zoom-60-migration-v1";
 const EDITOR_PERSISTENCE_STORAGE_KEY = "visualtex-editor";
-const OCR_MODEL_STORAGE_KEY = "visualtex.ocr.model";
 const OFFICE_WORD_CREATE_NUMBERED_STORAGE_KEY =
   "visualtex.office.word.create.numbered";
 const OFFICE_WORD_INLINE_IMAGE_MATH_STYLE_STORAGE_KEY =
@@ -438,12 +434,6 @@ export function OfficeDialogApp() {
   const [officeFontSizePt, setOfficeFontSizePt] = useState(14);
   const [toast, setToast] = useState("");
   const [ocrOpen, setOcrOpen] = useState(false);
-  const [ocrModel, setOcrModel] = useState<OcrModelName>(() => {
-    const stored = readLocalStorage(OCR_MODEL_STORAGE_KEY);
-    return OCR_MODELS.some((item) => item.id === stored)
-      ? (stored as OcrModelName)
-      : DEFAULT_OCR_MODEL;
-  });
   const [inlineOcr, setInlineOcr] = useState<InlineOcrState | null>(null);
   const [hydratedSessionKey, setHydratedSessionKey] = useState("");
   const [presentedSessionKey, setPresentedSessionKey] = useState("");
@@ -693,10 +683,6 @@ export function OfficeDialogApp() {
   useEffect(() => {
     applyDocumentTheme(theme);
   }, [theme]);
-  const selectedOcrModel =
-    OCR_MODELS.find((item) => item.id === ocrModel) ?? OCR_MODELS[1];
-  const inlineOcrModel =
-    OCR_MODELS.find((item) => item.id === inlineOcr?.model) ?? selectedOcrModel;
   const inlineOcrIsBusy =
     inlineOcr?.status === "running" || inlineOcr?.status === "cancelling";
 
@@ -1594,21 +1580,10 @@ export function OfficeDialogApp() {
     }, delay);
   };
 
-  const handleOcrModelChange = useCallback(
-    (nextModel: OcrModelName) => {
-      if (inlineOcrBusyRef.current || nextModel === ocrModel) return;
-      setOcrModel(nextModel);
-      writeLocalStorage(OCR_MODEL_STORAGE_KEY, nextModel);
-    },
-    [ocrModel],
-  );
-
   const ocrQuickSelection = useOcrQuickSelection({
-    model: ocrModel,
     busy: inlineOcrIsBusy,
     isEn,
     enabled: false,
-    onModelChange: handleOcrModelChange,
     onError: setToast,
   });
 
@@ -1656,7 +1631,6 @@ export function OfficeDialogApp() {
       status: "running",
       message: isEn ? "Checking the OCR provider…" : "正在检查 OCR 提供器…",
       seconds: 0,
-      model: ocrModel,
     });
 
     let unlisten: (() => void) | undefined;
@@ -1667,22 +1641,9 @@ export function OfficeDialogApp() {
       if (usingLocalProvider) {
         const runtime = await getOcrRuntimeStatus();
         if (inlineOcrCancelRequestedRef.current) throw new Error("OCR_CANCELLED");
-        if (!runtime.installed) {
+        if (!runtime.modelInstalled || runtime.modelProblems.length > 0) {
           setOcrOpen(true);
-          throw new Error(
-            isEn
-              ? "OCR runtime not installed"
-              : "未安装 OCR 运行环境",
-          );
-        }
-
-        if (!runtime.installedModels.includes(ocrModel)) {
-          setOcrOpen(true);
-          throw new Error(
-            isEn
-              ? `${selectedOcrModel.labelEn} not installed`
-              : `未安装${selectedOcrModel.labelZh}模型`,
-          );
+          throw new Error(isEn ? "OCR model not installed" : "OCR 模型未安装");
         }
       } else {
         setInlineOcr((current) =>
@@ -1696,21 +1657,14 @@ export function OfficeDialogApp() {
             : current,
         );
       }
-      const availableOcrModel = ocrModel;
-
       unlisten = await listenOcrRecognitionProgress((progress) => {
-        if (
-          inlineOcrRunIdRef.current !== runId ||
-          progress.model !== ocrModel
-        ) {
-          return;
-        }
+        if (inlineOcrRunIdRef.current !== runId) return;
         setInlineOcr((current) =>
           current ? { ...current, message: progress.message } : current,
         );
       });
 
-      const request = await fileToOcrRequest(file, availableOcrModel);
+      const request = await fileToOcrRequest(file);
       if (inlineOcrCancelRequestedRef.current) throw new Error("OCR_CANCELLED");
       const result = await recognizeFormulaImage(request);
       if (
@@ -1739,15 +1693,8 @@ export function OfficeDialogApp() {
 
       setInlineOcr((current) => ({
         status: "success",
-        message: result.backgroundInverted
-          ? isEn
-            ? "Inserted (inverted)"
-            : "已插入（已反色）"
-          : isEn
-            ? "Inserted"
-            : "已插入",
+        message: isEn ? "Inserted" : "已插入",
         seconds: current?.seconds ?? 0,
-        model: ocrModel,
       }));
       setToast(
         isEn ? "Converted to LaTeX" : "已转换为 LaTeX",
@@ -1762,8 +1709,7 @@ export function OfficeDialogApp() {
           status: "cancelled",
           message: isEn ? "OCR cancelled" : "OCR 已取消",
           seconds: current?.seconds ?? 0,
-          model: ocrModel,
-        }));
+          }));
         scheduleInlineOcrClear(1200);
       } else {
         const visibleMessage =
@@ -1772,8 +1718,7 @@ export function OfficeDialogApp() {
           status: "error",
           message: visibleMessage,
           seconds: current?.seconds ?? 0,
-          model: ocrModel,
-        }));
+          }));
         setToast(visibleMessage);
         scheduleInlineOcrClear(4500);
       }
@@ -2475,8 +2420,8 @@ export function OfficeDialogApp() {
                       ? ocrQuickSelection.activeOption.labelEn
                       : ocrQuickSelection.activeOption.labelZh
                     : isEn
-                      ? inlineOcrModel.labelEn
-                      : inlineOcrModel.labelZh}
+                      ? LOCAL_OCR_MODEL.labelEn
+                      : LOCAL_OCR_MODEL.labelZh}
                   {" · "}
                   {inlineOcr.seconds}
                   {isEn ? "s" : " 秒"}
@@ -2560,8 +2505,6 @@ export function OfficeDialogApp() {
       <OcrDialog
         open={ocrOpen}
         language={language}
-        model={ocrModel}
-        onModelChange={handleOcrModelChange}
         onClose={() => setOcrOpen(false)}
         onInsert={(value) => editorRef.current?.insertLatex(value, "ocr")}
         onAppend={(value) => editorRef.current?.appendLatex(value, "ocr")}

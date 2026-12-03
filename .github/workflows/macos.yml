@@ -38,15 +38,17 @@ jobs:
       - run: python3 -m pip install -r scripts/requirements-office-build.txt
       - run: npm ci
       - run: npm run build:desktop
-      # A checkout has no input method build (scripts/build_macos_input_method.mjs): the Office
-      # artifact smoke and Tauri's build script only need it to exist, so they get a test-only stand-in.
+      # A checkout has no input method build (scripts/build_macos_input_method.mjs) and no ONNX Runtime
+      # (scripts/prepare_onnxruntime.mjs): the Office artifact smoke and Tauri's build script (which copies
+      # bundle.macOS.frameworks) only need them to exist, so they get test-only stand-ins.
       - name: Prepare Tauri test-only bundle inputs
         run: |
           mkdir -p "input-method/build/VisualTeX Formula.app/Contents"
           touch "input-method/build/VisualTeX Formula.app/Contents/test-only.txt"
+          mkdir -p src-tauri/resources/onnxruntime
+          [ -f src-tauri/resources/onnxruntime/libonnxruntime.1.24.4.dylib ] || touch src-tauri/resources/onnxruntime/libonnxruntime.1.24.4.dylib
       - run: npm run test:word-omml
       - run: npm run test:platform-onboarding
       - run: npm run test:editor-lifecycle
       - run: npm run test:macos-offline-office
-      - run: mkdir -p dist-ocr/macos-arm64
       - run: cargo test --manifest-path src-tauri/Cargo.toml --lib

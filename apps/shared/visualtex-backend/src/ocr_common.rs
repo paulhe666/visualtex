@@ -1,21 +1,13 @@
-//! The parts of the local OCR runtime both backends have word for word: the PaddleOCR worker process and its
-//! JSON protocol, the request and result types, the event bus the Office editor polls, the cached runtime status
-//! and small helpers. Each backend includes this file as its ocr::common module and re-exports it, so `super`
-//! is that backend's ocr module (its OcrState, RuntimePaths and imports).
+//! The OCR types both backends have word for word: the request and result types, the event bus the Office editor
+//! polls and small helpers. Each backend includes this file as its ocr::common module and re-exports it, so `super`
+//! is that backend's ocr module (its imports).
 
 use super::*;
 
-pub(crate) const PADDLE_VERSION: &str = "3.3.1";
-pub(crate) const PADDLEOCR_VERSION: &str = "3.7.0";
 pub(crate) const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 pub(crate) const OCR_CANCELLED: &str = "OCR_CANCELLED";
-pub(crate) const ALLOWED_MODELS: &[&str] = &[
-    "PP-FormulaNet_plus-S",
-    "PP-FormulaNet_plus-M",
-    "PP-FormulaNet_plus-L",
-    "PP-FormulaNet-S",
-    "PP-FormulaNet-L",
-];
+/// The one local model (the MathCraft int8 pack in mixed mode); the frontend's LOCAL_OCR_MODEL.id.
+pub(crate) const LOCAL_OCR_MODEL: &str = "mathcraft-int8";
 pub(crate) const MAX_OCR_EVENTS: usize = 256;
 
 #[derive(Debug, Clone, Serialize)]
@@ -44,7 +36,20 @@ pub(crate) struct OcrEventBus {
 pub(crate) struct OcrImageRequest {
     pub(crate) bytes: Vec<u8>,
     pub(crate) extension: String,
+    /// "mathcraft-int8" from the frontend; only used to label online progress events.
+    #[serde(default = "local_ocr_model")]
     pub(crate) model: String,
+    /// What the local engine reads the image as: `"formula"` (default: the formula editor,
+    /// Anywhere, Office equations, silent OCR, MCP) or `"document"` (document mode: text and
+    /// formulas as Markdown). Online providers ignore it.
+    #[serde(default)]
+    pub(crate) mode: OcrMode,
+}
+
+pub(crate) use visualtex_ocr::service::OcrMode;
+
+pub(crate) fn local_ocr_model() -> String {
+    LOCAL_OCR_MODEL.to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -60,32 +65,47 @@ pub(crate) struct OcrRecognitionResult {
     pub(crate) elapsed_ms: u64,
     pub(crate) processed_width: u32,
     pub(crate) processed_height: u32,
-    pub(crate) background_inverted: bool,
-    pub(crate) background_luminance: f64,
+    /// One LaTeX row a line (text as \text{...}).
     pub(crate) formulas: Vec<OcrFormulaResult>,
+    /// Local results: the page as Markdown (what document mode inserts); online results: none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) markdown: Option<String>,
+    /// Local results: the engine's layout blocks; online results: none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) blocks: Option<Vec<Value>>,
 }
 
-#[derive(Debug, Deserialize)]
-pub(crate) struct WorkerRecognitionResponse {
-    pub(crate) ok: bool,
-    pub(crate) model: Option<String>,
-    pub(crate) elapsed_ms: Option<u64>,
-    pub(crate) processed_width: Option<u32>,
-    pub(crate) processed_height: Option<u32>,
-    pub(crate) background_inverted: Option<bool>,
-    pub(crate) background_luminance: Option<f64>,
-    pub(crate) formulas: Option<Vec<OcrFormulaResult>>,
-    pub(crate) error: Option<String>,
-    pub(crate) details: Option<String>,
-}
+impl OcrRecognitionResult {
+    /// An online provider's result: formulas only.
+    pub(crate) fn online(
+        provider: &str,
+        model: String,
+        elapsed_ms: u64,
+        processed_width: u32,
+        processed_height: u32,
+        formulas: Vec<String>,
+    ) -> Self {
+        Self {
+            provider: provider.to_string(),
+            model,
+            elapsed_ms,
+            processed_width,
+            processed_height,
+            formulas: formulas.into_iter().map(|latex| OcrFormulaResult { latex }).collect(),
+            markdown: None,
+            blocks: None,
+        }
+    }
 
-pub(crate) struct OcrWorker {
-    pub(crate) child: Child,
-    pub(crate) stdin: BufWriter<ChildStdin>,
-    pub(crate) stdout: BufReader<ChildStdout>,
-    pub(crate) pid_state: Arc<AtomicU32>,
-    pub(crate) log_path: PathBuf,
-    pub(crate) loaded_model: Option<String>,
+    /// The formulas as one text: one row a line (MCP, copying).
+    pub(crate) fn latex_lines(&self) -> String {
+        self.formulas
+            .iter()
+            .map(|formula| formula.latex.trim())
+            .filter(|latex| !latex.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
 }
 
 impl OcrEventBus {
@@ -126,79 +146,6 @@ impl OcrEventBus {
     }
 }
 
-impl Drop for OcrWorker {
-    fn drop(&mut self) {
-        let pid = self.child.id();
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        let _ = self
-            .pid_state
-            .compare_exchange(pid, 0, Ordering::SeqCst, Ordering::SeqCst);
-    }
-}
-
-pub(crate) fn read_worker_json<R: BufRead>(
-    reader: &mut R,
-    closed_message: &str,
-    response_name: &str,
-) -> Result<Value, String> {
-    loop {
-        let mut bytes = Vec::new();
-        let count = reader
-            .read_until(b'\n', &mut bytes)
-            .map_err(|error| format!("Unable to read {response_name}: {error}"))?;
-        if count == 0 {
-            return Err(closed_message.to_string());
-        }
-
-        while bytes
-            .last()
-            .is_some_and(|byte| matches!(*byte, b'\n' | b'\r'))
-        {
-            bytes.pop();
-        }
-        if bytes.iter().all(u8::is_ascii_whitespace) {
-            continue;
-        }
-
-        let first_non_whitespace = bytes
-            .iter()
-            .copied()
-            .find(|byte| !byte.is_ascii_whitespace());
-        if first_non_whitespace != Some(b'{') {
-            // Native dependencies occasionally write diagnostics to stdout.
-            // Ignore those lines so they cannot corrupt the JSON protocol.
-            continue;
-        }
-
-        match serde_json::from_slice(&bytes) {
-            Ok(value) => return Ok(value),
-            Err(error) => {
-                // This fallback prevents a legacy Windows code page from
-                // crashing the reader. New workers always emit ASCII-safe JSON.
-                let output = String::from_utf8_lossy(&bytes);
-                return serde_json::from_str(output.trim()).map_err(|lossy_error| {
-                    format!(
-                        "{response_name} returned invalid JSON: {error}; UTF-8-lossy parse: {lossy_error}; output={output:?}"
-                    )
-                });
-            }
-        }
-    }
-}
-
-pub(crate) fn tail_text(value: &str, max_chars: usize) -> String {
-    let total = value.chars().count();
-    if total <= max_chars {
-        return value.to_string();
-    }
-    value.chars().skip(total - max_chars).collect()
-}
-
-pub(crate) fn is_final_ocr_state_owner(worker: &Arc<Mutex<Option<OcrWorker>>>) -> bool {
-    Arc::strong_count(worker) == 1
-}
-
 pub(crate) async fn wait_for_ocr_cancellation(generation: Arc<AtomicU64>, expected: u64) {
     loop {
         if generation.load(Ordering::SeqCst) != expected {
@@ -208,62 +155,58 @@ pub(crate) async fn wait_for_ocr_cancellation(generation: Arc<AtomicU64>, expect
     }
 }
 
-pub(super) fn cleanup_worker_temp(paths: &RuntimePaths) -> Result<(), String> {
-    if paths.temp.exists() {
-        fs::remove_dir_all(&paths.temp)
-            .map_err(|error| format!("Unable to clean OCR temporary files: {error}"))?;
-    }
-    fs::create_dir_all(&paths.temp)
-        .map_err(|error| format!("Unable to create OCR temporary directory: {error}"))
-}
+#[cfg(test)]
+mod common_tests {
+    use super::*;
 
-pub(crate) fn stop_worker(
-    worker: &Arc<Mutex<Option<OcrWorker>>>,
-    worker_pid: &Arc<AtomicU32>,
-) -> Result<(), String> {
-    let terminate_result = terminate_worker_process(worker_pid);
-    if let Ok(mut guard) = worker.lock() {
-        guard.take();
-    }
-    terminate_result.map(|_| ())
-}
+    #[test]
+    fn ocr_event_bus_supports_cursor_filtering_and_bounded_history() {
+        let events = OcrEventBus::default();
+        let baseline = events.poll(u64::MAX, None);
+        assert_eq!(baseline.cursor, 0);
+        assert!(baseline.events.is_empty());
 
-pub(crate) fn worker_script_path(app: &AppHandle) -> Result<PathBuf, String> {
-    if let Ok(path) = app.path().resolve("ocr/worker.py", BaseDirectory::Resource) {
-        if path.exists() {
-            return Ok(path);
+        events.publish(
+            "ocr-model-download-progress",
+            &serde_json::json!({ "state": "downloading", "percent": 5 }),
+        );
+        events.publish(
+            "ocr-recognition-progress",
+            &serde_json::json!({ "stage": "detect", "model": LOCAL_OCR_MODEL }),
+        );
+
+        let download_only = events.poll(0, Some("ocr-model-download-progress"));
+        assert_eq!(download_only.cursor, 2);
+        assert_eq!(download_only.events.len(), 1);
+        assert_eq!(download_only.events[0].event, "ocr-model-download-progress");
+
+        let incremental = events.poll(1, None);
+        assert_eq!(incremental.events.len(), 1);
+        assert_eq!(incremental.events[0].id, 2);
+
+        for index in 0..(MAX_OCR_EVENTS + 20) {
+            events.publish("ocr-recognition-progress", &serde_json::json!({ "index": index }));
         }
+        let bounded = events.poll(0, None);
+        assert_eq!(bounded.events.len(), MAX_OCR_EVENTS);
+        assert_eq!(bounded.cursor, (MAX_OCR_EVENTS + 22) as u64);
+        assert!(bounded.events.first().is_some_and(|event| event.id > 1));
     }
 
-    #[cfg(debug_assertions)]
-    {
-        let development_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("ocr")
-            .join("worker.py");
-        if development_path.exists() {
-            return Ok(development_path);
-        }
+    #[test]
+    fn online_results_omit_markdown_and_blocks() {
+        let result = OcrRecognitionResult::online("mathpix", "v3".into(), 5, 10, 20, vec!["x=1".into(), " ".into(), "y".into()]);
+        let value = serde_json::to_value(&result).unwrap();
+        assert!(value.get("markdown").is_none());
+        assert!(value.get("blocks").is_none());
+        assert!(value.get("backgroundInverted").is_none());
+        assert_eq!(value["formulas"][0]["latex"], "x=1");
+        assert_eq!(result.latex_lines(), "x=1\ny");
     }
 
-    Err("Unable to locate bundled OCR worker.py".to_string())
-}
-
-pub(crate) fn read_cached_runtime_status(
-    cache: &Arc<Mutex<Option<OcrRuntimeStatus>>>,
-) -> Result<Option<OcrRuntimeStatus>, String> {
-    cache
-        .lock()
-        .map(|status| status.clone())
-        .map_err(|_| "OCR runtime status cache is unavailable".to_string())
-}
-
-pub(crate) fn write_cached_runtime_status(
-    cache: &Arc<Mutex<Option<OcrRuntimeStatus>>>,
-    status: Option<OcrRuntimeStatus>,
-) -> Result<(), String> {
-    let mut guard = cache
-        .lock()
-        .map_err(|_| "OCR runtime status cache is unavailable".to_string())?;
-    *guard = status;
-    Ok(())
+    #[test]
+    fn requests_without_a_model_are_local() {
+        let request: OcrImageRequest = serde_json::from_str(r#"{"bytes":[1],"extension":"png"}"#).unwrap();
+        assert_eq!(request.model, LOCAL_OCR_MODEL);
+    }
 }

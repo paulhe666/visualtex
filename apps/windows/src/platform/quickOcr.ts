@@ -1,7 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { LatexCodeFormat } from "../../../shared/visualtex-app/src/types/formula";
-import type { OcrModelName } from "../../../shared/visualtex-app/src/ocr/ocrService";
 import {
   decodeQuickOcrCapture,
   decodeSilentOcrShortcut,
@@ -118,7 +117,6 @@ export async function captureQuickOcrScreenshot(
 /** Register the Windows global Ctrl+Alt+O bridge while OCR stays in React. */
 export async function configureSilentOcr(
   enabled: boolean,
-  model: OcrModelName,
   copyFormat: LatexCodeFormat,
   captureMode: QuickOcrCaptureMode,
 ) {
@@ -126,7 +124,6 @@ export async function configureSilentOcr(
   return decodeSilentOcrShortcut(
     await invoke<unknown>("configure_silent_ocr", {
       enabled,
-      model,
       copyFormat,
       captureMode,
     }),

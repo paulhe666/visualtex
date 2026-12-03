@@ -1,16 +1,19 @@
 import assert from "node:assert/strict";
+import { PADDLE_OCR_API_MODELS, ocrResultMarkdown } from "../../shared/visualtex-app/src/ocr/ocrService.ts";
 import {
-  decodeBooleanOcrResult,
   decodeNullableOcrModelDownloadSnapshot,
-  decodeOcrInstallProgress,
-  decodeOcrInstallStatus,
-  decodeOcrModelCatalog,
   decodeOcrModelDownloadSnapshot,
   decodeOcrProviderConfiguration,
   decodeOcrRecognitionProgress,
   decodeOcrRecognitionResult,
   decodeOcrRuntimeStatus,
 } from "../../shared/visualtex-app/src/ocr/ocrPayloadValidation.ts";
+
+assert.deepEqual(
+  PADDLE_OCR_API_MODELS,
+  ["PaddleOCR-VL-1.6"],
+  "Paddle API UI must expose only the validated formula model",
+);
 
 const provider = {
   activeProvider: "local",
@@ -41,6 +44,14 @@ const provider = {
   },
 };
 assert.equal(decodeOcrProviderConfiguration(provider), provider);
+const legacyProvider = {
+  ...provider,
+  openAiCompatible: { ...provider.openAiCompatible, hasApiKey: null },
+  mathpix: { ...provider.mathpix, hasAppKey: null },
+  paddleOcr: { ...provider.paddleOcr, hasAccessToken: null },
+  simpleTex: { ...provider.simpleTex, hasAccessToken: null },
+};
+assert.equal(decodeOcrProviderConfiguration(legacyProvider), legacyProvider);
 assert.throws(
   () => decodeOcrProviderConfiguration({ ...provider, activeProvider: "bad" }),
   /activeProvider/,
@@ -60,115 +71,78 @@ assert.throws(
   /simpleTex\.model/,
 );
 
+// the local engine's status (MathCraft int8, one model pack)
 const runtime = {
-  installed: true,
-  pythonPath: "C:/VisualTeX/python.exe",
-  pythonVersion: "3.10",
-  paddleVersion: "3.3.1",
-  paddleocrVersion: "3.7.0",
-  runtimePath: "C:/VisualTeX/OCR",
-  storageConfigPath: "C:/VisualTeX/ocr-storage.json",
-  storageSource: "default",
-  storageManaged: true,
-  storageAvailableBytes: 10_000,
-  storagePersistentAcrossUninstall: true,
-  runtimeBundleAvailable: true,
-  offlineBundleAvailable: true,
-  installedModels: ["PP-FormulaNet_plus-M"],
-  damagedModels: [],
-  modelCatalogAvailable: true,
-  defaultModel: "PP-FormulaNet_plus-M",
-  message: "ready",
+  engine: "mathcraft-int8",
+  modelInstalled: true,
+  modelVersion: "1",
+  modelPath: "/data/ocr-models/mathcraft-int8",
+  modelProblems: [],
+  device: "cpu",
+  gpuRequested: true,
+  gpuName: null,
+  gpuFallbackReason: "DirectML session could not be created",
+  warm: false,
+  downloadUrl: "https://example.invalid/VisualTeX-OCR-MathCraft-int8-v1.zip",
+  downloadSizeBytes: 61_000_000,
+  message: null,
 };
 assert.equal(decodeOcrRuntimeStatus(runtime), runtime);
+assert.equal(
+  decodeOcrRuntimeStatus({ ...runtime, modelInstalled: false, modelVersion: null, modelPath: null, device: "gpu", gpuName: "GPU", gpuFallbackReason: null, message: "ready" }).device,
+  "gpu",
+);
+assert.throws(() => decodeOcrRuntimeStatus({ ...runtime, engine: "PP-FormulaNet_plus-M" }), /\.engine/);
+assert.throws(() => decodeOcrRuntimeStatus({ ...runtime, modelProblems: [null] }), /modelProblems\[0\]/);
+assert.throws(() => decodeOcrRuntimeStatus({ ...runtime, device: "npu" }), /\.device/);
+assert.throws(() => decodeOcrRuntimeStatus({ ...runtime, downloadSizeBytes: -1 }), /downloadSizeBytes/);
+// the old Python runtime's status is not a status any more
 assert.throws(
-  () => decodeOcrRuntimeStatus({ ...runtime, damagedModels: [null] }),
-  /damagedModels\[0\]/,
+  () => decodeOcrRuntimeStatus({ installed: true, installedModels: ["PP-FormulaNet_plus-M"], defaultModel: "PP-FormulaNet_plus-M", message: "ready" }),
+  /ocrRuntimeStatus/,
 );
 
-const installStatus = {
-  schemaVersion: 1,
-  state: "complete",
-  currentStep: null,
-  completedSteps: ["runtime"],
-  percent: 100,
-  message: "done",
-  detail: null,
-  error: null,
-  logPath: "C:/VisualTeX/install.log",
-  updatedAtMs: 1_788_278_400_000,
-};
-assert.equal(decodeOcrInstallStatus(installStatus), installStatus);
-assert.throws(
-  () => decodeOcrInstallStatus({ ...installStatus, state: "unknown" }),
-  /\.state/,
-);
-
-const installProgress = {
-  stage: "download",
-  state: "installing",
-  percent: 50,
-  message: "halfway",
-  detail: null,
-  error: null,
-  logPath: null,
-};
-assert.equal(decodeOcrInstallProgress(installProgress), installProgress);
-
+// a local result carries the page as Markdown and the layout blocks; an online result neither
 const recognition = {
   provider: "local",
-  model: "PP-FormulaNet_plus-M",
+  model: "mathcraft-int8",
   elapsedMs: 120,
   processedWidth: 800,
   processedHeight: 400,
-  backgroundInverted: false,
-  backgroundLuminance: 0.9,
-  formulas: [{ latex: "x^2" }],
+  formulas: [{ latex: String.raw`\text{Let }x^{2}\text{ be}` }, { latex: String.raw`\frac{a}{b}` }],
+  markdown: "Let $x^{2}$ be\n\n$$\\frac{a}{b}$$",
+  blocks: [{ kind: "text" }, { kind: "display" }],
 };
 assert.equal(decodeOcrRecognitionResult(recognition), recognition);
-assert.throws(
-  () => decodeOcrRecognitionResult({ ...recognition, formulas: [{}] }),
-  /formulas\[0\]\.latex/,
-);
-
-const recognitionProgress = {
-  event: "progress",
-  id: "run-1",
-  stage: "inference",
-  message: "running",
-  model: "PP-FormulaNet_plus-M",
+assert.equal(ocrResultMarkdown(recognition), recognition.markdown);
+const online = {
+  provider: "mathpix",
+  model: "v3/text",
+  elapsedMs: 300,
+  processedWidth: 0,
+  processedHeight: 0,
+  formulas: [{ latex: "x^2" }],
 };
-assert.equal(decodeOcrRecognitionProgress(recognitionProgress), recognitionProgress);
+assert.equal(decodeOcrRecognitionResult(online), online);
+assert.equal(ocrResultMarkdown(online), null);
+assert.equal(ocrResultMarkdown({ markdown: "  \r\n " }), null);
+assert.equal(decodeOcrRecognitionResult({ ...online, markdown: null, blocks: null }).markdown, undefined);
+assert.throws(() => decodeOcrRecognitionResult({ ...recognition, formulas: [{}] }), /formulas\[0\]\.latex/);
+assert.throws(() => decodeOcrRecognitionResult({ ...recognition, provider: "" }), /\.provider/);
+assert.throws(() => decodeOcrRecognitionResult({ ...recognition, markdown: 7 }), /\.markdown/);
+assert.throws(() => decodeOcrRecognitionResult({ ...recognition, blocks: {} }), /\.blocks/);
+
+for (const stage of ["preprocess", "detect", "recognize-text", "recognize-formulas", "layout", "model-wait"]) {
+  const progress = { event: "progress", id: "run-1", stage, message: "running", model: "mathcraft-int8" };
+  assert.equal(decodeOcrRecognitionProgress(progress), progress);
+}
 assert.throws(
-  () => decodeOcrRecognitionProgress({ ...recognitionProgress, model: "bad" }),
+  () => decodeOcrRecognitionProgress({ event: "progress", id: "run-1", stage: "layout", message: "running", model: 1 }),
   /\.model/,
 );
 
-const catalog = {
-  schemaVersion: 1,
-  platform: "windows",
-  architecture: "x64",
-  entries: [
-    {
-      model: "PP-FormulaNet_plus-M",
-      url: "https://example.invalid/model",
-      size: 100,
-      sha256: "a".repeat(64),
-    },
-  ],
-};
-assert.equal(decodeOcrModelCatalog(catalog), catalog);
-assert.throws(
-  () =>
-    decodeOcrModelCatalog({
-      ...catalog,
-      entries: [{ ...catalog.entries[0], sha256: "bad" }],
-    }),
-  /sha256/,
-);
-
 const download = {
-  model: "PP-FormulaNet_plus-M",
+  model: "mathcraft-int8",
   state: "downloading",
   downloadedBytes: 50,
   totalBytes: 100,
@@ -180,11 +154,7 @@ const download = {
 };
 assert.equal(decodeOcrModelDownloadSnapshot(download), download);
 assert.equal(decodeNullableOcrModelDownloadSnapshot(null), null);
-assert.throws(
-  () => decodeOcrModelDownloadSnapshot({ ...download, percent: 101 }),
-  /\.percent/,
-);
-assert.equal(decodeBooleanOcrResult(false, "cancelled"), false);
-assert.throws(() => decodeBooleanOcrResult("false", "cancelled"), /cancelled/);
+assert.throws(() => decodeOcrModelDownloadSnapshot({ ...download, percent: 101 }), /\.percent/);
+assert.throws(() => decodeOcrModelDownloadSnapshot({ ...download, model: "PP-FormulaNet_plus-M" }), /\.model/);
 
 console.log("VisualTeX Windows OCR payload safety regression passed");

@@ -217,10 +217,43 @@ function createDocumentEditorAdapter(document: () => DocumentEditorHandle | null
     view.focus();
     return done;
   };
+  // A recognised page (local OCR): its Markdown pasted at the place, text and formulas as pasted Markdown is. An open
+  // formula at the place takes only a formula: null, the rows go in through insertLatexAt (the place kept for it).
+  // An open formula at the place (the caret's when no place is given) takes only a formula.
+  const placeIsInFormula = (target: MathEditorInsertionTarget | null) => {
+    const place = target ? places.get(target.lineId) : undefined;
+    const open = openDocumentFormula();
+    return target
+      ? Boolean(place?.formula && open && open.field === place.formula.field && open.field.isConnected)
+      : Boolean(open);
+  };
+  const acceptsMarkdownAt = (target: MathEditorInsertionTarget | null) => Boolean(document()?.view()) && !placeIsInFormula(target);
+  const insertMarkdownAt = (target: MathEditorInsertionTarget | null, markdown: string): boolean | null => {
+    const view = document()?.view();
+    if (!view) return false;
+    const place = target ? places.get(target.lineId) : undefined;
+    if (placeIsInFormula(target)) return null;
+    if (target) places.delete(target.lineId);
+    const text = markdown.trim();
+    if (!text) return false;
+    if (place && place.doc === view.state.doc) {
+      const max = view.state.doc.content.size;
+      try {
+        view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, Math.min(place.from, max), Math.min(place.to, max))));
+      } catch {
+        // The place is gone: the caret's place now.
+      }
+    }
+    view.pasteText(text);
+    view.focus();
+    return true;
+  };
   return {
     insertCommand,
     insertLatex,
     insertLatexAt,
+    insertMarkdownAt,
+    acceptsMarkdownAt,
     appendLatex: insertLatex,
     focus: () => document()?.focus(),
     addLine: () => undefined,

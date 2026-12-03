@@ -18,18 +18,11 @@ Var VisualTeXImeCheckbox
 Var VisualTeXMsOfficeChoice
 Var VisualTeXWpsChoice
 Var VisualTeXImeChoice
-Var VisualTeXOcrChoice
-Var VisualTeXOcrCheckbox
-Var VisualTeXOcrResourcePrefix
 Var VisualTeXAcceptanceMode
 ; installed-files.txt while this installation writes it (VisualTeXRecordInstalledFile)
 Var VisualTeXFileList
-; the uninstaller's first page (tauri_build.mjs adds the boxes): delete the OCR environment; the second box,
-; settings and formula documents, is Tauri's DeleteAppDataCheckbox. Both start unticked; a silent uninstall
-; keeps both.
-Var VisualTeXRemoveOcrCheckbox
-Var VisualTeXRemoveOcrState
-!define VISUALTEX_UNINSTALL_REMOVE_OCR_LABEL "删除 OCR 环境 / Delete the OCR environment"
+; the uninstaller's first page (tauri_build.mjs relabels the box): settings and formula documents, Tauri's
+; DeleteAppDataCheckbox. It starts unticked; a silent uninstall keeps them. The OCR models always go.
 !define VISUALTEX_UNINSTALL_REMOVE_SETTINGS_LABEL "删除设置和公式文档 / Delete settings and formula documents"
 ; reading the one-line reasons the Office scripts and the diagnosis write for the installer
 Var VisualTeXReasonFile
@@ -72,15 +65,6 @@ Function VisualTeXLoadStoredChoices
       StrCpy $VisualTeXImeChoice $0
     ${EndIf}
   ${EndIf}
-!ifndef VISUALTEX_NO_OCR_BUNDLE
-  ${If} $VisualTeXOcrChoice == ""
-    ReadINIStr $0 "${VISUALTEX_CHOICES_FILE}" "components" "Ocr"
-    ${If} $0 == "install"
-    ${OrIf} $0 == "none"
-      StrCpy $VisualTeXOcrChoice $0
-    ${EndIf}
-  ${EndIf}
-!endif
   Pop $0
 FunctionEnd
 
@@ -97,10 +81,8 @@ Function VisualTeXStoreChoices
   WriteINIStr "${VISUALTEX_CHOICES_FILE}" "components" "MicrosoftOffice" $VisualTeXMsOfficeChoice
   WriteINIStr "${VISUALTEX_CHOICES_FILE}" "components" "Wps" $VisualTeXWpsChoice
   WriteINIStr "${VISUALTEX_CHOICES_FILE}" "components" "InputMethod" $VisualTeXImeChoice
-!ifndef VISUALTEX_NO_OCR_BUNDLE
-  ; the lightweight installer leaves this alone: installing the full one later means OCR is wanted
-  WriteINIStr "${VISUALTEX_CHOICES_FILE}" "components" "Ocr" $VisualTeXOcrChoice
-!endif
+  ; the OCR choice of older installers: OCR is always installed now
+  DeleteINIStr "${VISUALTEX_CHOICES_FILE}" "components" "Ocr"
 FunctionEnd
 
 ; The generated Tauri PageReinstall function is patched after bundling so the
@@ -338,13 +320,6 @@ Function VisualTeXOfficePageCreate
   ${If} $VisualTeXImeChoice != "0"
     ${NSD_Check} $VisualTeXImeCheckbox
   ${EndIf}
-!ifndef VISUALTEX_NO_OCR_BUNDLE
-  ${NSD_CreateCheckbox} 8u 73u 100% 13u "OCR 离线资源（截图识别公式；S/M/L 模型另行下载）"
-  Pop $VisualTeXOcrCheckbox
-  ${If} $VisualTeXOcrChoice != "none"
-    ${NSD_Check} $VisualTeXOcrCheckbox
-  ${EndIf}
-!endif
 
   ${NSD_CreateLabel} 0 96u 100% 36u "安装 Office 或 WPS 插件、输入法时可能出现管理员权限确认。未勾选的组件不会安装；已安装过的会被移除。以后可以重新运行安装包更改选择。"
   Pop $0
@@ -369,14 +344,6 @@ Function VisualTeXOfficePageLeave
   ${Else}
     StrCpy $VisualTeXImeChoice "0"
   ${EndIf}
-!ifndef VISUALTEX_NO_OCR_BUNDLE
-  ${NSD_GetState} $VisualTeXOcrCheckbox $2
-  ${If} $2 == ${BST_CHECKED}
-    StrCpy $VisualTeXOcrChoice "install"
-  ${Else}
-    StrCpy $VisualTeXOcrChoice "none"
-  ${EndIf}
-!endif
 
   ${If} $VisualTeXMsOfficeChoice == "1"
   ${OrIf} $VisualTeXWpsChoice == "1"
@@ -394,34 +361,16 @@ Function VisualTeXOfficePageLeave
   ${EndIf}
 FunctionEnd
 
-; OCR uses the bundled private Python 3.12.10 x64 runtime and a fixed local
-; wheelhouse. The installer must never probe or depend on system Python.
-;
-; Tauri normally writes every configured resource unconditionally. The custom
-; NSIS template routes every resource directory/file through these macros so
-; the user's OCR choice is applied before extraction. OCR resources remain
-; embedded in the installer so the default checked mode stays fully offline,
-; but choosing "none" never writes ocr*, wheel or private-Python payloads into
-; the installation directory.
+; The custom NSIS template (tauri_build.mjs) routes every Tauri resource directory and file through these
+; macros, so each written file is listed in installed-files.txt. ONNX Runtime (onnxruntime.dll,
+; onnxruntime_providers_shared.dll, DirectML.dll) is among the resources and lands next to visualtex.exe.
 !macro VisualTeXCreateBundledResourceDirectory DESTINATION
-  StrCpy $VisualTeXOcrResourcePrefix "${DESTINATION}" 3
-  ${If} $VisualTeXOcrChoice == "none"
-  ${AndIf} $VisualTeXOcrResourcePrefix == "ocr"
-    DetailPrint "Skipping optional OCR resource directory: ${DESTINATION}"
-  ${Else}
-    CreateDirectory "$INSTDIR\\${DESTINATION}"
-  ${EndIf}
+  CreateDirectory "$INSTDIR\\${DESTINATION}"
 !macroend
 
 !macro VisualTeXInstallBundledResource DESTINATION SOURCE
-  StrCpy $VisualTeXOcrResourcePrefix "${DESTINATION}" 3
-  ${If} $VisualTeXOcrChoice == "none"
-  ${AndIf} $VisualTeXOcrResourcePrefix == "ocr"
-    DetailPrint "Skipping optional OCR resource: ${DESTINATION}"
-  ${Else}
-    File /a "/oname=${DESTINATION}" "${SOURCE}"
-    !insertmacro VisualTeXRecordInstalledFile "${DESTINATION}"
-  ${EndIf}
+  File /a "/oname=${DESTINATION}" "${SOURCE}"
+  !insertmacro VisualTeXRecordInstalledFile "${DESTINATION}"
 !macroend
 
 ; Every file this installation writes into the install folder is listed in installed-files.txt (UTF-16).
@@ -644,37 +593,10 @@ FunctionEnd
     StrCpy $VisualTeXOfficeChoice "none"
   ${EndIf}
 
-  !ifdef VISUALTEX_NO_OCR_BUNDLE
-    ; The lightweight installer is compiled without worker/Python/wheel/model
-    ; resources. Keep the runtime choice pinned to none even for unattended
-    ; installs so logs and resource hooks reflect the actual package contents.
-    StrCpy $VisualTeXOcrChoice "none"
-  !else
-    ClearErrors
-    ${GetOptions} $0 "/VISUALTEXOCR=" $1
-    ${IfNot} ${Errors}
-      ${If} $1 == "install"
-        StrCpy $VisualTeXOcrChoice "install"
-      ${ElseIf} $1 == "none"
-        StrCpy $VisualTeXOcrChoice "none"
-      ${Else}
-        Abort "Unsupported /VISUALTEXOCR value: $1"
-      ${EndIf}
-    ${EndIf}
-    ${If} $VisualTeXOcrChoice == ""
-      StrCpy $VisualTeXOcrChoice "install"
-    ${EndIf}
-  !endif
-
   ${If} $VisualTeXAcceptanceMode == "1"
     DetailPrint "Installed-release acceptance mode: preserving existing Office integration and skipping machine prerequisite prompts."
   ${EndIf}
 
-  ${If} $VisualTeXOcrChoice == "install"
-    DetailPrint "Installing VisualTeX OCR offline resources: private Python 3.12.10 x64 runtime, fixed wheelhouse, worker and model catalog."
-  ${Else}
-    DetailPrint "OCR offline resources were disabled by the user; no ocr*, wheel or private-Python resources will be written to the installation directory."
-  ${EndIf}
   ; last step before the files are written: start the list of what this installation writes
   Call VisualTeXOpenFileList
 !macroend
@@ -902,10 +824,9 @@ visualtex_direct_appdata_done:
     IfFileExists "$APPDATA\VisualTeX\uninstall.exe" visualtex_remove_roaming_legacy 0
     IfFileExists "$APPDATA\VisualTeX\visualtex.exe" visualtex_remove_roaming_legacy visualtex_roaming_legacy_done
 visualtex_remove_roaming_legacy:
-    ; Remove only known legacy application payloads. Preserve
-    ; %APPDATA%\VisualTeX\ocr-storage.json, OfficeSessions, logs, and any
-    ; unknown user data so a later VisualTeX installation can reuse the
-    ; independently stored OCR environment without reinstalling it.
+    ; Remove only known legacy application payloads. Preserve OfficeSessions,
+    ; logs and any unknown user data (VisualTeX removes the old OCR data,
+    ; ocr-storage.json included, itself at its first start).
     Delete "$APPDATA\VisualTeX\visualtex.exe"
     Delete "$APPDATA\VisualTeX\VisualTeX.exe"
     Delete "$APPDATA\VisualTeX\uninstall.exe"
@@ -982,17 +903,14 @@ visualtex_office_uninstall_ask:
   ${EndIf}
 visualtex_preuninstall_done:
   ; What the regular steps leave behind (caches, logs, the WebView folder, records in WPS and Office,
-  ; program-folder remains, leftovers of older versions) goes; settings, formula documents and the OCR
-  ; environment stay unless the first page chose otherwise. Not when a newer installer runs this
+  ; program-folder remains, leftovers of older versions, the OCR models and old OCR environments) goes;
+  ; settings and formula documents stay unless the first page chose otherwise. Not when a newer installer runs this
   ; uninstaller or an update replaces files: that installation keeps using all of it.
   ReadEnvStr $2 VISUALTEX_REINSTALL
   ${If} $UpdateMode <> 1
   ${AndIf} $2 != "1"
   ${AndIf} ${FileExists} "$INSTDIR\scripts\remove_visualtex_leftovers.ps1"
     StrCpy $3 ""
-    ${If} $VisualTeXRemoveOcrState = 1
-      StrCpy $3 "$3 -RemoveOcr"
-    ${EndIf}
     ${If} $DeleteAppDataCheckboxState = 1
       StrCpy $3 "$3 -RemoveSettings"
     ${EndIf}

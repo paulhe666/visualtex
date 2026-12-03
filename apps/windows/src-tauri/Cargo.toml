@@ -9,42 +9,12 @@ default-run = "visualtex"
 
 [features]
 runtime-handle-acceptance = []
-ocr-install-acceptance = []
-ocr-python-bundle-acceptance = []
-ocr-model-acceptance = []
-ocr-storage-acceptance = []
-ocr-provider-connectivity-acceptance = []
 system-font-asset-acceptance = []
 
 [[bin]]
 name = "runtime_handle_acceptance"
 path = "src/bin/runtime_handle_acceptance.rs"
 required-features = ["runtime-handle-acceptance"]
-
-[[bin]]
-name = "ocr_install_acceptance"
-path = "src/bin/ocr_install_acceptance.rs"
-required-features = ["ocr-install-acceptance"]
-
-[[bin]]
-name = "ocr_python_bundle_acceptance"
-path = "src/bin/ocr_python_bundle_acceptance.rs"
-required-features = ["ocr-python-bundle-acceptance"]
-
-[[bin]]
-name = "ocr_model_acceptance"
-path = "src/bin/ocr_model_acceptance.rs"
-required-features = ["ocr-model-acceptance"]
-
-[[bin]]
-name = "ocr_storage_acceptance"
-path = "src/bin/ocr_storage_acceptance.rs"
-required-features = ["ocr-storage-acceptance"]
-
-[[bin]]
-name = "ocr_provider_connectivity_acceptance"
-path = "src/bin/ocr_provider_connectivity_acceptance.rs"
-required-features = ["ocr-provider-connectivity-acceptance"]
 
 [[bin]]
 name = "system_font_asset_acceptance"
@@ -73,14 +43,13 @@ tower-http = { version = "0.7.0", features = ["fs", "limit", "set-header"] }
 time = "0.3"
 getrandom = "0.3"
 hex = "0.4"
-flate2 = "1.1"
-tar = "0.4"
-zip = { version = "2", default-features = false, features = ["deflate"] }
 sha2 = "0.10"
 sha1 = "0.10"
 uuid = { version = "1", features = ["v4", "serde"] }
 tauri-plugin-dialog = "2.7.1"
 tauri-plugin-single-instance = "2.4.2"
+# local OCR: MathCraft on Microsoft's ONNX Runtime (onnxruntime.dll beside visualtex.exe, loaded at start-up), DirectML
+visualtex-ocr = { path = "../../shared/visualtex-ocr", features = ["service", "download", "load-dynamic", "directml"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 rcgen = { version = "0.14.8", default-features = false, features = ["pem", "aws_lc_rs"] }
@@ -95,6 +64,8 @@ webview2-com = "0.38"
 version = "0.61"
 features = [
   "Win32_Foundation",
+  "Win32_Graphics_Dxgi",
+  "Win32_Graphics_Dxgi_Common",
   "Win32_Graphics_Gdi",
   "Win32_Security",
   "Win32_Security_Authorization",

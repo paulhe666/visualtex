@@ -798,16 +798,8 @@ export function AnywhereApp() {
   const recognizeIntoFormula = useCallback(
     async (image: File, target: MathEditorInsertionTarget, generation: number) => {
       ocrStatus("正在识别公式…");
-      const { fileToOcrRequest, recognizeFormulaImage, normalizeOcrFormulaLines, DEFAULT_OCR_MODEL, OCR_MODELS } =
-        await import("../ocr/ocrService");
-      let model = DEFAULT_OCR_MODEL;
-      try {
-        const stored = window.localStorage.getItem("visualtex.ocr.model");
-        if (OCR_MODELS.some((item) => item.id === stored)) model = stored as typeof model;
-      } catch {
-        // the default model
-      }
-      const result = await recognizeFormulaImage(await fileToOcrRequest(image, model));
+      const { fileToOcrRequest, recognizeFormulaImage, normalizeOcrFormulaLines } = await import("../ocr/ocrService");
+      const result = await recognizeFormulaImage(await fileToOcrRequest(image));
       if (generationRef.current !== generation) return;
       const latex = normalizeOcrFormulaLines(result.formulas).join("\n");
       if (!latex || !editorRef.current?.insertLatexAt(target, latex, "ocr")) {

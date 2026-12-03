@@ -44,8 +44,8 @@ assert.ok(!certificate.includes('Programs\\VisualTeX\\VisualTeX.exe'));
 assert.ok(!certificate.includes('VisualTeX\\visualtex.exe'));
 assert.ok(certificate.includes("Add-CertificateToCurrentUserStore Root $certificate"));
 assert.ok(!certificate.includes("certutil.exe"));
-assert.ok(lifecycle.includes("crate::ocr::install::decode_process_output(&output.stdout)"));
-assert.ok(lifecycle.includes("crate::ocr::install::decode_process_output(&output.stderr)"));
+assert.ok(lifecycle.includes("crate::process_util::decode_process_output(&output.stdout)"));
+assert.ok(lifecycle.includes("crate::process_util::decode_process_output(&output.stderr)"));
 assert.ok(!backend.includes('hidden_command("certutil.exe")'));
 
 const destructiveMarkers = [
