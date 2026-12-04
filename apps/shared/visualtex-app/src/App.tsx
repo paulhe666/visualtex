@@ -98,6 +98,7 @@ import {
   listenOcrRecognitionProgress,
   normalizeOcrFormulaLines,
   ocrProviderDisplayLabel,
+  ocrResultLines,
   ocrResultMarkdown,
   ocrRecognizerSelection,
   parseOcrRecognizerSelection,
@@ -660,14 +661,20 @@ function App() {
       const markdownInserted = markdown
         ? editorRef.current?.insertMarkdownAt?.(target, markdown) ?? null
         : null;
+      // formula mode: a local result's rows with their kind (each row inline or display as its LaTeX is);
+      // online results (and a document's open formula): the formula rows
+      const rows = ocrResultLines(result);
       const recognizedLatex = normalizeOcrFormulaLines(result.formulas).join("\n");
-      if (markdownInserted === null && !recognizedLatex) {
+      if (markdownInserted === null && !recognizedLatex && !rows) {
         throw new Error(isEn ? "OCR returned an empty formula" : "OCR 没有返回可用公式");
       }
 
+      const editor = editorRef.current;
       const inserted =
         markdownInserted ??
-        editorRef.current?.insertLatexAt(target, recognizedLatex, "ocr") ??
+        (rows && editor?.insertRowsAt
+          ? editor.insertRowsAt(target, rows, "ocr")
+          : editor?.insertLatexAt(target, recognizedLatex, "ocr")) ??
         false;
       if (!inserted) {
         throw new Error(
@@ -2052,6 +2059,8 @@ function App() {
         onClose={() => setOcrOpen(false)}
         onInsert={(value) => editorRef.current?.insertLatex(value, "ocr")}
         onAppend={(value) => editorRef.current?.appendLatex(value, "ocr")}
+        onInsertRows={editorRef.current?.insertRows ? (rows) => editorRef.current?.insertRows?.(rows, "ocr") : undefined}
+        onAppendRows={editorRef.current?.appendRows ? (rows) => editorRef.current?.appendRows?.(rows, "ocr") : undefined}
         onInsertMarkdown={
           workspaceContent === "document"
             ? (markdown) => editorRef.current?.insertMarkdownAt?.(null, markdown) === true

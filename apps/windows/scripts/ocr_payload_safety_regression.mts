@@ -130,6 +130,12 @@ assert.equal(ocrResultMarkdown({ markdown: "  \r\n " }), null);
 assert.equal(decodeOcrRecognitionResult({ ...online, markdown: null, blocks: null }).markdown, undefined);
 assert.throws(() => decodeOcrRecognitionResult({ ...recognition, formulas: [{}] }), /formulas\[0\]\.latex/);
 assert.throws(() => decodeOcrRecognitionResult({ ...recognition, provider: "" }), /\.provider/);
+// local results: the rows with their kind (formula mode, background OCR)
+const typed = { ...recognition, lines: [{ latex: "\\text{Speed }v=t", mode: "inline" }, { latex: "x=1", mode: "display" }] };
+assert.equal(decodeOcrRecognitionResult(typed), typed);
+assert.equal(decodeOcrRecognitionResult({ ...online, lines: null }).lines, undefined);
+assert.throws(() => decodeOcrRecognitionResult({ ...recognition, lines: [{ latex: "x", mode: "block" }] }), /lines\[0\]\.mode/);
+assert.throws(() => decodeOcrRecognitionResult({ ...recognition, lines: [{ mode: "inline" }] }), /lines\[0\]\.latex/);
 assert.throws(() => decodeOcrRecognitionResult({ ...recognition, markdown: 7 }), /\.markdown/);
 assert.throws(() => decodeOcrRecognitionResult({ ...recognition, blocks: {} }), /\.blocks/);
 

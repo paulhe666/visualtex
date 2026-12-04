@@ -701,7 +701,13 @@ async fn run_silent_ocr(app: AppHandle, configuration: SilentOcrConfiguration) -
     if latex_lines.is_empty() {
         return Err("OCR 没有返回可用公式".to_string());
     }
-    let formatted_latex = format_silent_ocr_latex(&latex_lines, &configuration.copy_format);
+    // a local result's rows have their kind: text lines are copied as text around their math
+    let formatted_latex = match recognition.lines.as_deref() {
+        Some(lines) if !lines.is_empty() => {
+            crate::ocr::format_ocr_lines_for_copy(lines, &configuration.copy_format, format_silent_ocr_latex)
+        }
+        _ => format_silent_ocr_latex(&latex_lines, &configuration.copy_format),
+    };
     if formatted_latex.is_empty() {
         return Err("OCR 源码格式化结果为空".to_string());
     }

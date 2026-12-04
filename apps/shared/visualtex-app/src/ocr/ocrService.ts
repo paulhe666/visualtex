@@ -161,6 +161,13 @@ export interface OcrFormulaResult {
   latex: string;
 }
 
+/** A local result's row with its kind, as its LaTeX decides it: a display formula, or a line of text with
+ *  its inline formulas (the text as \\text{…}, how the formula editor stores an inline row). */
+export interface OcrLineResult {
+  latex: string;
+  mode: "inline" | "display";
+}
+
 export interface OcrRecognitionProgress {
   event: "progress";
   id: string;
@@ -358,6 +365,9 @@ export interface OcrRecognitionResult {
   formulas: OcrFormulaResult[];
   /** local results: the recognised page as Markdown (text with $…$ / $$…$$), what document mode inserts */
   markdown?: string;
+  /** local results: the rows with their kind (formula mode); the text the model put at a formula's edge is
+   *  outside it */
+  lines?: OcrLineResult[];
   /** local results: the engine's layout blocks */
   blocks?: unknown[];
 }
@@ -366,6 +376,13 @@ export interface OcrRecognitionResult {
 export function ocrResultMarkdown(result: Pick<OcrRecognitionResult, "markdown">): string | null {
   const markdown = result.markdown?.replace(/\r\n?/g, "\n").trim();
   return markdown ? markdown : null;
+}
+
+/** A local result's rows with their kind for the formula editor; null when it has none (online services):
+ *  then its formula rows. */
+export function ocrResultLines(result: Pick<OcrRecognitionResult, "lines">): OcrLineResult[] | null {
+  const lines = (result.lines ?? []).filter((line) => line.latex.trim());
+  return lines.length ? lines : null;
 }
 
 const OCR_MULTILINE_ENVIRONMENTS = new Set([

@@ -318,6 +318,13 @@ pub(crate) fn local_recognition_result(output: OcrOutput) -> OcrRecognitionResul
         processed_height: output.processed_height,
         formulas: output.formulas.into_iter().map(|latex| OcrFormulaResult { latex }).collect(),
         markdown: Some(output.markdown),
+        lines: Some(
+            output
+                .lines
+                .into_iter()
+                .map(|line| OcrLineResult { latex: line.latex, mode: if line.display { "display" } else { "inline" }.to_string() })
+                .collect(),
+        ),
         blocks: Some(blocks),
     }
 }
@@ -990,6 +997,7 @@ mod local_tests {
     fn local_results_carry_markdown_and_blocks() {
         let output = OcrOutput {
             markdown: "Speed $v=t$".into(),
+            lines: vec![visualtex_ocr::service::OcrLine { latex: "\\text{Speed }v=t".into(), display: false }],
             formulas: vec!["\\text{Speed }v=t".into()],
             blocks: Vec::new(),
             provider: "CPUExecutionProvider".into(),
@@ -1003,6 +1011,7 @@ mod local_tests {
         assert_eq!(value["markdown"], "Speed $v=t$");
         assert_eq!(value["blocks"], json!([]));
         assert_eq!(value["formulas"][0]["latex"], "\\text{Speed }v=t");
+        assert_eq!(value["lines"], json!([{ "latex": "\\text{Speed }v=t", "mode": "inline" }]));
         assert_eq!(value["elapsedMs"], 12);
     }
 

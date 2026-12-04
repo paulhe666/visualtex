@@ -1,8 +1,17 @@
 //! The OCR result as the apps use it, built in one place for every consumer.
 //!
-//! - `markdown`: upstream's merged text unchanged (`$...$` inline, `$$\n...\n$$` display). The
-//!   document mode inserts it as it is.
-//! - `formulas`: one LaTeX row per line of that merged text (formula editor, Anywhere, Office
+//! First every line is cleaned ([`peel_text`]): text the formula model wrote into a formula at its start
+//! or end (`\text{价} =`, `\text{例3 解方程} x^2=0`) is moved out of it, and a formula of text only
+//! becomes text. Text between two pieces of math stays `\text{...}`.
+//!
+//! - `markdown`: the merged text of the cleaned lines, written as upstream's `merge_blocks_text` writes
+//!   it (`$...$` inline, `$$\n...\n$$` display); identical to it when nothing was moved. The document
+//!   mode inserts it as it is.
+//! - `lines`: the rows of the cleaned lines with their kind, as the LaTeX decides it (the formula editor's
+//!   rows, background OCR): a display formula is a display row; a line's text with its inline formulas is
+//!   an inline row (text as `\text{...}`, how the editor stores an inline row); text before or after a
+//!   display formula is an inline row of its own.
+//! - `formulas`: one LaTeX row per line of the merged text (uncleaned) (formula editor, Anywhere, Office
 //!   equations, silent OCR copy, MCP). The lines come from [`layout::merged_text_lines`], the
 //!   same grouping `merge_blocks_text` writes, so rows and Markdown lines correspond; the Markdown
 //!   is never re-parsed.
@@ -61,12 +70,23 @@ impl OcrBlock {
     }
 }
 
+/// One row of the page with its kind (serde: camelCase): a display formula, or a line of text with its
+/// inline formulas (`\text{...}` around them).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OcrLine {
+    pub latex: String,
+    pub display: bool,
+}
+
 /// The result of [`crate::service::LocalOcr::recognize`] (serde: camelCase).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OcrOutput {
-    /// Upstream's merged text (Markdown with `$`/`$$` math), unchanged.
+    /// The merged text of the cleaned lines (Markdown with `$`/`$$` math, see the module doc).
     pub markdown: String,
+    /// The rows of the cleaned lines with their kind (see the module doc).
+    pub lines: Vec<OcrLine>,
     /// One LaTeX row per output line (see the module doc).
     pub formulas: Vec<String>,
     pub blocks: Vec<OcrBlock>,
@@ -83,7 +103,8 @@ impl OcrOutput {
     pub fn from_mixed(result: &MixedResult, elapsed_ms: u64) -> Self {
         let (w, h) = result.blocks.iter().find_map(|b| b.image_size).unwrap_or((0, 0));
         OcrOutput {
-            markdown: result.text.clone(),
+            markdown: page_markdown(&result.blocks),
+            lines: page_lines(&result.blocks),
             formulas: formula_rows(&result.blocks),
             blocks: result.blocks.iter().map(OcrBlock::from_block).collect(),
             provider: result.provider.clone(),
@@ -109,6 +130,7 @@ impl OcrOutput {
         block.is_display = Some(true);
         OcrOutput {
             markdown: String::new(),
+            lines: if latex.is_empty() { Vec::new() } else { vec![OcrLine { latex: latex.clone(), display: true }] },
             formulas: if latex.is_empty() { Vec::new() } else { vec![latex] },
             blocks: vec![OcrBlock::from_block(&block)],
             provider: result.provider.clone(),
@@ -156,7 +178,6 @@ enum Piece {
 }
 
 fn line_row(line: &[&Block]) -> String {
-    // Adjacent text blocks form one run (joined like `smart_join`, without a space between CJK).
     let mut pieces: Vec<Piece> = Vec::new();
     for b in line {
         let text = strip(&b.text);
@@ -165,15 +186,28 @@ fn line_row(line: &[&Block]) -> String {
         }
         if is_formula_block(b) {
             pieces.push(Piece::Formula(text.to_string()));
-        } else if let Some(Piece::Text(run)) = pieces.last_mut() {
-            if needs_space(run.chars().next_back(), text.chars().next()) {
-                run.push(' ');
-            }
-            run.push_str(text);
         } else {
-            pieces.push(Piece::Text(text.to_string()));
+            push_text_piece(&mut pieces, text);
         }
     }
+    row_latex(&pieces)
+}
+
+/// Adjacent text forms one run (joined like `smart_join`, without a space between CJK).
+fn push_text_piece(pieces: &mut Vec<Piece>, text: &str) {
+    if let Some(Piece::Text(run)) = pieces.last_mut() {
+        if needs_space(run.chars().next_back(), text.chars().next()) {
+            run.push(' ');
+        }
+        run.push_str(text);
+    } else {
+        pieces.push(Piece::Text(text.to_string()));
+    }
+}
+
+/// One row of text runs and formulas: formulas only, their LaTeX (` \quad ` between them); with text,
+/// the text runs as `\text{...}` around the formulas.
+fn row_latex(pieces: &[Piece]) -> String {
     if !pieces.iter().any(|p| matches!(p, Piece::Text(_))) {
         let formulas: Vec<&str> = pieces.iter().map(|p| if let Piece::Formula(f) = p { f.as_str() } else { "" }).collect();
         return formulas.join(" \\quad ");
@@ -207,6 +241,281 @@ fn line_row(line: &[&Block]) -> String {
         }
     }
     row
+}
+
+/// One part of a cleaned line: a text block, an inline formula or a display formula.
+#[derive(Clone, Debug, PartialEq)]
+enum Part {
+    Text(String),
+    Inline(String),
+    Display(String),
+}
+
+fn is_display_block(b: &Block) -> bool {
+    b.is_display == Some(true) || b.kind == "isolated"
+}
+
+/// A line of [`layout::merged_text_lines`] as parts, the text inside its formulas moved out
+/// ([`peel_text`]). Display and inline formulas as `merge_blocks_text` writes them; other formula
+/// blocks count as inline formulas. Text moved out of a formula joins the text beside it (one part,
+/// no space between CJK), the other text blocks stay parts of their own (`smart_join` joins them).
+fn line_parts(line: &[&Block]) -> Vec<Part> {
+    let mut parts = Vec::new();
+    // the last part is text moved out of a formula: the next text joins it
+    let mut glue = false;
+    for b in line {
+        let text = strip(&b.text);
+        if text.is_empty() {
+            continue;
+        }
+        let display = is_display_block(b);
+        if display || b.kind == "embedding" || (is_formula_block(b) && b.kind != "text") {
+            let (before, core, after) = peel_text(text);
+            let moved = before.is_some();
+            if let Some(t) = before {
+                join_text(&mut parts, &t);
+            }
+            glue = moved && core.is_empty();
+            if !core.is_empty() {
+                parts.push(if display { Part::Display(core) } else { Part::Inline(core) });
+            }
+            if let Some(t) = after {
+                parts.push(Part::Text(t));
+                glue = true;
+            }
+        } else if glue {
+            join_text(&mut parts, text);
+            glue = false;
+        } else {
+            parts.push(Part::Text(text.to_string()));
+        }
+    }
+    parts
+}
+
+/// Appends text to the last part when it is text (a space only where `needs_space` wants one).
+fn join_text(parts: &mut Vec<Part>, text: &str) {
+    if let Some(Part::Text(run)) = parts.last_mut() {
+        if needs_space(run.chars().next_back(), text.chars().next()) {
+            run.push(' ');
+        }
+        run.push_str(text);
+    } else {
+        parts.push(Part::Text(text.to_string()));
+    }
+}
+
+/// The cleaned lines as Markdown, written as `layout::merge_blocks_text` writes the blocks (display
+/// formulas `$$\n...\n$$` with their line as a paragraph, inline formulas ` $...$ `, `smart_join`).
+pub fn page_markdown(blocks: &[Block]) -> String {
+    let mut line_texts: Vec<String> = Vec::new();
+    for line in layout::merged_text_lines(blocks) {
+        let mut parts: Vec<String> = Vec::new();
+        let mut has_isolated = false;
+        for part in line_parts(&line) {
+            match part {
+                Part::Text(t) => parts.push(t),
+                Part::Inline(f) => parts.push(format!(" ${f}$ ")),
+                Part::Display(f) => {
+                    has_isolated = true;
+                    parts.push(format!("$$\n{f}\n$$"));
+                }
+            }
+        }
+        let joined = layout::smart_join(&parts);
+        let merged = strip(&joined);
+        if !merged.is_empty() {
+            line_texts.push(if has_isolated { format!("\n{merged}\n") } else { merged.to_string() });
+        }
+    }
+    let mut text = line_texts.join("\n");
+    while text.contains("\n\n\n") {
+        text = text.replace("\n\n\n", "\n\n");
+    }
+    strip(&text).to_string()
+}
+
+/// The rows of the cleaned lines with their kind (see the module doc).
+pub fn page_lines(blocks: &[Block]) -> Vec<OcrLine> {
+    let mut rows = Vec::new();
+    for line in layout::merged_text_lines(blocks) {
+        let mut run: Vec<Piece> = Vec::new();
+        for part in line_parts(&line) {
+            match part {
+                Part::Display(f) => {
+                    push_inline_row(&mut rows, &mut run);
+                    rows.push(OcrLine { latex: f, display: true });
+                }
+                Part::Inline(f) => run.push(Piece::Formula(f)),
+                Part::Text(t) => push_text_piece(&mut run, &t),
+            }
+        }
+        push_inline_row(&mut rows, &mut run);
+    }
+    rows
+}
+
+fn push_inline_row(rows: &mut Vec<OcrLine>, run: &mut Vec<Piece>) {
+    let latex = row_latex(run);
+    if !latex.is_empty() {
+        rows.push(OcrLine { latex, display: false });
+    }
+    run.clear();
+}
+
+/// A unit of a formula's top level for [`peel_text`]: `\text{..}` (its content), spacing, or anything
+/// else (a command, a group, a character); byte ranges into the formula.
+enum Unit<'a> {
+    Text(usize, usize, &'a str),
+    Space(usize, usize),
+    Other(usize, usize),
+}
+
+/// The end (exclusive) of the brace group opening at `open`, escapes skipped.
+fn group_end(s: &[u8], open: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut i = open;
+    while i < s.len() {
+        match s[i] {
+            b'\\' => i += 1,
+            b'{' => depth += 1,
+            b'}' => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some(i + 1);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+fn top_level_units(latex: &str) -> Vec<Unit<'_>> {
+    let s = latex.as_bytes();
+    let mut units = Vec::new();
+    let mut i = 0;
+    while i < s.len() {
+        let c = s[i];
+        if c.is_ascii_whitespace() || c == b'~' {
+            units.push(Unit::Space(i, i + 1));
+            i += 1;
+        } else if c == b'\\' && i + 1 < s.len() && s[i + 1].is_ascii_alphabetic() {
+            let mut j = i + 1;
+            while j < s.len() && s[j].is_ascii_alphabetic() {
+                j += 1;
+            }
+            let name = &latex[i + 1..j];
+            if matches!(name, "text" | "textrm" | "textnormal" | "mbox") {
+                let mut k = j;
+                while k < s.len() && s[k] == b' ' {
+                    k += 1;
+                }
+                if k < s.len() && s[k] == b'{' {
+                    if let Some(end) = group_end(s, k) {
+                        units.push(Unit::Text(i, end, &latex[k + 1..end - 1]));
+                        i = end;
+                        continue;
+                    }
+                }
+            }
+            if matches!(name, "quad" | "qquad" | "enspace" | "enskip" | "thinspace") {
+                units.push(Unit::Space(i, j));
+            } else {
+                units.push(Unit::Other(i, j));
+            }
+            i = j;
+        } else if c == b'\\' && i + 1 < s.len() {
+            let n = latex[i + 1..].chars().next().map_or(1, char::len_utf8);
+            if matches!(s[i + 1], b',' | b';' | b':' | b'!' | b' ') {
+                units.push(Unit::Space(i, i + 1 + n));
+            } else {
+                units.push(Unit::Other(i, i + 1 + n));
+            }
+            i += 1 + n;
+        } else if c == b'{' {
+            let end = group_end(s, i).unwrap_or(s.len());
+            units.push(Unit::Other(i, end));
+            i = end;
+        } else {
+            let n = latex[i..].chars().next().map_or(1, char::len_utf8);
+            units.push(Unit::Other(i, i + n));
+            i += n;
+        }
+    }
+    units
+}
+
+/// Text that has left a formula: `\text` escapes undone (`escape_text` in reverse), `~` a space.
+fn unescape_text(text: &str) -> String {
+    let mut out = text
+        .replace("\\textbackslash{}", "\u{0}")
+        .replace("\\textasciicircum{}", "^")
+        .replace("\\textasciitilde{}", "~");
+    for c in ['{', '}', '$', '&', '#', '_', '%'] {
+        out = out.replace(&format!("\\{c}"), &c.to_string());
+    }
+    out.replace("\\ ", " ").replace('~', " ").replace('\u{0}', "\\")
+}
+
+/// Whether a top-level unit of a formula is a relation, an operator or a separator (`=`, `+`, `\times`,
+/// `\to`, `\in`, `,`): text next to it is an operand of the formula, not a word around it.
+fn is_operator_unit(latex: &str) -> bool {
+    if let Some(name) = latex.strip_prefix('\\') {
+        return matches!(
+            name,
+            "times" | "cdot" | "div" | "pm" | "mp" | "le" | "leq" | "ge" | "geq" | "ne" | "neq" | "approx" | "equiv"
+                | "sim" | "simeq" | "cong" | "propto" | "to" | "rightarrow" | "leftarrow" | "Rightarrow" | "Leftarrow"
+                | "leftrightarrow" | "Leftrightarrow" | "iff" | "implies" | "gets" | "mapsto" | "in" | "notin" | "ni"
+                | "subset" | "subseteq" | "supset" | "supseteq" | "cup" | "cap" | "setminus" | "mid" | "colon"
+                | "coloneqq" | "doteq" | "ll" | "gg" | "perp" | "parallel" | "wedge" | "vee" | "land" | "lor"
+        );
+    }
+    latex.starts_with(['=', '<', '>', '+', '-', '*', '/', ':', ',', ';', '&', '|'])
+}
+
+/// A formula's leading and trailing `\text{..}` (with the spacing around them) moved out: (text
+/// before, the formula left, text after). A formula of text only is all text (the formula left
+/// empty). Kept in the formula: text between two pieces of math, text that is an operand (the formula
+/// left would start or end with a relation or operator: `\text{原式} = \int ..`, `.. \times
+/// \text{数量}`), text a script attaches to (`\text{a}^{2}`, `x^\text{a}`), and everything inside groups
+/// and environments.
+pub(crate) fn peel_text(latex: &str) -> (Option<String>, String, Option<String>) {
+    let units = top_level_units(latex);
+    let span = |u: &Unit| match *u {
+        Unit::Text(a, b, _) | Unit::Space(a, b) | Unit::Other(a, b) => (a, b),
+    };
+    let texts = |range: &[Unit]| {
+        let joined: Vec<String> = range
+            .iter()
+            .filter_map(|u| if let Unit::Text(_, _, t) = u { Some(unescape_text(t).trim().to_string()) } else { None })
+            .filter(|t| !t.is_empty())
+            .collect();
+        if joined.is_empty() { None } else { Some(joined.join(" ")) }
+    };
+    // leading: texts and spacing up to the first other unit, unless a script follows the last text
+    let mut first = units.iter().position(|u| matches!(u, Unit::Other(..))).unwrap_or(units.len());
+    if first < units.len() {
+        let (a, b) = span(&units[first]);
+        if latex[a..].starts_with(['^', '_', '\'']) || is_operator_unit(&latex[a..b]) {
+            first = 0;
+        }
+    }
+    let mut last = units.iter().rposition(|u| matches!(u, Unit::Other(..))).map_or(first, |p| p + 1).max(first);
+    if last < units.len() && last > first {
+        let (a, b) = span(&units[last - 1]);
+        if latex[..b].trim_end().ends_with(['^', '_']) || is_operator_unit(&latex[a..b]) {
+            last = units.len();
+        }
+    }
+    let before = texts(&units[..first]);
+    let after = texts(&units[last..]);
+    if before.is_none() && after.is_none() {
+        return (None, latex.trim().to_string(), None);
+    }
+    let core = if first < last { latex[span(&units[first]).0..span(&units[last - 1]).1].trim().to_string() } else { String::new() };
+    (before, core, after)
 }
 
 /// Escapes text for `\text{...}`: `\ { } $ & # ^ _ % ~` become `\textbackslash{}`, `\{`, `\}`,
@@ -313,6 +622,53 @@ mod tests {
     }
 
     #[test]
+    fn text_leaves_formulas() {
+        let some = |s: &str| Some(s.to_string());
+        assert_eq!(peel_text(r"\text{价} x"), (some("价"), "x".into(), None));
+        assert_eq!(peel_text(r"\text{例3 解方程} \quad x ^ { 2 } - 5 x = 0"), (some("例3 解方程"), "x ^ { 2 } - 5 x = 0".into(), None));
+        assert_eq!(peel_text(r"x = 1 \text{，}"), (None, "x = 1".into(), some("，")));
+        assert_eq!(peel_text(r"\text{only 5\% text}"), (some("only 5% text"), String::new(), None));
+        assert_eq!(peel_text(r"\text{a} \text{b} x"), (some("a b"), "x".into(), None));
+        // kept: text between math, text with a script, inside groups and environments
+        assert_eq!(peel_text(r"\text{面积} S = \pi r ^ { 2 }"), (some("面积"), r"S = \pi r ^ { 2 }".into(), None));
+        // text that is an operand stays (the formula left would start or end with a relation or operator)
+        for kept in [r"\text{原式} = \int _ { 0 } ^ { 1 } x \, d x", r"\text{总价} = \text{单价} \times \text{数量}", r"\text{a} \in B", r"x \to \text{b}"] {
+            assert_eq!(peel_text(kept), (None, kept.to_string(), None), "{kept}");
+        }
+        for kept in [r"a \text{ and } b", r"\text{a} ^ { 2 }", r"x ^ \text{a}", r"{ \text{a} } x", r"\begin{aligned} \text{a} &= b \end{aligned}", r"x = y"] {
+            assert_eq!(peel_text(kept), (None, kept.to_string(), None), "{kept}");
+        }
+    }
+
+    #[test]
+    fn rows_have_the_kind_the_latex_has() {
+        let blocks = vec![
+            block("text", 10.0, 10.0, 200.0, 40.0, "The energy is"),
+            block("embedding", 210.0, 10.0, 300.0, 40.0, "E = h \\nu"),
+            block("text", 305.0, 10.0, 400.0, 40.0, ". where"),
+            block("isolated", 300.0, 100.0, 700.0, 160.0, "\\text{例3 解方程} x ^ { 2 } = 0"),
+            block("text", 10.0, 200.0, 100.0, 230.0, "总"),
+            block("embedding", 110.0, 200.0, 200.0, 230.0, "\\text{价} x ="),
+            block("text", 210.0, 200.0, 300.0, 230.0, "单价"),
+        ];
+        let blocks = layout::annotate_blocks(&blocks, Some((1000, 600)));
+        let rows: Vec<(String, bool)> = page_lines(&blocks).into_iter().map(|l| (l.latex, l.display)).collect();
+        assert_eq!(
+            rows,
+            vec![
+                (r"\text{The energy is }E = h \nu\text{. where}".to_string(), false),
+                (r"\text{例3 解方程}".to_string(), false),
+                (r"x ^ { 2 } = 0".to_string(), true),
+                (r"\text{总价}x =\text{单价}".to_string(), false),
+            ]
+        );
+        assert_eq!(
+            page_markdown(&blocks),
+            "The energy is $E = h \\nu$ . where\n\n例3 解方程$$\nx ^ { 2 } = 0\n$$\n\n总价 $x =$ 单价"
+        );
+    }
+
+    #[test]
     fn cjk_text_gets_no_spaces() {
         let blocks = vec![
             block("text", 10.0, 10.0, 200.0, 40.0, "由方程"),
@@ -361,6 +717,8 @@ mod tests {
         for name in names {
             let (_, blocks) = load_golden(name).unwrap_or_else(|| panic!("tests/data/golden-mixed/{name}.json"));
             let text = layout::merge_blocks_text(&blocks);
+            // these pages have no text at a formula's edge: the cleaned Markdown is the merged text
+            assert_eq!(page_markdown(&blocks), text, "{name}: cleaned markdown");
             let rows = formula_rows(&blocks);
             // A `$$` block (with whatever shares its line) is one line; the other lines one each.
             let mut expected = 0;

@@ -218,6 +218,18 @@ export function decodeOcrRecognitionResult(value: unknown): OcrRecognitionResult
   } else {
     delete result.markdown;
   }
+  if (result.lines !== undefined && result.lines !== null) {
+    if (!Array.isArray(result.lines)) invalid("ocrRecognitionResult.lines", "an array of rows");
+    result.lines.forEach((entry, index) => {
+      const line = record(entry, `ocrRecognitionResult.lines[${index}]`);
+      stringValue(line.latex, `ocrRecognitionResult.lines[${index}].latex`);
+      if (line.mode !== "inline" && line.mode !== "display") {
+        invalid(`ocrRecognitionResult.lines[${index}].mode`, '"inline" or "display"');
+      }
+    });
+  } else {
+    delete result.lines;
+  }
   if (result.blocks !== undefined && result.blocks !== null) {
     if (!Array.isArray(result.blocks)) invalid("ocrRecognitionResult.blocks", "an array");
   } else {

@@ -147,6 +147,12 @@ import { editingModelOf, placeCaretAtPoint, visualTexEditingCore } from "./visua
 import { rowIndexAt, stopAtPoint, topLevelStop } from "./rowPointer";
 import type { SelectionDragHost } from "../../../visualtex-core/src/index.ts";
 
+/** A row to insert with its kind (OCR's rows). */
+export interface FormulaRowInput {
+  latex: string;
+  mode: FormulaLineMode;
+}
+
 export interface MathEditorInsertionTarget {
   lineId: string;
   ranges: Array<[number, number]>;
@@ -297,6 +303,14 @@ export interface MathEditorHandle {
     source?: FormulaEditSource,
   ) => boolean;
   appendLatex: (latex: string, source?: FormulaEditSource) => void;
+  /** OCR rows with their kind at a captured place: a row the insertion fills alone takes the row's kind (a
+   *  multi-line formula is always a display row); a row that keeps text of its own keeps its kind. Absent in
+   *  document mode. */
+  insertRowsAt?: (target: MathEditorInsertionTarget, rows: readonly FormulaRowInput[], source?: FormulaEditSource) => boolean;
+  /** insertRowsAt at the caret's place (the OCR window). */
+  insertRows?: (rows: readonly FormulaRowInput[], source?: FormulaEditSource) => boolean;
+  /** OCR rows with their kind appended as new rows (the OCR window). */
+  appendRows?: (rows: readonly FormulaRowInput[], source?: FormulaEditSource) => void;
   /** Document mode: a recognised page's Markdown (text with $…$ / $$…$$) at a captured place (null: the caret's),
    *  as pasted Markdown. Null: the place holds only a formula (an open formula), it takes the formula rows
    *  (insertLatexAt); false: nothing inserted. Absent in formula mode. */
@@ -5514,6 +5528,7 @@ export const MathEditor = forwardRef<MathEditorHandle, Props>(
       target: MathEditorInsertionTarget,
       values: readonly string[],
       source: FormulaEditSource,
+      modes?: readonly FormulaLineMode[],
     ): boolean => {
       if (interactionReadOnly || values.length < 2) return false;
       const field = fieldRefs.current.get(target.lineId);
@@ -5547,11 +5562,15 @@ export const MathEditor = forwardRef<MathEditorHandle, Props>(
       field.visualTexInsertDocumentEdges(prefix, "");
       const firstLatex = normalizeFieldLatex(field);
       const template = before.lines[start.lineIndex];
+      // with the rows' kinds (OCR): the first and the last row take theirs unless they keep text of their own
+      const modeAt = (index: number, kept: string) => (modes && !kept.trim() ? modes[index] : template.mode);
       const inserted = [
-        { ...template, id: target.lineId, latex: firstLatex },
+        { ...template, id: target.lineId, latex: firstLatex, mode: modeAt(0, prefix) },
         ...values.slice(1).map((latex, index) => createFormulaLine(
           index === values.length - 2 ? lastLatex : normalizeChineseLatex(latex),
-          undefined, template.mode, template.displayStyle,
+          undefined,
+          !modes ? template.mode : index === values.length - 2 ? modeAt(values.length - 1, suffix) : modes[index + 1],
+          template.displayStyle,
         )),
       ];
       const lastLine = inserted[inserted.length - 1];
@@ -5637,8 +5656,42 @@ export const MathEditor = forwardRef<MathEditorHandle, Props>(
       target: MathEditorInsertionTarget,
       latex: string,
       source: FormulaEditSource = "ocr",
+    ): boolean => insertLatexValuesAt(target, normalizeInsertedFormulaLines(latex), source);
+
+    /** OCR rows with their kind (see MathEditorHandle.insertRowsAt). */
+    const insertRowsAt = (
+      target: MathEditorInsertionTarget,
+      rows: readonly FormulaRowInput[],
+      source: FormulaEditSource = "ocr",
     ): boolean => {
-      const values = normalizeInsertedFormulaLines(latex);
+      const typed = rows
+        .map((row) => {
+          const latex = normalizeChineseLatex(row.latex.replace(/\r\n?/g, "\n").trim());
+          const mode: FormulaLineMode = row.mode === "inline" && !isMultilineFormulaLatex(latex) ? "inline" : "display";
+          return { latex, mode };
+        })
+        .filter((row) => row.latex);
+      if (!typed.length) return false;
+      // one row: it takes its kind when the insertion fills the row alone
+      const field = fieldRefs.current.get(target.lineId);
+      let fillsRow = false;
+      if (typed.length === 1 && !target.documentSelection && field?.isConnected) {
+        const range = target.ranges[0] ?? [field.lastOffset, field.lastOffset];
+        const from = Math.min(range[0], range[1]);
+        const to = Math.max(range[0], range[1]);
+        fillsRow = !field.getValue(0, from, "latex").trim() && !field.getValue(to, field.lastOffset, "latex").trim();
+      }
+      const inserted = insertLatexValuesAt(target, typed.map((row) => row.latex), source, typed.map((row) => row.mode));
+      if (inserted && fillsRow) setFormulaLineMode(target.lineId, typed[0].mode);
+      return inserted;
+    };
+
+    const insertLatexValuesAt = (
+      target: MathEditorInsertionTarget,
+      values: readonly string[],
+      source: FormulaEditSource,
+      modes?: readonly FormulaLineMode[],
+    ): boolean => {
       if (!values.length) return false;
       // An insertion belongs to the captured target, even if other rows were selected while it ran (OCR).
       if (target.documentSelection) {
@@ -5648,7 +5701,7 @@ export const MathEditor = forwardRef<MathEditorHandle, Props>(
       }
       prepareOcrAlignmentFormat(values, source);
       if (values.length > 1) {
-        return insertMultipleLatexRowsAt(target, values, source);
+        return insertMultipleLatexRowsAt(target, values, source, modes);
       }
       const value = values[0];
       if (!linesRef.current.some((line) => line.id === target.lineId)) {
@@ -5697,11 +5750,33 @@ export const MathEditor = forwardRef<MathEditorHandle, Props>(
       latex: string,
       source: FormulaEditSource = "ocr",
     ) => {
-      const values = latex
-        .replace(/\r\n?/g, "\n")
-        .split("\n")
-        .map((line) => normalizeChineseLatex(line.trim()))
-        .filter(Boolean);
+      appendValues(
+        latex
+          .replace(/\r\n?/g, "\n")
+          .split("\n")
+          .map((line) => normalizeChineseLatex(line.trim()))
+          .filter(Boolean),
+        source,
+      );
+    };
+
+    /** OCR rows with their kind appended as new rows (a multi-line formula is always a display row). */
+    const appendRows = (rows: readonly FormulaRowInput[], source: FormulaEditSource = "ocr") => {
+      const typed = rows
+        .map((row) => ({ latex: normalizeChineseLatex(row.latex.replace(/\r\n?/g, "\n").trim()), mode: row.mode }))
+        .filter((row) => row.latex);
+      appendValues(
+        typed.map((row) => row.latex),
+        source,
+        typed.map((row): FormulaLineMode => (row.mode === "inline" && !isMultilineFormulaLatex(row.latex) ? "inline" : "display")),
+      );
+    };
+
+    const appendValues = (
+      values: readonly string[],
+      source: FormulaEditSource,
+      modes?: readonly FormulaLineMode[],
+    ) => {
       if (!values.length) return;
       prepareOcrAlignmentFormat(values, source);
 
@@ -5713,10 +5788,10 @@ export const MathEditor = forwardRef<MathEditorHandle, Props>(
       const nextLines = replacesOnlyBlankLine
         ? values.map((value, index) =>
             index === 0
-              ? { ...currentLines[0], latex: value }
-              : createFormulaLine(value),
+              ? { ...currentLines[0], latex: value, ...(modes ? { mode: modes[0] } : {}) }
+              : createFormulaLine(value, undefined, modes?.[index]),
           )
-        : [...currentLines, ...values.map((value) => createFormulaLine(value))];
+        : [...currentLines, ...values.map((value, index) => createFormulaLine(value, undefined, modes?.[index]))];
       const lastLine = nextLines[nextLines.length - 1];
       const afterSelection: MathSelectionSnapshot = {
         ranges: [[Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER]],
@@ -5755,6 +5830,18 @@ export const MathEditor = forwardRef<MathEditorHandle, Props>(
       insertLatex,
       insertLatexAt,
       appendLatex,
+      insertRowsAt,
+      insertRows: (rows, source = "ocr") => {
+        const target = resolveTargetField();
+        if (!target) return false;
+        const selection = captureSelection(target.field);
+        return insertRowsAt(
+          { lineId: target.lineId, ranges: selection.ranges, direction: selection.direction },
+          rows,
+          source,
+        );
+      },
+      appendRows,
       focus: (options = {}) => {
         const target = options.target ?? "active";
         const lineId =

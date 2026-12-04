@@ -46,6 +46,7 @@ import {
   type PaddleOcrApiModel,
   type SimpleTexApiModel,
   type OcrRecognitionProgress,
+  type OcrLineResult,
   type OcrRecognitionResult,
   type OcrRuntimeStatus,
   fileToOcrRequest,
@@ -57,6 +58,7 @@ import {
   listenOcrRecognitionProgress,
   normalizeOcrFormulaLines,
   normalizeOcrFormulaText,
+  ocrResultLines,
   ocrResultMarkdown,
   recognizeFormulaImage,
   removeOcrModel,
@@ -72,6 +74,9 @@ export interface OcrDialogProps {
   onClose: () => void;
   onInsert: (latex: string) => void;
   onAppend: (latex: string) => void;
+  /** Formula mode: a local result's rows with their kind, when the shown rows were not edited. */
+  onInsertRows?: (rows: OcrLineResult[]) => void;
+  onAppendRows?: (rows: OcrLineResult[]) => void;
   /** Document mode: a local result goes in as its Markdown (text and formulas). False: the place takes formulas only
    *  (an open formula), and the result's formula rows go in through onInsert. */
   onInsertMarkdown?: (markdown: string) => boolean;
@@ -182,6 +187,8 @@ export function OcrDialog({
   onClose,
   onInsert,
   onAppend,
+  onInsertRows,
+  onAppendRows,
   onInsertMarkdown,
   readsPage,
   onNotify,
@@ -840,6 +847,12 @@ export function OcrDialog({
   // the text as it goes out: Markdown as edited, formula rows normalised
   const resultValue = () => (markdownResult ? latex.trim() : normalizeResultLatex(latex));
 
+  /** The result's rows with their kind while the shown formula rows are as recognised (edited rows go in as text). */
+  const untouchedResultLines = (value: string) =>
+    result && value === normalizeResultLatex(normalizeOcrFormulaLines(result.formulas).join("\n"))
+      ? ocrResultLines(result)
+      : null;
+
   const handleCopy = async () => {
     const value = resultValue();
     if (!value) return;
@@ -868,7 +881,9 @@ export function OcrDialog({
       if (!insertMarkdownResult(value)) return;
       onNotify(isEn ? "OCR result inserted" : "OCR 结果已插入");
     } else {
-      onInsert(value);
+      const rows = untouchedResultLines(value);
+      if (rows && onInsertRows) onInsertRows(rows);
+      else onInsert(value);
       onNotify(isEn ? "OCR formula inserted at the cursor" : "OCR 公式已插入当前光标");
     }
     onClose();
@@ -877,7 +892,9 @@ export function OcrDialog({
   const handleAppend = () => {
     const value = resultValue();
     if (!value) return;
-    onAppend(value);
+    const rows = markdownResult ? null : untouchedResultLines(value);
+    if (rows && onAppendRows) onAppendRows(rows);
+    else onAppend(value);
     onNotify(isEn ? "OCR formula appended as a new line" : "OCR 公式已追加为新公式行");
     onClose();
   };

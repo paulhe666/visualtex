@@ -57,6 +57,14 @@ pub(crate) struct OcrFormulaResult {
     pub(crate) latex: String,
 }
 
+/// One row of a local result with its kind, as its LaTeX decides it: `"display"` (a display formula) or
+/// `"inline"` (a line of text with its inline formulas, the text as `\text{..}`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct OcrLineResult {
+    pub(crate) latex: String,
+    pub(crate) mode: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct OcrRecognitionResult {
@@ -70,6 +78,9 @@ pub(crate) struct OcrRecognitionResult {
     /// Local results: the page as Markdown (what document mode inserts); online results: none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) markdown: Option<String>,
+    /// Local results: the rows with their kind (formula mode, background OCR); online results: none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) lines: Option<Vec<OcrLineResult>>,
     /// Local results: the engine's layout blocks; online results: none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) blocks: Option<Vec<Value>>,
@@ -93,6 +104,7 @@ impl OcrRecognitionResult {
             processed_height,
             formulas: formulas.into_iter().map(|latex| OcrFormulaResult { latex }).collect(),
             markdown: None,
+            lines: None,
             blocks: None,
         }
     }
@@ -106,6 +118,122 @@ impl OcrRecognitionResult {
             .collect::<Vec<_>>()
             .join("\n")
     }
+}
+
+/// Background OCR's copy of a local result's rows: an inline row as its text with the math wrapped
+/// inline (`\(..\)` for `inline-paren`, `$$..$$` for `inline-text-double-dollar`, else `$..$`), each run of
+/// display rows in the copy format by `display` (the backend's formatter). The raw format, and rows
+/// without an inline one, are all `display`'s.
+pub(crate) fn format_ocr_lines_for_copy(
+    lines: &[OcrLineResult],
+    format: &str,
+    display: impl Fn(&[String], &str) -> String,
+) -> String {
+    let rows: Vec<(String, bool)> = lines
+        .iter()
+        .map(|line| (line.latex.trim().to_string(), line.mode != "inline"))
+        .filter(|(latex, _)| !latex.is_empty())
+        .collect();
+    if format == "raw" || rows.iter().all(|(_, is_display)| *is_display) {
+        let all: Vec<String> = rows.into_iter().map(|(latex, _)| latex).collect();
+        return display(&all, format);
+    }
+    let (open, close) = match format {
+        "inline-paren" => ("\\(", "\\)"),
+        "inline-text-double-dollar" => ("$$", "$$"),
+        _ => ("$", "$"),
+    };
+    let mut blocks: Vec<(String, bool)> = Vec::new();
+    let mut group: Vec<String> = Vec::new();
+    for (latex, is_display) in rows {
+        if is_display {
+            group.push(latex);
+            continue;
+        }
+        if !group.is_empty() {
+            blocks.push((display(&group, format), true));
+            group.clear();
+        }
+        blocks.push((text_with_inline_math(&latex, open, close), false));
+    }
+    if !group.is_empty() {
+        blocks.push((display(&group, format), true));
+    }
+    let mut out = String::new();
+    for (i, (text, is_display)) in blocks.iter().enumerate() {
+        if i > 0 {
+            // consecutive text lines stay one paragraph; a display block is a paragraph of its own
+            out.push_str(if *is_display || blocks[i - 1].1 { "\n\n" } else { "\n" });
+        }
+        out.push_str(text);
+    }
+    out
+}
+
+/// An inline row (`\text{..}` around math) as text: the top-level `\text{..}` runs as their text (still
+/// LaTeX), the math between them wrapped in `open`..`close`.
+fn text_with_inline_math(latex: &str, open: &str, close: &str) -> String {
+    let s = latex.as_bytes();
+    let mut out = String::new();
+    let flush = |out: &mut String, math: &str| {
+        let math = math.trim();
+        if !math.is_empty() {
+            out.push_str(open);
+            out.push_str(math);
+            out.push_str(close);
+        }
+    };
+    let (mut depth, mut environments, mut math_start, mut i) = (0usize, 0usize, 0usize, 0usize);
+    while i < s.len() {
+        match s[i] {
+            b'\\' => {
+                let rest = &latex[i..];
+                if depth == 0 && environments == 0 && rest.starts_with("\\text{") {
+                    if let Some(end) = brace_group_end(s, i + 5) {
+                        flush(&mut out, &latex[math_start..i]);
+                        out.push_str(&latex[i + 6..end - 1]);
+                        i = end;
+                        math_start = end;
+                        continue;
+                    }
+                }
+                if rest.starts_with("\\begin{") {
+                    environments += 1;
+                } else if rest.starts_with("\\end{") {
+                    environments = environments.saturating_sub(1);
+                }
+                i += 2;
+                continue;
+            }
+            b'{' => depth += 1,
+            b'}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        i += 1;
+    }
+    flush(&mut out, &latex[math_start..]);
+    out
+}
+
+/// The end (exclusive) of the brace group opening at `open`, escapes skipped.
+fn brace_group_end(s: &[u8], open: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut i = open;
+    while i < s.len() {
+        match s[i] {
+            b'\\' => i += 1,
+            b'{' => depth += 1,
+            b'}' => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some(i + 1);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
 }
 
 impl OcrEventBus {
@@ -202,6 +330,29 @@ mod common_tests {
         assert!(value.get("backgroundInverted").is_none());
         assert_eq!(value["formulas"][0]["latex"], "x=1");
         assert_eq!(result.latex_lines(), "x=1\ny");
+    }
+
+    #[test]
+    fn background_ocr_copies_text_outside_the_math() {
+        let line = |latex: &str, mode: &str| OcrLineResult { latex: latex.into(), mode: mode.into() };
+        let display = |rows: &[String], format: &str| {
+            rows.iter().map(|row| format!("[{format}:{row}]")).collect::<Vec<_>>().join("\n")
+        };
+        let lines = vec![
+            line(r"\text{Speed }v=t\text{, where}", "inline"),
+            line(r"\text{and } {}^{h} \text{ is }\begin{cases} a & \text{if } b \end{cases}", "inline"),
+            line("x=1", "display"),
+            line("y=2", "display"),
+            line(r"\text{then}", "inline"),
+        ];
+        assert_eq!(
+            format_ocr_lines_for_copy(&lines, "mixed-inline-display", display),
+            "Speed $v=t$, where\nand ${}^{h}$ is $\\begin{cases} a & \\text{if } b \\end{cases}$\n\n[mixed-inline-display:x=1]\n[mixed-inline-display:y=2]\n\nthen"
+        );
+        assert_eq!(format_ocr_lines_for_copy(&lines[..1], "inline-paren", display), "Speed \\(v=t\\), where");
+        // raw, and rows without an inline one: all the backend's format
+        assert_eq!(format_ocr_lines_for_copy(&lines[..1], "raw", display), r"[raw:\text{Speed }v=t\text{, where}]");
+        assert_eq!(format_ocr_lines_for_copy(&lines[2..4], "align", display), "[align:x=1]\n[align:y=2]");
     }
 
     #[test]

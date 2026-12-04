@@ -24,7 +24,7 @@ use std::fmt;
 
 pub use legacy::{macos_legacy_candidates, read_legacy_storage_config, remove_legacy_ocr_data, windows_legacy_candidates, RemovedPath};
 pub use local::{device_label, LocalOcr, LocalOcrOptions, OcrMode, OcrStatus};
-pub use output::{formula_rows, strip_equation_numbers, OcrBlock, OcrOutput};
+pub use output::{formula_rows, strip_equation_numbers, OcrBlock, OcrLine, OcrOutput};
 pub use pack::{
     install_pack, remove, verify, PackFile, PackInfo, PackManifest, PackModel, PackStatus, PACK_FILE_NAME, PACK_INSTALL_DIR, PACK_SHA256, PACK_SIZE,
     PACK_URL,
