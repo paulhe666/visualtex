@@ -94,7 +94,9 @@ import {
   formatOcrError,
   getOcrProviderConfiguration,
   isOcrAvailable,
+  getOcrKeepEquationNumbers,
   isTauriEnvironment,
+  setOcrKeepEquationNumbers,
   listenOcrRecognitionProgress,
   normalizeOcrFormulaLines,
   ocrProviderDisplayLabel,
@@ -209,6 +211,12 @@ function App() {
     () => readLocalStorage(SILENT_OCR_STORAGE_KEY) === "true",
   );
   const [silentOcrShortcut, setSilentOcrShortcut] = useState(SILENT_OCR_SHORTCUT);
+  // 保留编号 (the backend's setting, read once at start)
+  const [keepEquationNumbers, setKeepEquationNumbers] = useState(true);
+  useEffect(() => {
+    if (!isTauriEnvironment()) return;
+    getOcrKeepEquationNumbers().then(setKeepEquationNumbers, () => undefined);
+  }, []);
   const [quickOcrCaptureMode, setQuickOcrCaptureMode] = useState<QuickOcrCaptureMode>(() => {
     const stored = readLocalStorage(QUICK_OCR_CAPTURE_MODE_STORAGE_KEY);
     return normalizeQuickOcrCaptureMode(stored) ?? QUICK_OCR_CAPTURE_MODES[0].id;
@@ -801,6 +809,15 @@ function App() {
     setToast(
       (QUICK_OCR_CAPTURE_MODES.find((item) => item.id === mode) ?? QUICK_OCR_CAPTURE_MODES[0]).changed[isEn ? 1 : 0],
     );
+  };
+
+  const handleKeepEquationNumbersChange = async (keep: boolean) => {
+    try {
+      setKeepEquationNumbers(await setOcrKeepEquationNumbers(keep));
+      setToast(keep ? (isEn ? "Equation numbers kept" : "保留编号") : isEn ? "Equation numbers removed" : "不保留编号");
+    } catch (error) {
+      setToast(formatOcrError(error, isEn ? "Unable to save the setting" : "无法保存设置"));
+    }
   };
 
   const handleSilentOcrEnabledChange = (enabled: boolean) => {
@@ -1940,6 +1957,8 @@ function App() {
         silentOcrEnabled={silentOcrEnabled}
         silentOcrShortcut={silentOcrShortcut}
         onSilentOcrEnabledChange={handleSilentOcrEnabledChange}
+        keepEquationNumbers={keepEquationNumbers}
+        onKeepEquationNumbersChange={isTauriEnvironment() ? (keep) => void handleKeepEquationNumbersChange(keep) : undefined}
         ocrOverlay={
           inlineOcr ? (
             <div

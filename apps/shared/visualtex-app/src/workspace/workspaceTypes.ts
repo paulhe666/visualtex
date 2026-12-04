@@ -77,5 +77,8 @@ export interface EditorWorkspaceProps {
   silentOcrEnabled?: boolean;
   silentOcrShortcut?: string;
   onSilentOcrEnabledChange?: (enabled: boolean) => void;
+  /** 保留编号: OCR results keep their equation numbers (\\tag). */
+  keepEquationNumbers?: boolean;
+  onKeepEquationNumbersChange?: (keep: boolean) => void;
   ocrOverlay?: ReactNode;
 }

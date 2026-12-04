@@ -444,6 +444,8 @@ pub fn run() {
             document_library::document_library_set_migration,
             document_library::document_pending_files,
             ocr::get_ocr_runtime_status,
+            ocr::get_ocr_keep_equation_numbers,
+            ocr::set_ocr_keep_equation_numbers,
             ocr::get_ocr_provider_configuration,
             ocr::save_ocr_provider_configuration,
             ocr::recognize_formula_image,

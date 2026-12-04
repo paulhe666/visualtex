@@ -11,6 +11,10 @@
 //!   rows, background OCR): a display formula is a display row; a line's text with its inline formulas is
 //!   an inline row (text as `\text{...}`, how the editor stores an inline row); text before or after a
 //!   display formula is an inline row of its own.
+//!
+//! `\tag` stays on display formulas only: a number the model wrote into an inline formula becomes the
+//! text `(n)` after it. With the equation-number switch off the backend removes every `\tag`
+//! ([`remove_equation_tags`]).
 //! - `formulas`: one LaTeX row per line of the merged text (uncleaned) (formula editor, Anywhere, Office
 //!   equations, silent OCR copy, MCP). The lines come from [`layout::merged_text_lines`], the
 //!   same grouping `merge_blocks_text` writes, so rows and Markdown lines correspond; the Markdown
@@ -276,8 +280,14 @@ fn line_parts(line: &[&Block]) -> Vec<Part> {
                 join_text(&mut parts, &t);
             }
             glue = moved && core.is_empty();
+            // \tag only on a display formula: an inline formula's number is the text after it
+            let (core, number) = if display { (core, None) } else { take_tag(&core) };
             if !core.is_empty() {
                 parts.push(if display { Part::Display(core) } else { Part::Inline(core) });
+            }
+            if let Some(n) = number {
+                parts.push(Part::Text(format!("({n})")));
+                glue = false;
             }
             if let Some(t) = after {
                 parts.push(Part::Text(t));
@@ -445,6 +455,57 @@ fn top_level_units(latex: &str) -> Vec<Unit<'_>> {
         }
     }
     units
+}
+
+/// The LaTeX with every `\tag{..}` and `\tag*{..}` removed, with the spacing before each (the
+/// equation-number switch off).
+pub fn remove_equation_tags(latex: &str) -> String {
+    let s = latex.as_bytes();
+    let mut out = String::with_capacity(latex.len());
+    let (mut copied, mut from) = (0usize, 0usize);
+    while let Some(found) = latex[from..].find("\\tag") {
+        let start = from + found;
+        let mut i = start + 4;
+        if latex[i..].starts_with('*') {
+            i += 1;
+        }
+        if latex[start + 4..].starts_with(|c: char| c.is_ascii_alphabetic()) {
+            from = start + 4;
+            continue;
+        }
+        while i < s.len() && s[i] == b' ' {
+            i += 1;
+        }
+        match (s.get(i), group_end(s, i)) {
+            (Some(b'{'), Some(end)) => {
+                out.push_str(latex[copied..start].trim_end());
+                copied = end;
+                from = end;
+            }
+            _ => from = start + 4,
+        }
+    }
+    out.push_str(&latex[copied..]);
+    out
+}
+
+/// An inline formula without its `\tag{..}`, and the number it held (its parentheses dropped).
+fn take_tag(latex: &str) -> (String, Option<String>) {
+    let Some(start) = latex.find("\\tag") else { return (latex.to_string(), None) };
+    let s = latex.as_bytes();
+    let mut i = start + 4;
+    if latex[i..].starts_with('*') {
+        i += 1;
+    }
+    while i < s.len() && s[i] == b' ' {
+        i += 1;
+    }
+    let number = match (s.get(i), group_end(s, i)) {
+        (Some(b'{'), Some(end)) => latex[i + 1..end - 1].trim().trim_start_matches('(').trim_end_matches(')').trim().to_string(),
+        _ => return (latex.to_string(), None),
+    };
+    let rest = remove_equation_tags(latex).trim().to_string();
+    (rest, if number.is_empty() { None } else { Some(number) })
 }
 
 /// Text that has left a formula: `\text` escapes undone (`escape_text` in reverse), `~` a space.
@@ -638,6 +699,25 @@ mod tests {
         for kept in [r"a \text{ and } b", r"\text{a} ^ { 2 }", r"x ^ \text{a}", r"{ \text{a} } x", r"\begin{aligned} \text{a} &= b \end{aligned}", r"x = y"] {
             assert_eq!(peel_text(kept), (None, kept.to_string(), None), "{kept}");
         }
+    }
+
+    #[test]
+    fn equation_tags_go_and_stay_on_displays() {
+        assert_eq!(remove_equation_tags("E = m c ^ { 2 }\n\\tag{1.2}"), "E = m c ^ { 2 }");
+        assert_eq!(remove_equation_tags(r"a = b \tag* { 3 } \\ c = d \tag{4}"), r"a = b \\ c = d");
+        assert_eq!(remove_equation_tags(r"\tagline x"), r"\tagline x");
+        assert_eq!(take_tag(r"x = 1 \tag{(2)}"), ("x = 1".to_string(), Some("2".to_string())));
+        let blocks = vec![
+            block("text", 10.0, 10.0, 200.0, 40.0, "so"),
+            block("embedding", 210.0, 10.0, 300.0, 40.0, "x = 1 \\tag{2}"),
+            block("isolated", 300.0, 100.0, 700.0, 160.0, "E = m c ^ { 2 }\n\\tag{3}"),
+        ];
+        let blocks = layout::annotate_blocks(&blocks, Some((1000, 600)));
+        let rows: Vec<(String, bool)> = page_lines(&blocks).into_iter().map(|l| (l.latex, l.display)).collect();
+        assert_eq!(
+            rows,
+            vec![(r"\text{so }x = 1\text{ (2)}".to_string(), false), ("E = m c ^ { 2 }\n\\tag{3}".to_string(), true)]
+        );
     }
 
     #[test]

@@ -868,6 +868,8 @@ pub fn run() {
             ocr::get_ocr_provider_configuration,
             ocr::save_ocr_provider_configuration,
             ocr::get_ocr_runtime_status,
+            ocr::get_ocr_keep_equation_numbers,
+            ocr::set_ocr_keep_equation_numbers,
             ocr::recognize_formula_image,
             ocr::cancel_ocr_recognition,
             ocr::warmup_ocr_model,

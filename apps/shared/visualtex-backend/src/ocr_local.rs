@@ -39,18 +39,39 @@ const STARTUP_WARMUP_DELAY: Duration = Duration::from_secs(15);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct OcrSettings {
-    #[serde(default = "default_use_gpu")]
+    #[serde(default = "default_true")]
     pub(crate) use_gpu: bool,
+    /// The 识别 menu's 保留编号: results keep their equation numbers (`\tag`); off, every result loses them.
+    #[serde(default = "default_true")]
+    pub(crate) keep_equation_numbers: bool,
 }
 
-fn default_use_gpu() -> bool {
+fn default_true() -> bool {
     true
 }
 
 impl Default for OcrSettings {
     fn default() -> Self {
-        Self { use_gpu: true }
+        Self { use_gpu: true, keep_equation_numbers: true }
     }
+}
+
+/// A result without equation numbers (the switch off): every `\tag` goes from its rows and Markdown.
+fn without_equation_numbers(mut result: OcrRecognitionResult) -> OcrRecognitionResult {
+    use visualtex_ocr::service::remove_equation_tags;
+    for formula in &mut result.formulas {
+        formula.latex = remove_equation_tags(&formula.latex);
+    }
+    if let Some(lines) = result.lines.as_mut() {
+        for line in lines.iter_mut() {
+            line.latex = remove_equation_tags(&line.latex);
+        }
+        lines.retain(|line| !line.latex.trim().is_empty());
+    }
+    if let Some(markdown) = result.markdown.as_mut() {
+        *markdown = remove_equation_tags(markdown);
+    }
+    result
 }
 
 /// The GPU the engine runs on when asked to.
@@ -505,7 +526,15 @@ impl OcrState {
             .map_err(|error| format!("OCR status task failed: {error}"))?
     }
 
+    /// One recognition (the local engine or the chosen online provider), its equation numbers removed when
+    /// the switch is off.
     pub(crate) async fn recognize(&self, app: AppHandle, request: OcrImageRequest) -> Result<OcrRecognitionResult, String> {
+        let keep_numbers = self.settings(&app).keep_equation_numbers;
+        let result = self.recognize_with_provider(app, request).await?;
+        Ok(if keep_numbers { result } else { without_equation_numbers(result) })
+    }
+
+    async fn recognize_with_provider(&self, app: AppHandle, request: OcrImageRequest) -> Result<OcrRecognitionResult, String> {
         let provider = self.providers.active_provider(&app)?;
         if provider == provider::LOCAL_PROVIDER {
             return self.recognize_local(app, request).await;
@@ -784,9 +813,23 @@ impl OcrState {
         self.runtime_status(app, false).await
     }
 
+    /// The equation-number switch: saved, applied to the next result.
+    pub(crate) fn set_keep_equation_numbers(&self, app: &AppHandle, keep: bool) -> Result<bool, String> {
+        let settings = OcrSettings { keep_equation_numbers: keep, ..self.settings(app) };
+        write_settings_file(&settings_path(app)?, &settings)?;
+        if let Ok(mut guard) = self.settings.lock() {
+            *guard = Some(settings);
+        }
+        Ok(keep)
+    }
+
+    pub(crate) fn keep_equation_numbers(&self, app: &AppHandle) -> bool {
+        self.settings(app).keep_equation_numbers
+    }
+
     /// The GPU switch: saved, applied before the next recognition (a warm engine is warmed again on the new device).
     pub(crate) async fn set_device(&self, app: AppHandle, use_gpu: bool) -> Result<OcrRuntimeStatus, String> {
-        let settings = OcrSettings { use_gpu };
+        let settings = OcrSettings { use_gpu, ..self.settings(&app) };
         write_settings_file(&settings_path(&app)?, &settings)?;
         if let Ok(mut guard) = self.settings.lock() {
             *guard = Some(settings);
@@ -917,6 +960,16 @@ pub(crate) async fn set_ocr_device(app: AppHandle, state: State<'_, OcrState>, u
     state.set_device(app, use_gpu).await
 }
 
+#[tauri::command]
+pub(crate) fn get_ocr_keep_equation_numbers(app: AppHandle, state: State<'_, OcrState>) -> bool {
+    state.keep_equation_numbers(&app)
+}
+
+#[tauri::command]
+pub(crate) fn set_ocr_keep_equation_numbers(app: AppHandle, state: State<'_, OcrState>, keep: bool) -> Result<bool, String> {
+    state.set_keep_equation_numbers(&app, keep)
+}
+
 #[cfg(test)]
 mod local_tests {
     use super::*;
@@ -925,12 +978,17 @@ mod local_tests {
     fn settings_default_to_the_gpu_and_round_trip() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("nested").join(OCR_SETTINGS_FILE);
-        assert_eq!(read_settings_file(&path), OcrSettings { use_gpu: true });
-        write_settings_file(&path, &OcrSettings { use_gpu: false }).unwrap();
-        assert_eq!(read_settings_file(&path), OcrSettings { use_gpu: false });
+        assert_eq!(read_settings_file(&path), OcrSettings::default());
+        let saved = OcrSettings { use_gpu: false, keep_equation_numbers: false };
+        write_settings_file(&path, &saved).unwrap();
+        assert_eq!(read_settings_file(&path), saved);
         assert_eq!(fs::read_to_string(&path).unwrap().contains("\"useGpu\": false"), true);
+        assert_eq!(fs::read_to_string(&path).unwrap().contains("\"keepEquationNumbers\": false"), true);
+        // older files (the GPU switch only) keep the numbers
+        fs::write(&path, br#"{"useGpu": false}"#).unwrap();
+        assert_eq!(read_settings_file(&path), OcrSettings { use_gpu: false, keep_equation_numbers: true });
         fs::write(&path, b"{}").unwrap();
-        assert_eq!(read_settings_file(&path), OcrSettings { use_gpu: true });
+        assert_eq!(read_settings_file(&path), OcrSettings::default());
         fs::write(&path, b"not json").unwrap();
         assert_eq!(read_settings_file(&path), OcrSettings::default());
     }
@@ -991,6 +1049,22 @@ mod local_tests {
         }
         assert_eq!(percent_of(5, 0), 0);
         assert_eq!(percent_of(15, 10), 100);
+    }
+
+    #[test]
+    fn the_switch_off_removes_every_equation_number() {
+        let mut result = OcrRecognitionResult::online("local", "m".into(), 1, 1, 1, vec!["E = m c^2 \\tag{1}".into()]);
+        result.markdown = Some("so\n\n$$\nE = m c^2\n\\tag{1}\n$$".into());
+        result.lines = Some(vec![
+            OcrLineResult { latex: "\\text{so}".into(), mode: "inline".into() },
+            OcrLineResult { latex: "E = m c^2\n\\tag{1}".into(), mode: "display".into() },
+            OcrLineResult { latex: "\\tag{2}".into(), mode: "display".into() },
+        ]);
+        let result = without_equation_numbers(result);
+        assert_eq!(result.formulas[0].latex, "E = m c^2");
+        assert_eq!(result.markdown.as_deref(), Some("so\n\n$$\nE = m c^2\n$$"));
+        let lines: Vec<&str> = result.lines.as_ref().unwrap().iter().map(|l| l.latex.as_str()).collect();
+        assert_eq!(lines, vec!["\\text{so}", "E = m c^2"]);
     }
 
     #[test]

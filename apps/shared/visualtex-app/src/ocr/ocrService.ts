@@ -855,6 +855,22 @@ export async function removeOcrModel(): Promise<OcrRuntimeStatus> {
   return runtimeStatusAfter(await invoke<unknown>("remove_ocr_model"));
 }
 
+/** The 识别 menu's 保留编号: whether results keep their equation numbers (\\tag); saved in the backend, which
+ *  applies it to every recognition (formula and document mode, background OCR, Office, Anywhere). */
+export async function getOcrKeepEquationNumbers(): Promise<boolean> {
+  requireDesktopOcrEnvironment();
+  const keep = await invoke<unknown>("get_ocr_keep_equation_numbers");
+  if (typeof keep !== "boolean") throw new Error("VisualTeX OCR returned an invalid equation-number setting");
+  return keep;
+}
+
+export async function setOcrKeepEquationNumbers(keep: boolean): Promise<boolean> {
+  requireDesktopOcrEnvironment();
+  const saved = await invoke<unknown>("set_ocr_keep_equation_numbers", { keep });
+  if (typeof saved !== "boolean") throw new Error("VisualTeX OCR returned an invalid equation-number setting");
+  return saved;
+}
+
 /** The GPU switch: the backend falls back to the CPU when the GPU cannot run the models (the status says why). */
 export async function setOcrDevice(useGpu: boolean): Promise<OcrRuntimeStatus> {
   requireDesktopOcrEnvironment();

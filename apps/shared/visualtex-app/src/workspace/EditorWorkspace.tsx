@@ -34,6 +34,7 @@ import {
   Plus,
   ScanText,
   X,
+  Hash,
 } from "lucide-react";
 import {
   MathEditor,
@@ -265,6 +266,8 @@ export function EditorWorkspace({
   silentOcrEnabled = false,
   silentOcrShortcut = SILENT_OCR_SHORTCUT,
   onSilentOcrEnabledChange,
+  keepEquationNumbers = true,
+  onKeepEquationNumbersChange,
   ocrOverlay,
 }: EditorWorkspaceProps) {
   const documentLibraryOpen = useDocumentLibraryStore((state) => state.open);
@@ -428,6 +431,16 @@ export function EditorWorkspace({
         shortcut: silentOcrShortcut,
         checked: silentOcrEnabled,
         onSelect: () => onSilentOcrEnabledChange(!silentOcrEnabled),
+      });
+    }
+    if (onKeepEquationNumbersChange) {
+      recognizeMenuItems.push({
+        kind: "check",
+        id: "numbers",
+        label: isEn ? "Keep equation numbers" : "保留编号",
+        icon: <Hash size={15} />,
+        checked: keepEquationNumbers,
+        onSelect: () => onKeepEquationNumbersChange(!keepEquationNumbers),
       });
     }
     if (onQuickOcr && onQuickOcrCaptureModeChange && QUICK_OCR_CAPTURE_MODES.length > 1) {
