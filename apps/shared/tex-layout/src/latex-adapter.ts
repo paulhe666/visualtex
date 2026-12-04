@@ -607,6 +607,11 @@ export interface RunTag {
 const runTag = (run: AtomLike[]): RunTag => ({ run });
 
 /** TeX's scanning of "<factor><dimen>" such as .6\dimen@ (tex.web 455). */
+/** amsmath's capital accents -> the accents whose LaTeX data they share for a single accent. */
+const AMS_CAPITAL_ACCENTS: Record<string, string> = Object.fromEntries(
+  ["Acute", "Grave", "Dot", "Ddot", "Tilde", "Bar", "Breve", "Check", "Hat", "Vec"].map((name) => [`\\${name}`, `\\${name.toLowerCase()}`]),
+);
+
 /** VisualTeX: amsmath's \tag / \tag* atom (kernel environments.ts). */
 function isTagAtom(a: AtomLike): boolean {
   return a.command === "\\tag" || a.command === "\\tag*";
@@ -1979,7 +1984,8 @@ export class LatexAdapter {
 
   // -------------------------------------------------------------- accents --
   private accent(a: AtomLike, ctx: Ctx): Noad {
-    const cmd = a.command ?? "\\hat";
+    // amsmath's capital accents (\Hat ... \Vec, \mathaccentV) set a single accent as the small ones do
+    const cmd = AMS_CAPITAL_ACCENTS[a.command ?? ""] ?? a.command ?? "\\hat";
     const tpl = this.data.onearg[cmd];
     const acc = tpl?.mathlist?.length === 1 && tpl.mathlist[0].type === "accent" ? tpl.mathlist[0] : null;
     if (!acc) {

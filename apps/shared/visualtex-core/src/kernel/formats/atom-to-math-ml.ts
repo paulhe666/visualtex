@@ -749,6 +749,17 @@ function atomToMathML(atom: Atom, options: MathMLOptions): string {
     '\\breve': '&#x02d8;',
     '\\check': '&#x02c7;',
     '\\hat': '&#x005e;',
+    // VisualTeX: amsmath's capital accents, the same marks
+    '\\Vec': '&#x20d7;',
+    '\\Acute': '&#x00b4;',
+    '\\Grave': '&#x0060;',
+    '\\Dot': '&#x02d9;',
+    '\\Ddot': '&#x00a8;',
+    '\\Tilde': '&#x007e;',
+    '\\Bar': '&#x00af;',
+    '\\Breve': '&#x02d8;',
+    '\\Check': '&#x02c7;',
+    '\\Hat': '&#x005e;',
   };
   switch (atom.type) {
     case 'first':

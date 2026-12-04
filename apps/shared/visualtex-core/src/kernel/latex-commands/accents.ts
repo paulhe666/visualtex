@@ -50,6 +50,18 @@ const ACCENTS: Record<string, number> = {
   check: 0x02c7,
   hat: 0x005e,
   vec: 0x20d7,
+  // VisualTeX: amsmath's capital accents (\Hat ... \Vec: \mathaccentV, the same accent; amsmath only
+  // places a doubled accent differently). Written back as typed (OCR reads \Vec as well as \vec).
+  Acute: 0x02ca,
+  Grave: 0x02cb,
+  Dot: 0x02d9,
+  Ddot: 0x00a8,
+  Tilde: 0x007e,
+  Bar: 0x02c9,
+  Breve: 0x02d8,
+  Check: 0x02c7,
+  Hat: 0x005e,
+  Vec: 0x20d7,
 };
 
 defineFunction(Object.keys(ACCENTS), '{body:auto}', {

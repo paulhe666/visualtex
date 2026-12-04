@@ -181,6 +181,8 @@ const accentCommands = [
   ["ddot", String.raw`\ddot{a}`],
   ["tilde", String.raw`\tilde{a}`],
   ["widetilde", String.raw`\widetilde{abc}`],
+  // amsmath's capital accents (OCR writes \Vec as well as \vec)
+  ...["Acute", "Grave", "Dot", "Ddot", "Tilde", "Bar", "Breve", "Check", "Hat", "Vec"].map((name) => [name, `\\${name}{u}`]),
 ];
 
 for (const [name, latex] of accentCommands) {
