@@ -58,6 +58,7 @@ const localStatus = {
   modelPath: "/data/ocr-models/mathcraft-int8",
   modelProblems: [],
   device: "gpu",
+  gpuAvailable: true,
   gpuRequested: true,
   gpuName: "Test GPU",
   gpuFallbackReason: null,
