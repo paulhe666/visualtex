@@ -79,6 +79,7 @@ const runtime = {
   modelPath: "/data/ocr-models/mathcraft-int8",
   modelProblems: [],
   device: "cpu",
+  gpuAvailable: true,
   gpuRequested: true,
   gpuName: null,
   gpuFallbackReason: "DirectML session could not be created",
