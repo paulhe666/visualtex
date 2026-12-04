@@ -257,4 +257,16 @@ assert.ok(mathEditor.includes("field.menuItems = []"));
 // The symbol designer's sizing is its own package's (custom-symbol-designer/src/ui/designer.css), the same in
 // both apps.
 
+// Every OCR command the app registers may be called by its windows: Tauri's ACL refuses a command that no
+// permission lists ("Command ... not allowed by ACL"), which only shows when the UI calls it.
+{
+  const libRs = await source("src-tauri/src/lib.rs");
+  const ocrPermissions = await source("src-tauri/permissions/ocr-desktop.toml");
+  const registered = [...libRs.matchAll(/^\s*ocr::([a-z_]+),$/gm)].map((match) => match[1]);
+  assert.ok(registered.length > 5, "the OCR commands registered in lib.rs");
+  for (const command of registered) {
+    assert.ok(ocrPermissions.includes(`"${command}"`), `${command} is registered but missing from permissions/ocr-desktop.toml`);
+  }
+}
+
 console.log("Windows OCR/editor macOS-parity regression passed");
