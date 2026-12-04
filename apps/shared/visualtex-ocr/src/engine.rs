@@ -1,13 +1,10 @@
-//! The engine: the two recognition profiles of upstream's `MathCraftRuntime` (spec 8.1, 8.2 and
-//! 9.2) on top of the stage modules, with lazily created, cached models.
+//! The engine: upstream's `MathCraftRuntime` mixed recognition (spec 8.2 and 9.2), VisualTeX's one
+//! reading for every capture, on top of the stage modules, with lazily created, cached models.
 //!
-//! - [`Engine::recognize_formula`]: `load_image_rgb`, then section 7.5's
-//!   `_recognize_formula_rgb` (polarity, line splitting, batched recognition, repair and the
-//!   whole-image fallback). No layout step, no `$` wrapping.
 //! - [`Engine::recognize_mixed`]: polarity-normalised page, formula detection + informative
 //!   filter, the formula-dominant shortcut, per-box formula recognition in one batch, text OCR on
 //!   the formula-masked page (detection on the unmasked page, segments split around formulas),
-//!   whole-page fallback, conflict resolution, `annotate_blocks`, `merge_blocks_text`.
+//!   whole-page fallback, conflict resolution, `annotate_blocks`, the page as Markdown (`page`).
 //! - [`Engine::recognize_mixed_with`]: the same with a [`Stage`] callback before each pipeline
 //!   stage (progress and cancellation; it never changes the result).
 //! - [`Engine::warmup`]: upstream's warm-up (verify the model files, create the sessions, no
@@ -29,7 +26,6 @@
 //! The engine is synchronous and needs `&mut self` (ONNX Runtime sessions run through `&mut`);
 //! wrap it in a `Mutex` to share it. One engine per process is enough: ort keeps one environment.
 
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -40,7 +36,7 @@ use crate::formula_det::FormulaDetector;
 use crate::formula_rec::{FormulaDevices, FormulaRecognizer, FORMULA_MAX_NEW_TOKENS};
 use crate::image_io;
 use crate::layout::{Block, Region};
-use crate::models::{self, Profile, FORMULA_DET_ID, FORMULA_REC_ID, TEXT_DET_ID, TEXT_REC_ID};
+use crate::models::{self, FORMULA_DET_ID, FORMULA_REC_ID, TEXT_DET_ID, TEXT_REC_ID};
 use crate::pipeline::{Models, Ocr};
 use crate::runtime::Device as SessionDevice;
 use crate::text_det::TextDetector;
@@ -130,22 +126,6 @@ impl ImageInput<'_> {
     }
 }
 
-/// Upstream `FormulaRecognitionResult`.
-#[derive(Clone, Debug, PartialEq)]
-pub struct FormulaResult {
-    pub text: String,
-    pub score: f64,
-    pub provider: String,
-    /// Width and height of the decoded image (not in upstream's JSON).
-    pub image_size: (u32, u32),
-}
-
-impl FormulaResult {
-    pub fn to_json(&self) -> Value {
-        json!({"text": self.text, "score": self.score, "provider": self.provider})
-    }
-}
-
 /// Upstream `MixedRecognitionResult`: the merged text, the recognised text segments (before
 /// conflict resolution), the annotated blocks in reading order.
 #[derive(Clone, Debug, PartialEq)]
@@ -202,8 +182,7 @@ impl Stage {
 /// What [`Engine::warmup`] did.
 #[derive(Clone, Debug)]
 pub struct WarmupReport {
-    pub profile: Profile,
-    /// The profile was already warm; nothing was checked or loaded.
+    /// The engine was already warm; nothing was checked or loaded.
     pub cached: bool,
     /// Time spent hashing the model files.
     pub verify: Duration,
@@ -215,12 +194,12 @@ pub struct WarmupReport {
 }
 
 /// The OCR engine. Create it with the models folder (`<root>/<model-id>/...`, upstream's cache
-/// layout) and call the `recognize_*` methods; each warms up its profile on first use.
+/// layout) and call [`Engine::recognize_mixed`]; it warms up on first use.
 pub struct Engine {
     root: PathBuf,
     options: EngineOptions,
     models: Models,
-    warm: HashSet<Profile>,
+    warm: bool,
 }
 
 impl Engine {
@@ -230,7 +209,7 @@ impl Engine {
             root: models_root.into(),
             options,
             models: Models::default(),
-            warm: HashSet::new(),
+            warm: false,
         }
     }
 
@@ -247,20 +226,20 @@ impl Engine {
         self.options.batch_size.unwrap_or(crate::formula_rec::BATCH_SIZE).max(1)
     }
 
-    /// Upstream `warmup(profile)`: on the first call per profile, hash-check the profile's model
+    /// Upstream `warmup(profile)` for the mixed profile: on the first call hash-check the model
     /// files (an error lists missing and corrupt files), then create the sessions that do not
     /// exist yet. Later calls return at once. GPU sessions get one dummy run each (see the module
     /// doc).
-    pub fn warmup(&mut self, profile: Profile) -> Result<WarmupReport> {
-        let mut report = WarmupReport { profile, cached: true, verify: Duration::ZERO, loaded: Vec::new(), load: Duration::ZERO, gpu_dummy: Duration::ZERO };
-        if self.warm.contains(&profile) {
+    pub fn warmup(&mut self) -> Result<WarmupReport> {
+        let mut report = WarmupReport { cached: true, verify: Duration::ZERO, loaded: Vec::new(), load: Duration::ZERO, gpu_dummy: Duration::ZERO };
+        if self.warm {
             return Ok(report);
         }
         report.cached = false;
         let t = Instant::now();
-        let check = models::verify_profile(&self.root, profile);
+        let check = models::verify_model_dir(&self.root);
         report.verify = t.elapsed();
-        if !check.ready(profile) {
+        if !check.ready() {
             let detail: Vec<String> = check
                 .models
                 .iter()
@@ -273,13 +252,13 @@ impl Engine {
                     }
                 })
                 .collect();
-            return Err(Error::Model(format!("{} models are not ready under {}: {}", profile.name(), self.root.display(), detail.join("; "))));
+            return Err(Error::Model(format!("models are not ready under {}: {}", self.root.display(), detail.join("; "))));
         }
 
         let t = Instant::now();
         let device = self.options.device;
         let batch = self.rec_batch_size();
-        for &id in profile.model_ids() {
+        for id in models::MODELS.iter().map(|m| m.id) {
             let dir = self.root.join(id);
             match id {
                 FORMULA_DET_ID if self.models.formula_det.is_none() => {
@@ -310,7 +289,7 @@ impl Engine {
             self.gpu_dummy_runs(&report.loaded)?;
             report.gpu_dummy = t.elapsed();
         }
-        self.warm.insert(profile);
+        self.warm = true;
         Ok(report)
     }
 
@@ -344,29 +323,6 @@ impl Engine {
         Ok(())
     }
 
-    /// Upstream `recognize_formula(image)` (spec 8.1).
-    pub fn recognize_formula(&mut self, image: ImageInput) -> Result<FormulaResult> {
-        self.recognize_formula_with(image, &|_| true)
-    }
-
-    /// [`Engine::recognize_formula`] with `stage` called before each step (`LoadModels` when the
-    /// models are not loaded yet, `Preprocess`, `RecognizeFormulas`); `false` stops the request
-    /// with [`Error::Cancelled`].
-    pub fn recognize_formula_with(&mut self, image: ImageInput, stage: &dyn Fn(Stage) -> bool) -> Result<FormulaResult> {
-        // one algorithm and one output for every capture (user 2026-11-30, 2026-12-02): formula mode
-        // returns the document reading as it is
-        let rgb = image.load_rgb()?;
-        let (h, w, _) = rgb.dim();
-        let mixed = self.recognize_mixed_with(ImageInput::Rgb(rgb.view()), stage)?;
-        let score = mixed.blocks.iter().map(|b| b.score).sum::<f64>() / mixed.blocks.len().max(1) as f64;
-        Ok(FormulaResult { text: mixed.text, score, provider: mixed.provider, image_size: (w as u32, h as u32) })
-    }
-
-    /// Whether the profile's models are checked and loaded (the next request skips `LoadModels`).
-    pub fn is_warm(&self, profile: Profile) -> bool {
-        self.warm.contains(&profile)
-    }
-
     /// Upstream `recognize_mixed(image)` (spec 8.2, without PDF text lines).
     pub fn recognize_mixed(&mut self, image: ImageInput) -> Result<MixedResult> {
         self.recognize_mixed_with(image, &|_| true)
@@ -377,10 +333,10 @@ impl Engine {
     /// observes: the result is the same as `recognize_mixed`'s.
     pub fn recognize_mixed_with(&mut self, image: ImageInput, stage: &dyn Fn(Stage) -> bool) -> Result<MixedResult> {
         let enter = |s: Stage| if stage(s) { Ok(()) } else { Err(Error::Cancelled) };
-        if !self.warm.contains(&Profile::Mixed) {
+        if !self.warm {
             enter(Stage::LoadModels)?;
         }
-        self.warmup(Profile::Mixed)?;
+        self.warmup()?;
         let provider = self.options.device.provider_name().to_string();
         enter(Stage::Preprocess)?;
         let rgb = image.load_rgb()?;

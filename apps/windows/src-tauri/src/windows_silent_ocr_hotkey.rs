@@ -688,7 +688,6 @@ async fn run_silent_ocr(app: AppHandle, configuration: SilentOcrConfiguration) -
                 bytes,
                 extension: "png".to_string(),
                 model: crate::ocr::local_ocr_model(),
-                mode: crate::ocr::OcrMode::Formula,
             },
         )
         .await?;

@@ -1,11 +1,8 @@
 //! Command-line front end for benchmarking the engine on Windows/macOS/Linux.
 //!
 //! ```text
-//! vtx-ocr [--profile formula|mixed] [--device cpu|dml[:N]|coreml] [--models DIR]
-//!         [--batch N] [--json] image...
+//! vtx-ocr [--device cpu|dml[:N]|coreml] [--models DIR] [--batch N] [--json] image...
 //! ```
-//!
-//! Both profiles run the same mixed reading; `formula` returns it as a formula result.
 //!
 //! Results go to stdout (text, or one JSON object per image with `--json`); timings go to stderr:
 //! model check + session creation (+ GPU dummy runs) for the warm-up, then the time per image.
@@ -16,10 +13,10 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use serde_json::json;
-use visualtex_ocr::models::{self, Profile};
+use visualtex_ocr::models;
 use visualtex_ocr::{Device, Engine, EngineOptions, Gpu, ImageInput};
 
-const USAGE: &str = "usage: vtx-ocr [--profile formula|mixed] [--device cpu|dml[:N]|coreml] [--models DIR] [--batch N] [--json] image...";
+const USAGE: &str = "usage: vtx-ocr [--device cpu|dml[:N]|coreml] [--models DIR] [--batch N] [--json] image...";
 
 fn main() -> ExitCode {
     match run() {
@@ -32,7 +29,6 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<ExitCode, String> {
-    let mut profile = Profile::Formula;
     let mut options = EngineOptions::default();
     let mut models_dir: Option<PathBuf> = None;
     let mut as_json = false;
@@ -42,13 +38,6 @@ fn run() -> Result<ExitCode, String> {
     while let Some(arg) = args.next() {
         let mut value = |name: &str| args.next().ok_or_else(|| format!("{name} needs a value\n{USAGE}"));
         match arg.as_str() {
-            "--profile" => {
-                profile = match value("--profile")?.as_str() {
-                    "formula" => Profile::Formula,
-                    "mixed" => Profile::Mixed,
-                    other => return Err(format!("unknown profile {other}")),
-                }
-            }
             "--device" => {
                 let v = value("--device")?;
                 options.device = match v.as_str() {
@@ -77,10 +66,9 @@ fn run() -> Result<ExitCode, String> {
 
     let mut engine = Engine::new(root, options);
     let t = Instant::now();
-    let report = engine.warmup(profile).map_err(|e| e.to_string())?;
+    let report = engine.warmup().map_err(|e| e.to_string())?;
     eprintln!(
-        "warmup {} on {}: {:.0} ms (verify {:.0} ms, sessions {:.0} ms, gpu dummy runs {:.0} ms), batch {}",
-        profile.name(),
+        "warmup on {}: {:.0} ms (verify {:.0} ms, sessions {:.0} ms, gpu dummy runs {:.0} ms), batch {}",
         engine.options().device.provider_name(),
         t.elapsed().as_secs_f64() * 1e3,
         report.verify.as_secs_f64() * 1e3,
@@ -94,10 +82,7 @@ fn run() -> Result<ExitCode, String> {
     for path in &images {
         let t = Instant::now();
         let input = ImageInput::Path(path);
-        let result = match profile {
-            Profile::Formula => engine.recognize_formula(input).map(|r| (r.text.clone(), r.to_json())),
-            Profile::Mixed => engine.recognize_mixed(input).map(|r| (r.text.clone(), r.to_json())),
-        };
+        let result = engine.recognize_mixed(input).map(|r| (r.text.clone(), r.to_json()));
         let ms = t.elapsed().as_secs_f64() * 1e3;
         total += ms;
         match result {

@@ -39,6 +39,8 @@ pub mod rows;
 pub mod regions;
 pub mod ink;
 pub mod equation_numbers;
+/// VisualTeX: the page as Markdown, lines cleaned and joined into paragraphs (see `page.rs`).
+pub mod page;
 /// The mixed reading, stage by stage (see `pipeline/mod.rs`).
 mod pipeline;
 
@@ -46,7 +48,7 @@ mod pipeline;
 #[cfg(feature = "service")]
 pub mod service;
 
-pub use engine::{Device, Engine, EngineOptions, FormulaResult, Gpu, ImageInput, MixedResult, Stage, WarmupReport};
+pub use engine::{Device, Engine, EngineOptions, Gpu, ImageInput, MixedResult, Stage, WarmupReport};
 pub use error::{Error, Result};
 pub use layout::{Block, Region};
-pub use models::{verify_model_dir, ModelReport, ModelStatus, Profile};
+pub use models::{verify_model_dir, ModelReport, ModelStatus};

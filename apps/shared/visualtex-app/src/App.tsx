@@ -651,9 +651,7 @@ function App() {
         );
       });
 
-      // a place that takes a page (document text) gets the image read as a page; a formula place, as one formula
-      const readMode = editorRef.current?.acceptsMarkdownAt?.(target) ? "document" : "formula";
-      const request = await fileToOcrRequest(file, readMode);
+      const request = await fileToOcrRequest(file);
       if (inlineOcrCancelRequestedRef.current) throw new Error("OCR_CANCELLED");
       const result = await recognizeFormulaImage(request);
       if (
@@ -2083,11 +2081,6 @@ function App() {
         onInsertMarkdown={
           workspaceContent === "document"
             ? (markdown) => editorRef.current?.insertMarkdownAt?.(null, markdown) === true
-            : undefined
-        }
-        readsPage={
-          workspaceContent === "document"
-            ? () => editorRef.current?.acceptsMarkdownAt?.(null) === true
             : undefined
         }
         onNotify={setToast}

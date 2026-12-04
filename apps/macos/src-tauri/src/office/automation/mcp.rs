@@ -894,7 +894,7 @@ async fn recognize_formula_image(context: &ServerContext, arguments: &Map<String
     let result = context
         .companion
         .ocr
-        .recognize(app, crate::ocr::OcrImageRequest { bytes, extension, model: crate::ocr::local_ocr_model(), mode: crate::ocr::OcrMode::Formula })
+        .recognize(app, crate::ocr::OcrImageRequest { bytes, extension, model: crate::ocr::local_ocr_model() })
         .await
         .map_err(|error| {
             let code = if error.contains("OCR_MODEL_MISSING") || error.contains("OCR_ENGINE_UNAVAILABLE") || error.contains("not installed") {

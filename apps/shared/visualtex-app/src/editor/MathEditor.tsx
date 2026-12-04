@@ -315,9 +315,6 @@ export interface MathEditorHandle {
    *  as pasted Markdown. Null: the place holds only a formula (an open formula), it takes the formula rows
    *  (insertLatexAt); false: nothing inserted. Absent in formula mode. */
   insertMarkdownAt?: (target: MathEditorInsertionTarget | null, markdown: string) => boolean | null;
-  /** Document mode: whether the place (null: the caret's) takes a recognised page (insertMarkdownAt inserts there),
-   *  so OCR reads the image as a page; false where only a formula fits. Absent in formula mode. */
-  acceptsMarkdownAt?: (target: MathEditorInsertionTarget | null) => boolean;
   focus: (options?: MathEditorFocusOptions) => void;
   addLine: () => void;
   commitPendingTransaction: () => void;
@@ -764,6 +761,17 @@ function captureSelection(field: MathfieldElement): MathSelectionSnapshot {
 /** A row broken into lines inside the formula (Shift+Enter) is always displayed. */
 function isMultilineFormulaLatex(latex: string) {
   return /^\\begin\{(?:aligned|gathered)\}/.test(latex.trim());
+}
+
+/** OCR rows as the editor stores them: the LaTeX normalised, empty rows dropped, a multi-line formula always a
+ *  display row. */
+function editorRows(rows: readonly FormulaRowInput[]): FormulaRowInput[] {
+  return rows
+    .map((row): FormulaRowInput => {
+      const latex = normalizeChineseLatex(row.latex.replace(/\r\n?/g, "\n").trim());
+      return { latex, mode: row.mode === "inline" && !isMultilineFormulaLatex(latex) ? "inline" : "display" };
+    })
+    .filter((row) => row.latex);
 }
 
 function selectionHasContent(selection: MathSelectionSnapshot) {
@@ -5664,13 +5672,7 @@ export const MathEditor = forwardRef<MathEditorHandle, Props>(
       rows: readonly FormulaRowInput[],
       source: FormulaEditSource = "ocr",
     ): boolean => {
-      const typed = rows
-        .map((row) => {
-          const latex = normalizeChineseLatex(row.latex.replace(/\r\n?/g, "\n").trim());
-          const mode: FormulaLineMode = row.mode === "inline" && !isMultilineFormulaLatex(latex) ? "inline" : "display";
-          return { latex, mode };
-        })
-        .filter((row) => row.latex);
+      const typed = editorRows(rows);
       if (!typed.length) return false;
       // one row: it takes its kind when the insertion fills the row alone
       const field = fieldRefs.current.get(target.lineId);
@@ -5762,14 +5764,8 @@ export const MathEditor = forwardRef<MathEditorHandle, Props>(
 
     /** OCR rows with their kind appended as new rows (a multi-line formula is always a display row). */
     const appendRows = (rows: readonly FormulaRowInput[], source: FormulaEditSource = "ocr") => {
-      const typed = rows
-        .map((row) => ({ latex: normalizeChineseLatex(row.latex.replace(/\r\n?/g, "\n").trim()), mode: row.mode }))
-        .filter((row) => row.latex);
-      appendValues(
-        typed.map((row) => row.latex),
-        source,
-        typed.map((row): FormulaLineMode => (row.mode === "inline" && !isMultilineFormulaLatex(row.latex) ? "inline" : "display")),
-      );
+      const typed = editorRows(rows);
+      appendValues(typed.map((row) => row.latex), source, typed.map((row) => row.mode));
     };
 
     const appendValues = (

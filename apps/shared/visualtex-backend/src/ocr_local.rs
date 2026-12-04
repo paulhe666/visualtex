@@ -56,24 +56,6 @@ impl Default for OcrSettings {
     }
 }
 
-/// A result without equation numbers (the switch off): every `\tag` goes from its rows and Markdown.
-fn without_equation_numbers(mut result: OcrRecognitionResult) -> OcrRecognitionResult {
-    use visualtex_ocr::service::remove_equation_tags;
-    for formula in &mut result.formulas {
-        formula.latex = remove_equation_tags(&formula.latex);
-    }
-    if let Some(lines) = result.lines.as_mut() {
-        for line in lines.iter_mut() {
-            line.latex = remove_equation_tags(&line.latex);
-        }
-        lines.retain(|line| !line.latex.trim().is_empty());
-    }
-    if let Some(markdown) = result.markdown.as_mut() {
-        *markdown = remove_equation_tags(markdown);
-    }
-    result
-}
-
 /// The GPU the engine runs on when asked to.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct GpuAdapter {
@@ -343,7 +325,11 @@ pub(crate) fn local_recognition_result(output: OcrOutput) -> OcrRecognitionResul
             output
                 .lines
                 .into_iter()
-                .map(|line| OcrLineResult { latex: line.latex, mode: if line.display { "display" } else { "inline" }.to_string() })
+                .map(|line| OcrLineResult {
+                    latex: line.latex,
+                    mode: if line.display { "display" } else { "inline" }.to_string(),
+                    parts: line.parts,
+                })
                 .collect(),
         ),
         blocks: Some(blocks),
@@ -526,31 +512,32 @@ impl OcrState {
             .map_err(|error| format!("OCR status task failed: {error}"))?
     }
 
-    /// One recognition (the local engine or the chosen online provider), its equation numbers removed when
-    /// the switch is off.
+    /// One recognition (the local engine or the chosen online provider). With the equation-number switch off the
+    /// local engine writes no `\tag`; an online result (formulas only) has its `\tag`s removed.
     pub(crate) async fn recognize(&self, app: AppHandle, request: OcrImageRequest) -> Result<OcrRecognitionResult, String> {
         let keep_numbers = self.settings(&app).keep_equation_numbers;
-        let result = self.recognize_with_provider(app, request).await?;
-        Ok(if keep_numbers { result } else { without_equation_numbers(result) })
-    }
-
-    async fn recognize_with_provider(&self, app: AppHandle, request: OcrImageRequest) -> Result<OcrRecognitionResult, String> {
         let provider = self.providers.active_provider(&app)?;
         if provider == provider::LOCAL_PROVIDER {
-            return self.recognize_local(app, request).await;
+            return self.recognize_local(app, request, keep_numbers).await;
         }
 
         let expected_generation = self.cancel_generation.load(Ordering::SeqCst);
         let cancellation_generation = self.cancel_generation.clone();
-        tokio::select! {
+        let mut result = tokio::select! {
             result = self.providers.recognize_remote(&app, &request) => result,
             _ = wait_for_ocr_cancellation(cancellation_generation, expected_generation) => {
                 Err(OCR_CANCELLED.to_string())
             }
+        }?;
+        if !keep_numbers {
+            for formula in &mut result.formulas {
+                formula.latex = visualtex_ocr::service::remove_equation_tags(&formula.latex);
+            }
         }
+        Ok(result)
     }
 
-    async fn recognize_local(&self, app: AppHandle, request: OcrImageRequest) -> Result<OcrRecognitionResult, String> {
+    async fn recognize_local(&self, app: AppHandle, request: OcrImageRequest, keep_numbers: bool) -> Result<OcrRecognitionResult, String> {
         if request.bytes.is_empty() {
             return Err("The selected image is empty".to_string());
         }
@@ -565,9 +552,9 @@ impl OcrState {
         }
         let progress_app = app.clone();
         let progress_id = id.clone();
-        let OcrImageRequest { bytes, extension, mode, .. } = request;
+        let OcrImageRequest { bytes, extension, .. } = request;
         let output = tauri::async_runtime::spawn_blocking(move || {
-            engine.recognize(bytes, &extension, mode, move |stage: Stage| {
+            engine.recognize(bytes, &extension, keep_numbers, move |stage: Stage| {
                 let (stage, message) = progress_stage(stage);
                 emit_recognition_progress(&progress_app, &progress_id, stage, message, LOCAL_OCR_MODEL)
             })
@@ -1052,26 +1039,14 @@ mod local_tests {
     }
 
     #[test]
-    fn the_switch_off_removes_every_equation_number() {
-        let mut result = OcrRecognitionResult::online("local", "m".into(), 1, 1, 1, vec!["E = m c^2 \\tag{1}".into()]);
-        result.markdown = Some("so\n\n$$\nE = m c^2\n\\tag{1}\n$$".into());
-        result.lines = Some(vec![
-            OcrLineResult { latex: "\\text{so}".into(), mode: "inline".into() },
-            OcrLineResult { latex: "E = m c^2\n\\tag{1}".into(), mode: "display".into() },
-            OcrLineResult { latex: "\\tag{2}".into(), mode: "display".into() },
-        ]);
-        let result = without_equation_numbers(result);
-        assert_eq!(result.formulas[0].latex, "E = m c^2");
-        assert_eq!(result.markdown.as_deref(), Some("so\n\n$$\nE = m c^2\n$$"));
-        let lines: Vec<&str> = result.lines.as_ref().unwrap().iter().map(|l| l.latex.as_str()).collect();
-        assert_eq!(lines, vec!["\\text{so}", "E = m c^2"]);
-    }
-
-    #[test]
     fn local_results_carry_markdown_and_blocks() {
         let output = OcrOutput {
             markdown: "Speed $v=t$".into(),
-            lines: vec![visualtex_ocr::service::OcrLine { latex: "\\text{Speed }v=t".into(), display: false }],
+            lines: vec![visualtex_ocr::service::OcrLine {
+                latex: "\\text{Speed }v=t".into(),
+                display: false,
+                parts: vec![OcrPart::Text("Speed ".into()), OcrPart::Math("v=t".into())],
+            }],
             formulas: vec!["\\text{Speed }v=t".into()],
             blocks: Vec::new(),
             provider: "CPUExecutionProvider".into(),
@@ -1085,7 +1060,10 @@ mod local_tests {
         assert_eq!(value["markdown"], "Speed $v=t$");
         assert_eq!(value["blocks"], json!([]));
         assert_eq!(value["formulas"][0]["latex"], "\\text{Speed }v=t");
-        assert_eq!(value["lines"], json!([{ "latex": "\\text{Speed }v=t", "mode": "inline" }]));
+        assert_eq!(
+            value["lines"],
+            json!([{ "latex": "\\text{Speed }v=t", "mode": "inline", "parts": [{ "text": "Speed " }, { "math": "v=t" }] }])
+        );
         assert_eq!(value["elapsedMs"], 12);
     }
 

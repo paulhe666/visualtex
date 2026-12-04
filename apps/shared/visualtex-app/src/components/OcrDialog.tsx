@@ -80,9 +80,6 @@ export interface OcrDialogProps {
   /** Document mode: a local result goes in as its Markdown (text and formulas). False: the place takes formulas only
    *  (an open formula), and the result's formula rows go in through onInsert. */
   onInsertMarkdown?: (markdown: string) => boolean;
-  /** Document mode: whether the caret's place takes a page now; then the image is read as a page (text and
-   *  formulas), otherwise as one formula. */
-  readsPage?: () => boolean;
   onNotify: (message: string) => void;
   onProviderConfigurationChange?: (configuration: OcrProviderConfiguration) => void;
 }
@@ -190,7 +187,6 @@ export function OcrDialog({
   onInsertRows,
   onAppendRows,
   onInsertMarkdown,
-  readsPage,
   onNotify,
   onProviderConfigurationChange,
 }: OcrDialogProps) {
@@ -755,7 +751,7 @@ export function OcrDialog({
       unlisten = await listenOcrRecognitionProgress((progress) => {
         setRecognitionProgress(progress);
       });
-      const request = await fileToOcrRequest(file, onInsertMarkdown && readsPage?.() ? "document" : "formula");
+      const request = await fileToOcrRequest(file);
       const nextResult = await recognizeFormulaImage(request);
       const markdown = onInsertMarkdown ? ocrResultMarkdown(nextResult) : null;
       setResult(nextResult);

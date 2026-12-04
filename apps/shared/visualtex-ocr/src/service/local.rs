@@ -6,7 +6,7 @@
 //! spawn_blocking`), never on the async runtime itself. [`LocalOcr::cancel`] and
 //! [`LocalOcr::status`] do not wait and may be called from anywhere.
 //!
-//! - The engine is created lazily (first `warmup` or `recognize`), always in the mixed profile.
+//! - The engine is created lazily (first `warmup` or `recognize`).
 //! - Cancellation: [`LocalOcr::cancel`] cancels every request submitted so far (the running one
 //!   stops at its next pipeline stage, queued ones do not start) and they return
 //!   [`ErrorCode::Cancelled`] (`OCR_CANCELLED`). Later requests are not affected.
@@ -30,7 +30,7 @@ use serde::Serialize;
 use super::output::OcrOutput;
 use super::{ErrorCode, ServiceError, ServiceResult};
 use crate::engine::{Device, Engine, EngineOptions, Gpu, ImageInput, Stage};
-use crate::models::{self, Profile};
+use crate::models;
 
 /// Image types the decoder reads (the extension is only checked, decoding goes by content).
 const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "bmp", "tif", "tiff", "webp", "gif"];
@@ -86,7 +86,7 @@ pub fn device_label(device: Device) -> String {
 type Reply<T> = Sender<ServiceResult<T>>;
 
 enum Job {
-    Recognize { id: u64, bytes: Vec<u8>, extension: String, mode: OcrMode, progress: Box<dyn Fn(Stage) + Send>, reply: Reply<OcrOutput> },
+    Recognize { id: u64, bytes: Vec<u8>, extension: String, keep_equation_numbers: bool, progress: Box<dyn Fn(Stage) + Send>, reply: Reply<OcrOutput> },
     Warmup { reply: Reply<OcrStatus> },
     SetDevice { device: Device },
     Unload { reply: Reply<()> },
@@ -113,16 +113,6 @@ impl Shared {
 
 /// The local OCR engine on a worker thread (see the module doc). `Send + Sync`: keep one in the
 /// app state.
-/// What the image is read as: one formula (the formula editor, Anywhere, Office equations, silent
-/// OCR, MCP) or a page of text and formulas (document mode). Serde: `"formula"` / `"document"`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum OcrMode {
-    #[default]
-    Formula,
-    Document,
-}
-
 pub struct LocalOcr {
     shared: Arc<Shared>,
     tx: Mutex<Option<Sender<Job>>>,
@@ -168,12 +158,18 @@ impl LocalOcr {
     }
 
     /// Recognises one image (encoded bytes; `extension` like `png`/`.jpg`, may be empty):
-    /// both modes get the same mixed reading (the mode only says where the caller puts it).
+    /// the mixed reading, equation numbers written as `\tag` when `keep_equation_numbers`.
     /// `progress` is called on the worker thread before each [`Stage`]. Blocks until done.
-    pub fn recognize(&self, bytes: Vec<u8>, extension: &str, mode: OcrMode, progress: impl Fn(Stage) + Send + 'static) -> ServiceResult<OcrOutput> {
+    pub fn recognize(
+        &self,
+        bytes: Vec<u8>,
+        extension: &str,
+        keep_equation_numbers: bool,
+        progress: impl Fn(Stage) + Send + 'static,
+    ) -> ServiceResult<OcrOutput> {
         let id = self.shared.submitted.fetch_add(1, Ordering::SeqCst) + 1;
         let (reply, rx) = channel();
-        self.send(Job::Recognize { id, bytes, extension: extension.to_string(), mode, progress: Box::new(progress), reply })?;
+        self.send(Job::Recognize { id, bytes, extension: extension.to_string(), keep_equation_numbers, progress: Box::new(progress), reply })?;
         rx.recv().unwrap_or_else(|_| Err(stopped()))
     }
 
@@ -241,8 +237,8 @@ struct Worker {
 impl Worker {
     fn run(&mut self, job: Job) {
         match job {
-            Job::Recognize { id, bytes, extension, mode, progress, reply } => {
-                let result = self.guarded(|w| w.recognize(id, &bytes, &extension, mode, &*progress));
+            Job::Recognize { id, bytes, extension, keep_equation_numbers, progress, reply } => {
+                let result = self.guarded(|w| w.recognize(id, &bytes, &extension, keep_equation_numbers, &*progress));
                 self.shared.update(|s| match &result {
                     Ok(_) => {
                         s.completed_requests += 1;
@@ -308,7 +304,7 @@ impl Worker {
             &self.root,
             EngineOptions { device, batch_size: self.options.batch_size, ..EngineOptions::default() },
         );
-        match engine.warmup(Profile::Mixed) {
+        match engine.warmup() {
             Ok(_) => Ok((engine, t.elapsed().as_millis() as u64)),
             Err(e) => Err(classify_load_error(&self.root, e)),
         }
@@ -344,7 +340,7 @@ impl Worker {
         Ok(())
     }
 
-    fn recognize(&mut self, id: u64, bytes: &[u8], extension: &str, mode: OcrMode, progress: &dyn Fn(Stage)) -> ServiceResult<OcrOutput> {
+    fn recognize(&mut self, id: u64, bytes: &[u8], extension: &str, keep_equation_numbers: bool, progress: &dyn Fn(Stage)) -> ServiceResult<OcrOutput> {
         let shared = self.shared.clone();
         let check = |s: Stage| {
             progress(s);
@@ -363,12 +359,11 @@ impl Worker {
         loop {
             let engine = self.engine.as_mut().expect("engine loaded");
             let on_gpu = engine.options().device != Device::Cpu;
-            // one algorithm for every capture (user 2026-11-30, 2026-12-02): both entries get the mixed
-            // reading; the formula entry inserts its `formulas` rows, the document entry its Markdown
-            let _ = mode;
+            // one algorithm for every capture (user 2026-11-30, 2026-12-02): the formula entry inserts the
+            // rows, the document entry the Markdown
             let output = engine
                 .recognize_mixed_with(ImageInput::Bytes(bytes), &check)
-                .map(|r| OcrOutput::from_mixed(&r, started.elapsed().as_millis() as u64));
+                .map(|r| OcrOutput::from_mixed(&r, keep_equation_numbers, started.elapsed().as_millis() as u64));
             match output {
                 Ok(output) => return Ok(output),
                 Err(crate::Error::Ort(e)) if on_gpu && !retried && !shared.is_cancelled(id) => {
@@ -398,8 +393,8 @@ fn check_extension(extension: &str) -> ServiceResult<()> {
 /// A failed warm-up is "models missing" when the files are not all there and valid, an engine
 /// error otherwise (only those trigger the GPU fallback).
 fn classify_load_error(root: &Path, e: crate::Error) -> ServiceError {
-    let report = models::verify_profile(root, Profile::Mixed);
-    if report.ready(Profile::Mixed) {
+    let report = models::verify_model_dir(root);
+    if report.ready() {
         return ServiceError::new(ErrorCode::Engine, e.to_string());
     }
     let detail: Vec<String> = report
@@ -425,11 +420,11 @@ mod tests {
     fn missing_models_and_bad_extension() {
         let root = std::env::temp_dir().join(format!("vtx-ocr-local-{}", std::process::id()));
         let ocr = LocalOcr::new(&root, LocalOcrOptions::default());
-        let e = ocr.recognize(vec![1, 2, 3], "pdf", OcrMode::Document, |_| {}).unwrap_err();
+        let e = ocr.recognize(vec![1, 2, 3], "pdf", true, |_| {}).unwrap_err();
         assert_eq!(e.code, ErrorCode::InvalidImage);
         let stages = Arc::new(Mutex::new(Vec::new()));
         let seen = stages.clone();
-        let e = ocr.recognize(vec![1, 2, 3], "png", OcrMode::Document, move |s| seen.lock().unwrap().push(s)).unwrap_err();
+        let e = ocr.recognize(vec![1, 2, 3], "png", true, move |s| seen.lock().unwrap().push(s)).unwrap_err();
         assert_eq!(e.code, ErrorCode::ModelsMissing, "{e:?}");
         assert!(e.message.contains("mathcraft-formula-det-cpu-int8 not installed"), "{}", e.message);
         assert_eq!(*stages.lock().unwrap(), vec![Stage::LoadModels]);
@@ -438,7 +433,7 @@ mod tests {
         assert_eq!(status.last_error.as_ref().map(|e| e.code), Some(ErrorCode::ModelsMissing));
         assert_eq!(ocr.warmup().unwrap_err().code, ErrorCode::ModelsMissing);
         ocr.cancel();
-        assert_eq!(ocr.recognize(vec![], "png", OcrMode::Formula, |_| {}).unwrap_err().code, ErrorCode::ModelsMissing, "cancel only covers earlier requests");
+        assert_eq!(ocr.recognize(vec![], "png", true, |_| {}).unwrap_err().code, ErrorCode::ModelsMissing, "cancel only covers earlier requests");
         assert_eq!(ServiceError::cancelled().to_string(), "OCR_CANCELLED");
     }
 }

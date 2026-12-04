@@ -271,17 +271,7 @@ async fn recognize_ocr(
         Ok(app) => app,
         Err(response) => return *response,
     };
-    // the Office editors read one formula; "document" reads a page (text and formulas)
-    let mode = match ocr_header(&headers, "x-visualtex-ocr-mode").as_deref() {
-        Some("document") => crate::ocr::OcrMode::Document,
-        _ => crate::ocr::OcrMode::Formula,
-    };
-    let request = crate::ocr::OcrImageRequest {
-        bytes: body.to_vec(),
-        extension,
-        model,
-        mode,
-    };
+    let request = crate::ocr::OcrImageRequest { bytes: body.to_vec(), extension, model };
     match context.companion.ocr.recognize(app, request).await {
         Ok(result) => Json(result).into_response(),
         Err(error) => ocr_error_response(error),

@@ -1,6 +1,6 @@
-// Local OCR (MathCraft, mixed text + formulas) returns both the page as Markdown and one LaTeX row a line. Document
-// mode asks for a page (request mode "document") and inserts the Markdown (text, inline and display formulas, through
-// the document's Markdown paste); the formula editor takes the formula rows. The OCR window shows the one local
+// Local OCR (MathCraft, mixed text + formulas) returns both the page as Markdown and its rows. Document mode inserts
+// the Markdown (text, inline and display formulas, through the document's Markdown paste); the formula editor takes
+// the formula rows. The OCR window shows the one local
 // model's state, its download size, install from file and the GPU switch (set_ocr_device). Run from apps/windows or
 // apps/macos after `npm run build:desktop`.
 import assert from "node:assert/strict";
@@ -189,8 +189,7 @@ await open("document", async ({ evaluate, waitFor, click, recognizeInDialog, ins
   assert.ok(blocks.blocks.includes("DISPLAY"), JSON.stringify(blocks));
   const calls = await evaluate(`window.__ocrProbe.calls.map(([command, args]) => [command, args])`);
   assert.ok(calls.some(([command, args]) => command === "set_ocr_device" && args?.useGpu === true), JSON.stringify(calls));
-  // a document place takes a page: the image is read as one (text and formulas), not as one formula
-  assert.ok(calls.some(([command, args]) => command === "recognize_formula_image" && args?.request?.model === "mathcraft-int8" && args?.request?.mode === "document"), JSON.stringify(calls));
+  assert.ok(calls.some(([command, args]) => command === "recognize_formula_image" && args?.request?.model === "mathcraft-int8"), JSON.stringify(calls));
   assert.ok(calls.some(([command]) => command === "warmup_ocr_model"), JSON.stringify(calls));
   assert.ok(!calls.some(([command]) => /prewarm_ocr_model|install_ocr_runtime|get_ocr_install_status|get_ocr_model_catalog/.test(command)), JSON.stringify(calls));
   console.log(`document mode: ${JSON.stringify(blocks.blocks)}`);
@@ -210,9 +209,6 @@ await open("formula", async ({ evaluate, waitFor, recognizeInDialog, insertFromD
   })()`, "formula rows from the OCR window");
   assert.ok(fromDialog.values.some((value) => value.includes("Let")), JSON.stringify(fromDialog));
   assert.ok(!fromDialog.values.some((value) => value.includes("$")), JSON.stringify(fromDialog));
-  // the formula editor asks for one formula
-  const formulaCalls = await evaluate(`window.__ocrProbe.calls.filter(([command]) => command === "recognize_formula_image").map(([, args]) => args?.request?.mode)`);
-  assert.ok(formulaCalls.length && formulaCalls.every((mode) => mode === "formula"), JSON.stringify(formulaCalls));
 
   // an image pasted into a formula row: the app's inline OCR, formula rows again
   const rowsWithText = `[...document.querySelectorAll("math-field")].map((field) => field.value.split("positive").length - 1).reduce((a, b) => a + b, 0)`;

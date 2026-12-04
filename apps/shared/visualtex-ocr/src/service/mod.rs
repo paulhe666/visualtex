@@ -23,8 +23,8 @@ pub mod download;
 use std::fmt;
 
 pub use legacy::{macos_legacy_candidates, read_legacy_storage_config, remove_legacy_ocr_data, windows_legacy_candidates, RemovedPath};
-pub use local::{device_label, LocalOcr, LocalOcrOptions, OcrMode, OcrStatus};
-pub use output::{formula_rows, remove_equation_tags, strip_equation_numbers, OcrBlock, OcrLine, OcrOutput};
+pub use local::{device_label, LocalOcr, LocalOcrOptions, OcrStatus};
+pub use output::{remove_equation_tags, OcrBlock, OcrLine, OcrOutput, OcrPart};
 pub use pack::{
     install_pack, remove, verify, PackFile, PackInfo, PackManifest, PackModel, PackStatus, PACK_FILE_NAME, PACK_INSTALL_DIR, PACK_SHA256, PACK_SIZE,
     PACK_URL,

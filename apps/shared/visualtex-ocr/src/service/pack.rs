@@ -384,7 +384,7 @@ pub fn verify(models_root: &Path) -> PackStatus {
         .ok()
         .and_then(|b| serde_json::from_slice::<PackManifest>(&b).ok())
         .map(|m| PackInfo::from_manifest(models_root, &m));
-    PackStatus { root: models_root.to_path_buf(), installed, ready: report.ready(models::Profile::Mixed), pack, missing, corrupt }
+    PackStatus { root: models_root.to_path_buf(), installed, ready: report.ready(), pack, missing, corrupt }
 }
 
 /// Deletes the installed pack. `Ok(false)` if there was nothing; refuses folders that do not look

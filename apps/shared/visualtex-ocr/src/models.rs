@@ -96,32 +96,6 @@ pub const MODELS: [ModelSpec; 4] = [
     },
 ];
 
-/// The recognition profiles (upstream `PROFILE_MODEL_IDS`; the "text" profile is not used by
-/// VisualTeX).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Profile {
-    /// Formula recogniser only (`recognize_formula`).
-    Formula,
-    /// All four models (`recognize_mixed`).
-    Mixed,
-}
-
-impl Profile {
-    pub fn model_ids(self) -> &'static [&'static str] {
-        match self {
-            Profile::Formula => &[FORMULA_REC_ID],
-            Profile::Mixed => &[FORMULA_DET_ID, FORMULA_REC_ID, TEXT_DET_ID, TEXT_REC_ID],
-        }
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Profile::Formula => "formula",
-            Profile::Mixed => "mixed",
-        }
-    }
-}
-
 pub fn spec(id: &str) -> Option<&'static ModelSpec> {
     MODELS.iter().find(|m| m.id == id)
 }
@@ -160,9 +134,9 @@ impl ModelReport {
         self.models.iter().find(|m| m.id == id)
     }
 
-    /// Every model the profile needs is complete.
-    pub fn ready(&self, profile: Profile) -> bool {
-        profile.model_ids().iter().all(|id| self.get(id).is_some_and(ModelStatus::complete))
+    /// Every model is there and complete.
+    pub fn ready(&self) -> bool {
+        MODELS.iter().all(|spec| self.get(spec.id).is_some_and(ModelStatus::complete))
     }
 
     /// Ids of the models that are not complete.
@@ -175,13 +149,6 @@ impl ModelReport {
 pub fn verify_model_dir(root: impl AsRef<Path>) -> ModelReport {
     let root = root.as_ref();
     ModelReport { root: root.to_path_buf(), models: MODELS.iter().map(|m| verify_model(root, m)).collect() }
-}
-
-/// Checks only the models of one profile (the formula profile hashes 33 MB instead of 79 MB).
-pub fn verify_profile(root: impl AsRef<Path>, profile: Profile) -> ModelReport {
-    let root = root.as_ref();
-    let models = MODELS.iter().filter(|m| profile.model_ids().contains(&m.id)).map(|m| verify_model(root, m)).collect();
-    ModelReport { root: root.to_path_buf(), models }
 }
 
 /// Upstream `inspect_model_cache` for one model.

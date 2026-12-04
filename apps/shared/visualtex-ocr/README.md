@@ -2,8 +2,8 @@
 
 VisualTeX's OCR engine: the MathCraft OCR models (MathCraft-Models v2.0.0, int8) on ONNX Runtime, with the
 pipeline ported from `mathcraft_ocr` 0.3.4 (commit 046063f) and VisualTeX's own rules, plus the app-facing `service`
-layer both VisualTeX apps use. One algorithm for every capture: the mixed reading (`Engine::recognize_mixed`).
-`recognize_formula` returns the same reading; the formula entry of the apps inserts its formula rows.
+layer both VisualTeX apps use. One algorithm for every capture: the mixed reading (`Engine::recognize_mixed`); the
+formula entry of the apps inserts its rows, the document entry its Markdown.
 
 Images are `ndarray::Array3<u8>` in height x width x channels order.
 
@@ -18,11 +18,12 @@ The mixed reading is `src/pipeline/`, one module per stage, run in order by `pip
 | 4 a one-display capture read whole, with its equation number as `\tag{..}` | `pipeline/whole.rs` |
 | 5 the page's formula boxes, Chinese runs inside them as `\text{}` | `pipeline/formulas.rs`, `pipeline/chinese.rs` |
 | 6 text lines around the formulas | `pipeline/text.rs` |
+| 7 the page as paragraphs and Markdown: text at a formula's edge moved out of it, wrapped lines joined | `page.rs` |
 
 Algorithms the stages call: `rows` (row split), `formula_lines` (crops, batched reading, row merge, compilable
 LaTeX), `cjk` (Chinese runs, placeholders matched by place), `equation_numbers`, `rules` (LaTeX clean-ups: modern font
 commands, braced accent arguments, dotless letters, full stops, thin-space commas, lone scripts), `layout` (formula/text
-conflicts, labels, line grouping, two-column evidence, reading order, Markdown), `latex` (quality flags). Models:
+conflicts, labels, line grouping, two-column evidence, reading order), `latex` (quality flags). Models:
 `formula_det` (YOLO11 detector), `formula_rec` (encoder, cross-K/V projection, decoder step), `text_det` (PP-OCRv5 DB,
 with its OpenCV/Clipper post-processing), `text_rec`, `tokenizer`; `models` (manifest, verification), `runtime` (ORT
 environment and sessions), `resize`, `image_io`, `imgops`, `polarity`, `ink`.
@@ -32,11 +33,11 @@ otherwise; int8 results depend on the batch, so it is not picked per machine.
 
 ## Measuring
 
-Rules are kept only when they are worth it on the benches, on the CPU and on the GPU (DirectML): the mixed bench (200
-pages), Kardar (793 formulas), the small-capture bench (84 formula screenshots) and the edge set (82 captures with
-cut-off text). Benches, runners, scorers, ablation tools and results live in the OCR bench workspace on the PC
-(`claude-work/vtx-ocr-bench`, `PROGRESS.md`), not in this repository. `bin/vtx-ocr` is the CLI the runners call:
-`vtx-ocr [--profile formula|mixed] [--device cpu|dml[:N]|coreml] [--models DIR] [--batch N] [--json] image...`.
+Changes are judged on the test set: Kardar (793 formulas) and pages of body text with inline and display formulas.
+The other benches (small captures, cut-off edges, damaged, coloured and dark-box captures) are stress tests, run only
+at the final acceptance check, on the CPU and on the GPU (DirectML). Benches, runners, scorers and results live in the
+OCR bench workspace on the PC (`claude-work/vtx-ocr-bench`, `PROGRESS.md`), not in this repository. `bin/vtx-ocr` is
+the CLI the runners call: `vtx-ocr [--device cpu|dml[:N]|coreml] [--models DIR] [--batch N] [--json] image...`.
 
 ## Cargo features
 
@@ -78,7 +79,7 @@ One download, the model pack `VisualTeX-OCR-MathCraft-int8-v1.zip` (`service::pa
 ### Service API (`visualtex_ocr::service`, feature `service`)
 
 ```rust
-use visualtex_ocr::service::{self, LocalOcr, LocalOcrOptions, OcrMode, OcrOutput, ServiceError};
+use visualtex_ocr::service::{self, LocalOcr, LocalOcrOptions, OcrOutput, ServiceError};
 use visualtex_ocr::{Device, Gpu, Stage};
 
 // App start (load-dynamic): load Microsoft's ONNX Runtime next to the exe, with a clear error.
@@ -91,9 +92,8 @@ let ocr = LocalOcr::new(&models_root, LocalOcrOptions {
 
 // Blocking calls: run them in spawn_blocking, never on the async runtime.
 ocr.warmup()?;                                           // background, after start-up -> OcrStatus
-// Both modes get the same mixed reading; the mode only says where the caller puts it
-// (OcrMode::Formula: formula editor, Anywhere, Office, silent OCR, MCP; OcrMode::Document: document mode).
-let out: OcrOutput = ocr.recognize(bytes, "png", OcrMode::Document, |stage: Stage| emit(stage.as_str()))?;
+// One reading for every capture; `true`: equation numbers written as `\tag{..}` (the 保留编号 switch).
+let out: OcrOutput = ocr.recognize(bytes, "png", true, |stage: Stage| emit(stage.as_str()))?;
 ocr.cancel();                                            // any thread; running + queued -> OCR_CANCELLED
 ocr.set_device(Device::Cpu)?;                            // applied before the next request
 ocr.unload()?;                                           // before install_pack / remove
@@ -112,11 +112,11 @@ service::download_pack(service::PACK_URL, service::PACK_SHA256, &dest_zip, |p| e
 let removed = service::remove_legacy_ocr_data(&service::windows_legacy_candidates(&appdata, &local, &profile, Some(&docs)));
 ```
 
-- `OcrOutput` (serde camelCase): `markdown` (the merged text; the document entry inserts it), `formulas` (one LaTeX row
-  per Markdown line: a formula-only line is its LaTeX without `$`, with `\tag{..}` for an equation number; a line with
-  text is `\text{...}` runs around the inline formulas with `\ { } $ & # ^ _ % ~` escaped; empty lines dropped; derived
-  from the blocks via `layout::merged_text_lines`, never by re-parsing the Markdown; the formula entry inserts these
-  rows), `blocks` (kind, bbox, text, score, role, isFormula, isDisplay, lineId, readingOrder, column,
+- `OcrOutput` (serde camelCase), all from the engine's paragraphs (`page::paragraphs`): `markdown` (the document
+  entry inserts it), `lines` (rows with their kind: `display` for a display formula, with `\tag{..}` for its number;
+  otherwise a paragraph's text with its inline formulas, `latex` the text as `\text{...}` with `\ { } $ & # ^ _ % ~`
+  escaped, `parts` the row as text and math; the formula entry inserts these rows), `formulas` (the rows' LaTeX),
+  `blocks` (kind, bbox, text, score, role, isFormula, isDisplay, lineId, readingOrder, column,
   confidenceFlags), `provider`, `elapsedMs`, `processedWidth`, `processedHeight`.
 - Stages (serde kebab-case, `Stage::as_str`): `load-models` (first request only), `preprocess`, `detect`,
   `recognize-formulas`, `recognize-text`, `layout`. Cancellation is checked at each stage boundary; a long formula
@@ -150,15 +150,15 @@ let removed = service::remove_legacy_ocr_data(&service::windows_legacy_candidate
 ### Engine API (below the service)
 
 ```rust
-use visualtex_ocr::{models, Device, Engine, EngineOptions, ImageInput, Profile, Stage};
+use visualtex_ocr::{models, Device, Engine, EngineOptions, ImageInput, Stage};
 
 let mut engine = Engine::new(&models_dir, EngineOptions { device: Device::Cpu, ..EngineOptions::default() });
-engine.warmup(Profile::Mixed)?;
+engine.warmup()?;
 let m = engine.recognize_mixed(ImageInput::Bytes(&png_bytes))?;              // m.text, m.blocks
 let m = engine.recognize_mixed_with(ImageInput::Path(&p), &|s: Stage| true);  // false = Error::Cancelled
 ```
 
-- `warmup` checks the profile's files once (an error names the missing/corrupt files) and creates the sessions. On a
+- `warmup` checks the model files once (an error names the missing/corrupt files) and creates the sessions. On a
   GPU device each GPU session gets one small dummy run so the first request does not pay shader compilation.
 - GPU placement: formula detector, text detector, text recogniser, formula encoder and cross-K/V projection on the
   GPU, decoder step on the CPU (its int8 attention fails on DirectML). GPU results differ slightly from the CPU's

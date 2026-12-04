@@ -621,15 +621,10 @@ export function normalizeOcrFormulaText(value: string): string[] {
   return splitOcrLatexIntoFormulaLines(value);
 }
 
-/** What the local engine reads an image as: one formula, or a page of text and formulas (document mode). */
-export type OcrReadMode = "formula" | "document";
-
 export interface OcrImageRequest {
   bytes: number[];
   extension: string;
   model: OcrModelName;
-  /** local engine only; absent = "formula" */
-  mode?: OcrReadMode;
 }
 
 const SUPPORTED_EXTENSIONS = new Set([
@@ -689,14 +684,13 @@ export function validateOcrImage(file: File) {
   }
 }
 
-export async function fileToOcrRequest(file: File, mode: OcrReadMode = "formula"): Promise<OcrImageRequest> {
+export async function fileToOcrRequest(file: File): Promise<OcrImageRequest> {
   validateOcrImage(file);
   const buffer = await file.arrayBuffer();
   return {
     bytes: Array.from(new Uint8Array(buffer)),
     extension: getImageExtension(file),
     model: LOCAL_OCR_MODEL.id,
-    mode,
   };
 }
 

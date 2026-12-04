@@ -227,7 +227,6 @@ function createDocumentEditorAdapter(document: () => DocumentEditorHandle | null
       ? Boolean(place?.formula && open && open.field === place.formula.field && open.field.isConnected)
       : Boolean(open);
   };
-  const acceptsMarkdownAt = (target: MathEditorInsertionTarget | null) => Boolean(document()?.view()) && !placeIsInFormula(target);
   const insertMarkdownAt = (target: MathEditorInsertionTarget | null, markdown: string): boolean | null => {
     const view = document()?.view();
     if (!view) return false;
@@ -253,7 +252,6 @@ function createDocumentEditorAdapter(document: () => DocumentEditorHandle | null
     insertLatex,
     insertLatexAt,
     insertMarkdownAt,
-    acceptsMarkdownAt,
     appendLatex: insertLatex,
     focus: () => document()?.focus(),
     addLine: () => undefined,

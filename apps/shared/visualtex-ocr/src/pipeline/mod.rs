@@ -83,7 +83,7 @@ impl Ocr<'_> {
             let mut block = Block::new("formula", whole::full_image_box(width, height), text, score, "formula_rec");
             block.confidence_flags = latex::latex_quality_flags(&block.text).into_iter().map(String::from).collect();
             let blocks = layout::annotate_blocks(&[block], size);
-            return Ok(MixedResult { text: layout::merge_blocks_text(&blocks), regions: Vec::new(), blocks, provider });
+            return Ok(MixedResult { text: crate::page::markdown(&crate::page::paragraphs(&blocks), true), regions: Vec::new(), blocks, provider });
         }
 
         // 5. a page: display lines become display boxes, then every formula box is read
@@ -115,6 +115,6 @@ impl Ocr<'_> {
         let blocks = layout::resolve_formula_text_conflicts(&blocks, size);
         let ordered = layout::annotate_blocks(&blocks, size);
         let regions = text_blocks.iter().map(|b| Region { bbox: b.bbox, text: b.text.clone(), score: b.score }).collect();
-        Ok(MixedResult { text: layout::merge_blocks_text(&ordered), regions, blocks: ordered, provider })
+        Ok(MixedResult { text: crate::page::markdown(&crate::page::paragraphs(&ordered), true), regions, blocks: ordered, provider })
     }
 }

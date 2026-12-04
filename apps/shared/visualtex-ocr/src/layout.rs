@@ -5,7 +5,7 @@
 //!   [`is_informative_box`] with upstream's two threshold sets (4.4).
 //! - Block post-processing: [`resolve_formula_text_conflicts`] (8.3),
 //!   [`group_blocks_into_lines`] (8.4), [`annotate_blocks`] (8.5), [`is_two_column_layout`] (8.6),
-//!   [`merge_blocks_text`] (8.7).
+//!   [`merged_text_lines`] (8.7's grouping; the text itself is written by [`crate::page`]).
 //!
 //! Blocks keep upstream's string fields (`kind`, `role`, `source`) so the rules read like the
 //! Python and the JSON is the same. Python semantics that matter here and are reproduced:
@@ -1069,46 +1069,8 @@ pub fn resolve_formula_text_conflicts(blocks: &[Block], image_size: Option<Size>
 // Text output (8.7)
 // ---------------------------------------------------------------------------------------------
 
-/// `merge_blocks_text(blocks)`: regroups the blocks (page size taken from the first block), wraps
-/// display formulas in `$$\n...\n$$` on their own paragraph and inline (`embedding`) formulas in
-/// ` $...$ `.
-pub fn merge_blocks_text(blocks: &[Block]) -> String {
-    let refs: Vec<&Block> = blocks.iter().collect();
-    let lines = group_refs(&refs, None, None, false);
-    let mut line_texts: Vec<String> = Vec::new();
-    for line in &lines {
-        let mut parts: Vec<String> = Vec::new();
-        let mut has_isolated = false;
-        for b in line {
-            let text = strip(&b.text);
-            if text.is_empty() {
-                continue;
-            }
-            if b.is_display == Some(true) || b.kind == "isolated" {
-                has_isolated = true;
-                parts.push(format!("$$\n{text}\n$$"));
-            } else if b.kind == "embedding" {
-                parts.push(format!(" ${text}$ "));
-            } else {
-                parts.push(text.to_string());
-            }
-        }
-        let joined = smart_join(&parts);
-        let merged = strip(&joined);
-        if !merged.is_empty() {
-            line_texts.push(if has_isolated { format!("\n{merged}\n") } else { merged.to_string() });
-        }
-    }
-    let mut text = line_texts.join("\n");
-    while text.contains("\n\n\n") {
-        text = text.replace("\n\n\n", "\n\n");
-    }
-    strip(&text).to_string()
-}
-
-/// The output lines of [`merge_blocks_text`], one entry per line it writes, in the same order:
-/// the same grouping, blocks with empty (stripped) text dropped, lines left empty dropped. VisualTeX uses it to build one LaTeX row per
-/// line of the merged text without re-parsing the Markdown.
+/// The printed lines of the page in reading order (upstream `merge_blocks_text`'s grouping): blocks with
+/// empty (stripped) text dropped, lines left empty dropped. [`crate::page`] writes them as Markdown.
 pub fn merged_text_lines(blocks: &[Block]) -> Vec<Vec<&Block>> {
     let refs: Vec<&Block> = blocks.iter().collect();
     let lines = group_refs(&refs, None, None, false);
