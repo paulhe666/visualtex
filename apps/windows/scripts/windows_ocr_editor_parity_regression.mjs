@@ -39,28 +39,28 @@ const ocrProviderNative = (await source("src-tauri/src/ocr/provider.rs")) +
 const officeServer = await rustModule("src-tauri/src/office/server");
 const officeState = await source("src-tauri/src/office/state.rs");
 
-// Quick OCR must minimize the native main window before launching either
-// capture workflow. Frontend-only minimization used to be swallowed on focus
-// races and was not equivalent to the macOS implementation.
+// Quick OCR hides the native main window before VisualTeX's own screenshot
+// freezes the screen (no minimise animation in the frozen image), then
+// restores it through the native Win32 foreground path.
 assert.ok(quickOcrNative.includes('get_webview_window("main")'));
-assert.ok(quickOcrNative.includes(".minimize()"));
-assert.ok(quickOcrNative.includes("Duration::from_millis(180)"));
+assert.ok(quickOcrNative.includes(".hide()"));
+assert.ok(quickOcrNative.includes("Duration::from_millis(HIDE_SETTLE_MS)"));
 assert.ok(quickOcrNative.includes("ensure_main_window(&app)"));
 assert.ok(quickOcrNative.includes("restore_visualtex_foreground_window"));
 assert.ok(quickOcrNative.includes("SetForegroundWindow(hwnd)"));
 assert.ok(quickOcrNative.includes("if unsafe { GetForegroundWindow() } == hwnd"));
 assert.ok(!quickOcr.includes("minimizeForOcrCapture"));
-assert.ok(quickOcr.includes('"windows" | "pixpin" | "clipboard"'));
-assert.ok(quickOcr.includes("captureWindowsClipboardImage(captureMode)"));
-assert.ok(quickOcrNative.includes("ms-screenclip:"));
-assert.ok(quickOcrNative.includes("PixPin.exe"));
-assert.ok(quickOcrNative.includes("Get-Process -Name 'PixPin'"));
-assert.ok(quickOcrNative.includes("Start-Process -FilePath $pixpin | Out-Null"));
-assert.ok(quickOcrNative.includes("pixpin.screenShot(ShotAction.Copy)"));
-assert.ok(quickOcrNative.includes('"clipboard" | "system-screenshot"'));
-// the shared 识别▾ menu lists the app's capture modes (src/platform/quickOcr.ts)
+// one capture: VisualTeX's own region screenshot, no system tool, PixPin or PowerShell
+assert.ok(quickOcrNative.includes("crate::screen_capture::capture_region_png()"));
+for (const gone of ["ms-screenclip:", "PixPin", "powershell.exe", "GetClipboardSequenceNumber"]) {
+  assert.ok(!quickOcrNative.includes(gone), gone);
+}
+assert.ok(quickOcr.includes('export type QuickOcrCaptureMode = "visualtex";'));
+assert.ok(quickOcr.includes('invoke<unknown>("capture_windows_quick_ocr")'));
+assert.ok(quickOcr.includes('id: "visualtex"'));
+// the shared 识别 menu lists capture modes only where there is a choice (the Mac's)
 assert.ok(editorWorkspace.includes("id: `capture-${item.id}`"));
-for (const mode of ['id: "windows"', 'id: "pixpin"', 'id: "clipboard"']) assert.ok(quickOcr.includes(mode), mode);
+assert.ok(editorWorkspace.includes("QUICK_OCR_CAPTURE_MODES.length > 1"));
 
 // Silent OCR must be a native closed loop: global hotkey -> screenshot -> OCR
 // -> selected source wrapper -> clipboard. It must not depend on a live React
@@ -72,8 +72,7 @@ assert.ok(silentOcrNative.includes("format_silent_ocr_latex"));
 assert.ok(silentOcrNative.includes("write_clipboard_text"));
 assert.ok(silentOcrNative.includes("silent-ocr.json"));
 assert.ok(silentOcrNative.includes("copy_format"));
-assert.ok(silentOcrNative.includes("capture_mode"));
-assert.ok(silentOcrNative.includes("&capture_mode"));
+assert.ok(!silentOcrNative.includes("capture_mode"));
 assert.ok(silentOcrNative.includes('"display-bracket"'));
 assert.ok(silentOcrNative.includes('"align-star"'));
 assert.ok(silentOcrNative.includes('"equation-star-split"'));

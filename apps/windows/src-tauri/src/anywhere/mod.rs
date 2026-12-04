@@ -1523,8 +1523,7 @@ pub(crate) async fn anywhere_capture_screenshot(app: AppHandle) -> Result<Option
     };
     ime::send(serde_json::json!({ "t": "hold", "on": true }));
     let capture = tauri::async_runtime::spawn_blocking(move || {
-        let mode = crate::windows_silent_ocr_hotkey::configured_capture_mode();
-        let capture = crate::windows_quick_ocr::capture_windows_quick_ocr_bytes(&mode, 60_000);
+        let capture = crate::windows_quick_ocr::capture_windows_quick_ocr_bytes();
         deliver::restore_foreground(back_to);
         capture
     })

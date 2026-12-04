@@ -139,7 +139,6 @@ pub(crate) fn configure_silent_ocr(
     app: AppHandle,
     enabled: bool,
     copy_format: String,
-    capture_mode: String,
 ) -> Result<String, String> {
-    crate::windows_silent_ocr_hotkey::configure(&app, enabled, &copy_format, &capture_mode)
+    crate::windows_silent_ocr_hotkey::configure(&app, enabled, &copy_format)
 }

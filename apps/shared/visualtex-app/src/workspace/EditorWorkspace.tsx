@@ -430,7 +430,7 @@ export function EditorWorkspace({
         onSelect: () => onSilentOcrEnabledChange(!silentOcrEnabled),
       });
     }
-    if (onQuickOcr && onQuickOcrCaptureModeChange) {
+    if (onQuickOcr && onQuickOcrCaptureModeChange && QUICK_OCR_CAPTURE_MODES.length > 1) {
       recognizeMenuItems.push({ kind: "section", id: "capture", label: isEn ? "Screenshot" : "截图方式" });
       for (const item of QUICK_OCR_CAPTURE_MODES) {
         recognizeMenuItems.push({

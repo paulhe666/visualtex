@@ -32,6 +32,8 @@ mod settings_snapshot;
 mod updater;
 #[cfg(windows)]
 mod windows_quick_ocr;
+#[cfg(target_os = "windows")]
+mod screen_capture;
 #[cfg(windows)]
 mod windows_silent_ocr_hotkey;
 

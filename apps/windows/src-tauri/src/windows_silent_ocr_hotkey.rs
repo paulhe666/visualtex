@@ -32,8 +32,6 @@ const SILENT_OCR_CONFIG_FILE: &str = "silent-ocr.json";
 const SILENT_OCR_HUD_LABEL: &str = "silent-ocr-hud";
 const SILENT_OCR_HUD_EVENT: &str = "visualtex-silent-ocr-status";
 const DEFAULT_SILENT_OCR_COPY_FORMAT: &str = "display-dollar";
-const DEFAULT_SILENT_OCR_CAPTURE_MODE: &str = "windows";
-const SILENT_OCR_CAPTURE_TIMEOUT_MS: u64 = 60_000;
 const ALLOWED_SILENT_OCR_COPY_FORMATS: &[&str] = &[
     "raw",
     "mixed-inline-display",
@@ -106,12 +104,6 @@ unsafe extern "system" {
 struct SilentOcrConfiguration {
     enabled: bool,
     copy_format: String,
-    #[serde(default = "default_silent_ocr_capture_mode")]
-    capture_mode: String,
-}
-
-fn default_silent_ocr_capture_mode() -> String {
-    DEFAULT_SILENT_OCR_CAPTURE_MODE.to_string()
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -127,7 +119,6 @@ impl Default for SilentOcrConfiguration {
         Self {
             enabled: false,
             copy_format: DEFAULT_SILENT_OCR_COPY_FORMAT.to_string(),
-            capture_mode: default_silent_ocr_capture_mode(),
         }
     }
 }
@@ -147,15 +138,6 @@ static HUD_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 fn configuration_store() -> &'static Mutex<SilentOcrConfiguration> {
     CONFIGURATION.get_or_init(|| Mutex::new(SilentOcrConfiguration::default()))
-}
-
-/// The screenshot source chosen in the main app (it configures silent OCR with
-/// its quick-OCR capture mode); the Office editor's quick OCR uses it too.
-pub(crate) fn configured_capture_mode() -> String {
-    configuration_store()
-        .lock()
-        .map(|configuration| configuration.capture_mode.clone())
-        .unwrap_or_else(|_| default_silent_ocr_capture_mode())
 }
 
 fn hud_status_store() -> &'static Mutex<SilentOcrHudPayload> {
@@ -201,11 +183,6 @@ fn load_configuration(app: &AppHandle) -> SilentOcrConfiguration {
     if !ALLOWED_SILENT_OCR_COPY_FORMATS.contains(&configuration.copy_format.as_str()) {
         configuration.copy_format = DEFAULT_SILENT_OCR_COPY_FORMAT.to_string();
     }
-    configuration.capture_mode = crate::windows_quick_ocr::normalize_capture_mode(
-        &configuration.capture_mode,
-    )
-    .unwrap_or(DEFAULT_SILENT_OCR_CAPTURE_MODE)
-    .to_string();
     configuration
 }
 
@@ -678,13 +655,7 @@ fn format_silent_ocr_latex(lines: &[String], format: &str) -> String {
 }
 
 async fn run_silent_ocr(app: AppHandle, configuration: SilentOcrConfiguration) -> Result<(), String> {
-    let capture_mode = configuration.capture_mode.clone();
-    let capture = tauri::async_runtime::spawn_blocking(move || {
-        crate::windows_quick_ocr::capture_windows_quick_ocr_bytes(
-            &capture_mode,
-            SILENT_OCR_CAPTURE_TIMEOUT_MS,
-        )
-    })
+    let capture = tauri::async_runtime::spawn_blocking(crate::windows_quick_ocr::capture_windows_quick_ocr_bytes)
     .await
     .map_err(|error| format!("Silent OCR screenshot task failed: {error}"))??;
     let Some(bytes) = capture else {
@@ -877,20 +848,16 @@ pub(crate) fn configure(
     app: &AppHandle,
     enabled: bool,
     copy_format: &str,
-    capture_mode: &str,
 ) -> Result<String, String> {
     let normalized_copy_format = copy_format.trim();
     if !ALLOWED_SILENT_OCR_COPY_FORMATS.contains(&normalized_copy_format) {
         return Err("Unsupported silent OCR LaTeX copy format".to_string());
     }
-    let normalized_capture_mode =
-        crate::windows_quick_ocr::normalize_capture_mode(capture_mode)?;
 
     let registered_shortcut = set_registered(enabled)?;
     let next = SilentOcrConfiguration {
         enabled,
         copy_format: normalized_copy_format.to_string(),
-        capture_mode: normalized_capture_mode.to_string(),
     };
     {
         let mut configuration = configuration_store()
