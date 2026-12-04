@@ -61,8 +61,9 @@ impl Ocr<'_> {
         // 2. detect
         enter(Stage::Detect)?;
         let detected = self.m.formula_det.as_mut().unwrap().detect(&rgb)?;
-        let formula_boxes: Vec<FormulaBox> =
-            detected.into_iter().filter(|f| layout::is_informative_box(rgb.view(), &f.box_, &InformativeParams::FORMULA)).collect();
+        let formula_boxes: Vec<FormulaBox> = crate::formula_det::merge_contained(
+            detected.into_iter().filter(|f| layout::is_informative_box(rgb.view(), &f.box_, &InformativeParams::FORMULA)).collect(),
+        );
 
         // 3. one display formula, or a page (the text read here is kept for the page)
         let mut one_display = display::is_formula_dominant_image(rgb.view(), &formula_boxes)?;

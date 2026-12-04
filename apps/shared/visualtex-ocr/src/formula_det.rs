@@ -288,6 +288,34 @@ pub fn decode_output(
         .collect()
 }
 
+/// Share of a box's area inside a larger box above which it is a piece of that box.
+const CONTAINED: f64 = 0.8;
+
+/// VisualTeX: a box lying mostly inside a larger box is a piece of the same formula (NMS keeps it,
+/// its IoU with the larger box being small); the piece goes and the larger box grows to cover it.
+pub fn merge_contained(boxes: Vec<FormulaBox>) -> Vec<FormulaBox> {
+    let rects: Vec<[f64; 4]> = boxes.iter().map(|f| f.xyxy()).collect();
+    let area = |r: &[f64; 4]| (r[2] - r[0]).max(0.0) * (r[3] - r[1]).max(0.0);
+    let inside = |a: &[f64; 4], b: &[f64; 4]| {
+        let inter = (a[2].min(b[2]) - a[0].max(b[0])).max(0.0) * (a[3].min(b[3]) - a[1].max(b[1])).max(0.0);
+        area(b) > area(a) && inter >= CONTAINED * area(a)
+    };
+    let pieces: Vec<bool> = rects.iter().map(|a| rects.iter().any(|b| inside(a, b))).collect();
+    let mut kept = Vec::new();
+    for (i, mut f) in boxes.into_iter().enumerate() {
+        if pieces[i] {
+            continue;
+        }
+        let mut r = rects[i];
+        for p in rects.iter().filter(|p| inside(p, &rects[i])) {
+            r = [r[0].min(p[0]), r[1].min(p[1]), r[2].max(p[2]), r[3].max(p[3])];
+        }
+        f.box_ = [[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]]];
+        kept.push(f);
+    }
+    kept
+}
+
 /// `sorted(root.glob("*mfd*.onnx"))[0]`. pathlib's glob also matches dot files, and on Windows it
 /// matches case-insensitively.
 pub fn find_model(model_dir: &Path) -> Result<PathBuf> {
@@ -371,5 +399,22 @@ impl FormulaDetector {
             self.confidence_threshold,
             self.iou_threshold,
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fbox(x1: f64, y1: f64, x2: f64, y2: f64, score: f64) -> FormulaBox {
+        FormulaBox { box_: [[x1, y1], [x2, y1], [x2, y2], [x1, y2]], score, kind: FormulaKind::Embedding }
+    }
+
+    #[test]
+    fn a_piece_inside_a_larger_box_merges_into_it() {
+        // "T = T_c, h = 0" and the "h = 0" box NMS kept inside it, slightly wider, beside a separate box
+        let kept = merge_contained(vec![fbox(571.0, 11.0, 675.0, 57.0, 0.90), fbox(1151.0, 10.0, 1414.0, 57.0, 0.77), fbox(1312.9, 12.9, 1414.6, 55.0, 0.38)]);
+        assert_eq!(kept.iter().map(|f| f.score).collect::<Vec<_>>(), vec![0.90, 0.77]);
+        assert_eq!(kept[1].xyxy(), [1151.0, 10.0, 1414.6, 57.0]);
     }
 }
