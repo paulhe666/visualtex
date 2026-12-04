@@ -43,8 +43,11 @@ const officeState = await source("src-tauri/src/office/state.rs");
 // freezes the screen (no minimise animation in the frozen image), then
 // restores it through the native Win32 foreground path.
 assert.ok(quickOcrNative.includes('get_webview_window("main")'));
-assert.ok(quickOcrNative.includes(".hide()"));
-assert.ok(quickOcrNative.includes("Duration::from_millis(HIDE_SETTLE_MS)"));
+// hidden at once (no fade-out in the frozen image): transitions off, wait until gone and composed
+assert.ok(quickOcrNative.includes("hide_for_capture(window)"));
+assert.ok(quickOcrNative.includes("DWMWA_TRANSITIONS_FORCEDISABLED"));
+assert.ok(quickOcrNative.includes("DwmFlush()"));
+assert.ok(quickOcrNative.includes("restore_after_capture(window)"));
 assert.ok(quickOcrNative.includes("ensure_main_window(&app)"));
 assert.ok(quickOcrNative.includes("restore_visualtex_foreground_window"));
 assert.ok(quickOcrNative.includes("SetForegroundWindow(hwnd)"));

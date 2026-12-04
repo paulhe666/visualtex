@@ -190,13 +190,19 @@ pub(super) async fn capture_ocr_screenshot(
         Err(response) => return *response,
     };
     let editor = app.get_webview_window(OFFICE_EDITOR_WINDOW_LABEL);
+    // the screenshot freezes the screen at once: the editor must already be gone (as the main app's)
+    let capture = tauri::async_runtime::spawn_blocking({
+        let editor = editor.clone();
+        move || {
+            if let Some(window) = editor.as_ref() {
+                let _ = crate::windows_quick_ocr::hide_for_capture(window);
+            }
+            crate::windows_quick_ocr::capture_windows_quick_ocr_image()
+        }
+    })
+    .await;
     if let Some(window) = editor.as_ref() {
-        // the screenshot freezes the screen at once: the editor must already be gone (as the main app's)
-        let _ = window.hide();
-        tokio::time::sleep(std::time::Duration::from_millis(crate::windows_quick_ocr::HIDE_SETTLE_MS)).await;
-    }
-    let capture = tauri::async_runtime::spawn_blocking(crate::windows_quick_ocr::capture_windows_quick_ocr_image).await;
-    if let Some(window) = editor.as_ref() {
+        crate::windows_quick_ocr::restore_after_capture(window);
         let _ = bring_session_window_to_front(window, None);
     }
     match capture {

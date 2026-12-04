@@ -4,11 +4,15 @@ use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use serde::Serialize;
 use std::ffi::c_void;
 use std::thread;
-use std::time::Duration;
-use tauri::{AppHandle, Manager};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Manager, WebviewWindow};
+use windows::core::BOOL;
+use windows::Win32::Foundation::HWND;
+use windows::Win32::Graphics::Dwm::{DwmFlush, DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED};
+use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
 
-/// After hiding a window, before the screenshot freezes the screen: DWM drops the window from the screen.
-pub(crate) const HIDE_SETTLE_MS: u64 = 80;
+/// Longest wait for a hidden window to leave the screen before the screenshot freezes it.
+const HIDE_WAIT_MS: u64 = 400;
 const CF_UNICODETEXT: u32 = 13;
 const GMEM_MOVEABLE: u32 = 0x0002;
 const CLIPBOARD_OPEN_RETRIES: usize = 25;
@@ -48,6 +52,49 @@ unsafe extern "system" {
 pub(crate) struct WindowsQuickOcrCapture {
     data_base64: String,
     extension: String,
+}
+
+/// Hides a window at once for the screenshot, which freezes the screen as it is: Windows' fade-out
+/// would still show the window half transparent. The window's DWM transitions are turned off, the
+/// window hidden, then the wait goes on until it is no longer visible and DWM has composed the screen
+/// without it. [`restore_after_capture`] turns the transitions back on.
+pub(crate) fn hide_for_capture(window: &WebviewWindow) -> Result<(), String> {
+    let hwnd = window.hwnd().ok().map(|hwnd| HWND(hwnd.0 as *mut c_void));
+    if let Some(hwnd) = hwnd {
+        set_transitions(hwnd, false);
+    }
+    window.hide().map_err(|error| format!("Unable to hide VisualTeX for the screenshot: {error}"))?;
+    if let Some(hwnd) = hwnd {
+        let started = Instant::now();
+        while unsafe { IsWindowVisible(hwnd) }.as_bool() && started.elapsed() < Duration::from_millis(HIDE_WAIT_MS) {
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+    unsafe {
+        // two compositions: the frame being built when the window went, then one without it
+        let _ = DwmFlush();
+        let _ = DwmFlush();
+    }
+    Ok(())
+}
+
+/// Turns a window's transitions back on after [`hide_for_capture`] (call it once the window is shown).
+pub(crate) fn restore_after_capture(window: &WebviewWindow) {
+    if let Ok(hwnd) = window.hwnd() {
+        set_transitions(HWND(hwnd.0 as *mut c_void), true);
+    }
+}
+
+fn set_transitions(hwnd: HWND, enabled: bool) {
+    let disabled = BOOL::from(!enabled);
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_TRANSITIONS_FORCEDISABLED,
+            &disabled as *const BOOL as *const c_void,
+            std::mem::size_of::<BOOL>() as u32,
+        );
+    }
 }
 
 /// VisualTeX's own region screenshot (`screen_capture`) as base64 PNG; None when cancelled.
@@ -233,22 +280,28 @@ pub(crate) fn write_clipboard_text(text: &str) -> Result<(), String> {
 pub(crate) async fn capture_windows_quick_ocr(
     app: AppHandle,
 ) -> Result<Option<WindowsQuickOcrCapture>, String> {
-    if let Some(window) = app.get_webview_window("main") {
-        // The screenshot freezes the screen at once, so the window must already be gone: hidden (no
-        // minimise animation), then shown again by ensure_main_window.
-        window
-            .hide()
-            .map_err(|error| format!("Unable to hide VisualTeX for quick OCR: {error}"))?;
-        tokio::time::sleep(Duration::from_millis(HIDE_SETTLE_MS)).await;
-    }
-    let capture_result = tauri::async_runtime::spawn_blocking(capture_windows_quick_ocr_image)
-        .await
-        .map_err(|error| format!("Screenshot task failed: {error}"))
-        .and_then(|result| result);
+    // The screenshot freezes the screen at once, so the window must already be gone (hidden at once,
+    // then shown again by ensure_main_window).
+    let main = app.get_webview_window("main");
+    let capture_result = tauri::async_runtime::spawn_blocking({
+        let main = main.clone();
+        move || {
+            if let Some(window) = main.as_ref() {
+                hide_for_capture(window)?;
+            }
+            capture_windows_quick_ocr_image()
+        }
+    })
+    .await
+    .map_err(|error| format!("Screenshot task failed: {error}"))
+    .and_then(|result| result);
 
     let restore_result = crate::app_lifecycle::ensure_main_window(&app)
         .map(|_| ())
         .and_then(|_| restore_visualtex_foreground_window());
+    if let Some(window) = main.as_ref() {
+        restore_after_capture(window);
+    }
     match (capture_result, restore_result) {
         (Ok(capture), Ok(())) => Ok(capture),
         (Err(capture_error), Ok(())) => Err(capture_error),

@@ -64,6 +64,7 @@ webview2-com = "0.38"
 version = "0.61"
 features = [
   "Win32_Foundation",
+  "Win32_Graphics_Dwm",
   "Win32_Graphics_Dxgi",
   "Win32_Graphics_Dxgi_Common",
   "Win32_Graphics_Gdi",
