@@ -164,15 +164,21 @@ pub fn ctc_decode_argmax(idx: &[usize], prob: &[f32], characters: &[String]) -> 
         let keep = (s == 0 || idx[s] != idx[s - 1]) && idx[s] != 0;
         if keep {
             text.push_str(characters.get(idx[s]).map(String::as_str).unwrap_or(""));
-            conf.push(python_round(prob[s] as f64, 5));
+            conf.push(prob[s] as f64);
         }
     }
+    (text, ctc_score(&conf))
+}
+
+/// The score of a decoded text from its kept steps' probabilities: each rounded to 5 digits, their mean (0 for
+/// none) rounded to 5 digits.
+pub fn ctc_score(probabilities: &[f64]) -> f64 {
+    let mut conf: Vec<f64> = probabilities.iter().map(|&p| python_round(p, 5)).collect();
     if conf.is_empty() {
         conf.push(0.0);
     }
     let mean = numpy_pairwise_sum(&conf) / conf.len() as f64;
-    let score = (mean * 100000.0).round_ties_even() / 100000.0;
-    (text, score)
+    (mean * 100000.0).round_ties_even() / 100000.0
 }
 
 // ---------------------------------------------------------------------------------------------

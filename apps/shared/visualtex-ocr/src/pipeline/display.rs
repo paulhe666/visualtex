@@ -17,8 +17,9 @@ const FORMULA_DOMINANT_MIN_INK_COVERAGE: f64 = 0.95;
 /// The display lines of a page as display boxes (see `mixed_after_prep`): visual lines are blocks
 /// chained by vertical overlap; a line is a display line when it holds a formula box, starts more
 /// than 1.5 em right of the page's left margin, and its text is not dominant prose (narrower than
-/// its formulas, or not prose). Display lines closer than 1.2 em become one box (kind Isolated);
-/// the formula boxes inside it go, the others stay.
+/// its formulas, or not prose). Display lines closer than 1.2 em become one box (kind Isolated), with at most
+/// one equation number (a second numbered line starts the next display); the formula boxes inside it go, the
+/// others stay.
 pub(super) fn group_display_lines(boxes: Vec<FormulaBox>, texts: &[Block]) -> Vec<FormulaBox> {
     #[derive(Clone)]
     struct Item {
@@ -59,8 +60,8 @@ pub(super) fn group_display_lines(boxes: Vec<FormulaBox>, texts: &[Block]) -> Ve
         let r = root(&mut line, i);
         groups.entry(r).or_default().push(i);
     }
-    // display lines: (top, bottom, x1, x2)
-    let mut displays: Vec<[f64; 4]> = Vec::new();
+    // display lines: (top, bottom, x1, x2) and whether the line carries an equation number
+    let mut displays: Vec<([f64; 4], bool)> = Vec::new();
     for members in groups.values() {
         let has_formula = members.iter().any(|&i| items[i].text.is_none());
         if !has_formula {
@@ -83,24 +84,29 @@ pub(super) fn group_display_lines(boxes: Vec<FormulaBox>, texts: &[Block]) -> Ve
         let centred = x1 > margin + 1.5 * em;
         let prose = if centred { !note && text_w >= formula_w && is_prose_line(&words.join(" ")) } else { line_is_prose(&words.join(" "), text_w, formula_w, note) };
         if (centred || note) && !prose {
-            displays.push([y1, y2, x1, x2]);
+            let numbered = words.iter().any(|w| layout::is_formula_label_text(w));
+            displays.push(([y1, y2, x1, x2], numbered));
         }
     }
     if displays.is_empty() {
         return boxes;
     }
-    displays.sort_by(|a, b| a[0].total_cmp(&b[0]));
-    let mut merged: Vec<[f64; 4]> = Vec::new();
-    for d in displays {
+    displays.sort_by(|a, b| a.0[0].total_cmp(&b.0[0]));
+    // close display lines are one display, which carries at most one equation number: a second numbered line
+    // is the next equation
+    let mut merged: Vec<([f64; 4], bool)> = Vec::new();
+    for (d, numbered) in displays {
         match merged.last_mut() {
-            Some(m) if d[0] - m[1] < 1.2 * em => {
+            Some((m, has_number)) if d[0] - m[1] < 1.2 * em && !(*has_number && numbered) => {
                 m[1] = m[1].max(d[1]);
                 m[2] = m[2].min(d[2]);
                 m[3] = m[3].max(d[3]);
+                *has_number |= numbered;
             }
-            _ => merged.push(d),
+            _ => merged.push((d, numbered)),
         }
     }
+    let merged: Vec<[f64; 4]> = merged.into_iter().map(|(m, _)| m).collect();
     let mut out: Vec<FormulaBox> = Vec::new();
     let inside = |f: &FormulaBox, m: &[f64; 4]| {
         let r = f.xyxy();

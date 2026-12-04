@@ -1,5 +1,6 @@
 //! Stage 6: the text lines of a page, detected on the page and read on the page with the formulas
-//! painted white (upstream `_mixed_text_ocr`), small pages detected enlarged.
+//! painted white (upstream `_mixed_text_ocr`), small pages detected enlarged; a piece between formulas that
+//! reads alone as one character is read in its line.
 
 use ndarray::{Array3, ArrayView3};
 
@@ -8,7 +9,7 @@ use crate::image_io;
 use crate::latex::pystr;
 use crate::layout::{self, Block, Box4, InformativeParams};
 use crate::text_det::{self, points_to_box};
-use crate::text_rec;
+use crate::text_rec::{self, RecChar};
 use crate::Result;
 
 impl Ocr<'_> {
@@ -37,7 +38,11 @@ impl Ocr<'_> {
     }
 
     /// `_mixed_text_ocr`: text lines detected on the unmasked page, split around the formula
-    /// boxes, recognised from the page with the formulas painted white.
+    /// boxes, recognised from the page with the formulas painted white. VisualTeX: a short piece between formulas
+    /// (no wider than the line is high) that reads alone as one character or nothing (、 between two formulas, 。
+    /// after one: `,`, `o`, or dropped as too small) takes its text from its line read whole, where the mark has
+    /// the line around it, when that reading passes the score a piece needs. Every other piece is read as
+    /// upstream reads it (a whole line read with the formulas white loses characters of longer text).
     pub(super) fn mixed_text_ocr(&mut self, rgb: ArrayView3<u8>, formula_boxes: &[Box4]) -> Result<Vec<Block>> {
         let (height, width, _) = rgb.dim();
         let bgr = image_io::rgb_to_bgr(rgb);
@@ -46,30 +51,69 @@ impl Ocr<'_> {
 
         let detected = self.detect_text_small_aware(&bgr)?;
         let mut segments: Vec<Box4> = Vec::new();
+        // lines crossed by formulas with their one-character pieces
+        let mut lone: Vec<(Box4, Vec<Box4>)> = Vec::new();
         for det in &detected {
             let text_box = points_to_box(&det.points);
             if !layout::is_informative_box(bgr.view(), &text_box, &InformativeParams::TEXT) {
                 continue;
             }
-            segments.extend(
-                layout::split_text_box_around_formulas(&text_box, formula_boxes)
-                    .into_iter()
-                    .filter(|p| layout::is_informative_box(masked_bgr.view(), p, &InformativeParams::TEXT)),
-            );
-        }
-        if segments.is_empty() {
-            return Ok(Vec::new());
+            let pieces = layout::split_text_box_around_formulas(&text_box, formula_boxes);
+            let crossed = !(pieces.len() == 1 && layout::box_to_xyxy(&pieces[0]) == layout::box_to_xyxy(&text_box));
+            let [_, top, _, bottom] = layout::box_to_xyxy(&text_box);
+            let small: Vec<Box4> = pieces
+                .iter()
+                .filter(|p| {
+                    let [left, _, right, _] = layout::box_to_xyxy(p);
+                    right - left <= bottom - top
+                })
+                .copied()
+                .collect();
+            if crossed && !small.is_empty() {
+                lone.push((text_box, small));
+            }
+            segments.extend(pieces.into_iter().filter(|p| layout::is_informative_box(masked_bgr.view(), p, &InformativeParams::TEXT)));
         }
         let crops: Vec<Array3<u8>> = segments.iter().map(|seg| text_rec::crop_text_box(masked_bgr.view(), seg)).collect::<Result<_>>()?;
-        let results = self.m.text_rec.as_mut().unwrap().recognize(&crops)?;
+        let mut results: Vec<(Box4, String, f64)> =
+            segments.iter().zip(self.m.text_rec.as_mut().unwrap().recognize(&crops)?).map(|(seg, (text, score))| (*seg, text, score)).collect();
         let min_score = self.min_text_score;
-        Ok(segments
-            .iter()
-            .zip(results)
-            .filter_map(|(seg, (text, score))| {
+        if !lone.is_empty() {
+            let crops: Vec<Array3<u8>> = lone.iter().map(|(line, _)| text_rec::crop_text_box(masked_bgr.view(), line)).collect::<Result<_>>()?;
+            let read = self.m.text_rec.as_mut().unwrap().recognize_chars(&crops)?;
+            for (((line, small), chars), crop) in lone.iter().zip(read).zip(&crops) {
+                let [x1, _, x2, _] = layout::box_to_xyxy(line);
+                let scale = (x2 - x1) / crop.dim().1.max(1) as f64;
+                for piece in small {
+                    // only a piece read alone as one character or nothing lacks its context
+                    let own = results.iter().find(|r| layout::box_to_xyxy(&r.0) == layout::box_to_xyxy(piece));
+                    if own.is_some_and(|r| pystr::strip(&r.1).chars().count() > 1) {
+                        continue;
+                    }
+                    let [p1, _, p2, _] = layout::box_to_xyxy(piece);
+                    let inside: Vec<&RecChar> = chars.iter().filter(|c| (p1..p2).contains(&(x1 + c.x * scale))).collect();
+                    if inside.iter().all(|c| c.text.trim().is_empty()) {
+                        continue;
+                    }
+                    let text: String = inside.iter().map(|c| c.text.as_str()).collect();
+                    let score = text_rec::ctc_score(&inside.iter().map(|c| c.conf).collect::<Vec<_>>());
+                    // the line's reading replaces the piece's only when it passes the same score
+                    if score < min_score {
+                        continue;
+                    }
+                    match results.iter_mut().find(|r| layout::box_to_xyxy(&r.0) == layout::box_to_xyxy(piece)) {
+                        Some(r) => (r.1, r.2) = (text, score),
+                        None => results.push((*piece, text, score)),
+                    }
+                }
+            }
+        }
+        Ok(results
+            .into_iter()
+            .filter_map(|(seg, text, score)| {
                 let cleaned = pystr::strip(&text);
                 // Upstream skips `score < min_text_score` (so a NaN score would be kept).
-                (!cleaned.is_empty() && !(score < min_score)).then(|| Block::new("text", *seg, cleaned, score, "text_rec"))
+                (!cleaned.is_empty() && !(score < min_score)).then(|| Block::new("text", seg, cleaned, score, "text_rec"))
             })
             .collect())
     }
