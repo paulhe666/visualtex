@@ -519,7 +519,7 @@ fn bicubic_tab() -> &'static [[i16; 16]; 1024] {
 /// table. Neither IPP nor the newer warp kernels handle INTER_CUBIC, so this is the path OpenCV
 /// 4.x really runs.
 pub fn warp_perspective_cubic_replicate(src: ArrayView3<u8>, m: &[f64; 9], out_w: usize, out_h: usize) -> Result<Array3<u8>> {
-    let (in_h, in_w, cn) = dims(&src);
+    let (in_h, in_w, _) = dims(&src);
     if in_w == 0 || in_h == 0 {
         return Err(Error::InvalidInput("warpPerspective on an empty image".into()));
     }
@@ -527,9 +527,70 @@ pub fn warp_perspective_cubic_replicate(src: ArrayView3<u8>, m: &[f64; 9], out_w
         // OpenCV would silently use the source size instead; callers must not rely on that.
         return Err(Error::InvalidInput(format!("warpPerspective to {out_w}x{out_h}")));
     }
+    let mi = invert3(m);
+    if [mi[1], mi[3], mi[6], mi[7]].iter().all(|v| v.abs() < 1e-12) {
+        Ok(warp_axis_aligned(src, &mi, out_w, out_h))
+    } else {
+        Ok(warp_general(src, &mi, out_w, out_h))
+    }
+}
+
+/// VisualTeX: the warp of an axis-aligned box (the inverse map's off-diagonal and projective terms zero; the solve
+/// leaves them at about 1e-17, which moves a source position by far less than its 1/32-pixel rounding). A column's
+/// source x is then the same in every row and a row's source y the same in every column: each is computed once,
+/// with the per-pixel loop's arithmetic.
+fn warp_axis_aligned(src: ArrayView3<u8>, mi: &[f64; 9], out_w: usize, out_h: usize) -> Array3<u8> {
+    let (in_h, in_w, cn) = dims(&src);
     let s = src.as_standard_layout();
     let data = s.as_slice().expect("standard layout");
-    let mi = invert3(m);
+    let tab = bicubic_tab();
+    let w = if mi[8] != 0.0 { INTER_TAB_SIZE as f64 / mi[8] } else { 0.0 };
+    let fixed = |f: f64| cv_round_f64((f * w).clamp(i32::MIN as f64, i32::MAX as f64));
+    // the columns in the general loop's blocks: (four source columns, fractional index)
+    const BLOCK_SZ: usize = 32;
+    let bh0 = (BLOCK_SZ / 2).min(out_h);
+    let bw0 = (BLOCK_SZ * BLOCK_SZ / bh0).min(out_w);
+    let mut cols: Vec<([usize; 4], usize)> = Vec::with_capacity(out_w);
+    let mut xb = 0usize;
+    while xb < out_w {
+        let bw = bw0.min(out_w - xb);
+        let x0 = mi[0] * xb as f64 + mi[2];
+        for x1 in 0..bw {
+            let xi = fixed(x0 + mi[0] * x1 as f64);
+            let sx = sat_i16(xi >> INTER_BITS) as i32 - 1;
+            let xs = [0, 1, 2, 3].map(|k| (sx + k).clamp(0, in_w as i32 - 1) as usize);
+            cols.push((xs, (xi & (INTER_TAB_SIZE - 1)) as usize));
+        }
+        xb += bw;
+    }
+    let mut out = vec![0u8; out_w * out_h * cn];
+    for y in 0..out_h {
+        let yi = fixed(mi[4] * y as f64 + mi[5]);
+        let sy = sat_i16(yi >> INTER_BITS) as i32 - 1;
+        let rows = [0, 1, 2, 3].map(|k| (sy + k).clamp(0, in_h as i32 - 1) as usize * in_w * cn);
+        let yf = (yi & (INTER_TAB_SIZE - 1)) as usize * INTER_TAB_SIZE as usize;
+        for (x, (xs, xf)) in cols.iter().enumerate() {
+            let wt = &tab[yf + xf];
+            let o = (y * out_w + x) * cn;
+            for c in 0..cn {
+                let mut sum = 0i32;
+                for i in 0..4 {
+                    for j in 0..4 {
+                        sum += data[rows[i] + xs[j] * cn + c] as i32 * wt[i * 4 + j] as i32;
+                    }
+                }
+                out[o + c] = ((sum + (1 << (INTER_REMAP_COEF_BITS - 1))) >> INTER_REMAP_COEF_BITS).clamp(0, 255) as u8;
+            }
+        }
+    }
+    Array3::from_shape_vec((out_h, out_w, cn), out).expect("shape")
+}
+
+/// The warp of any quadrilateral (OpenCV's per-pixel loop in blocks).
+fn warp_general(src: ArrayView3<u8>, mi: &[f64; 9], out_w: usize, out_h: usize) -> Array3<u8> {
+    let (in_h, in_w, cn) = dims(&src);
+    let s = src.as_standard_layout();
+    let data = s.as_slice().expect("standard layout");
     let tab = bicubic_tab();
 
     const BLOCK_SZ: usize = 32;
@@ -574,7 +635,7 @@ pub fn warp_perspective_cubic_replicate(src: ArrayView3<u8>, m: &[f64; 9], out_w
             xb += bw;
         }
     }
-    Ok(Array3::from_shape_vec((out_h, out_w, cn), out).expect("shape"))
+    Array3::from_shape_vec((out_h, out_w, cn), out).expect("shape")
 }
 
 /// `np.rot90(img)`: 90 degrees counter-clockwise, `out[i][j] = in[j][w-1-i]`.
@@ -619,5 +680,27 @@ pub fn get_crop_image(img: ArrayView3<u8>, points: [[f32; 2]; 4], turn_tall: boo
         Ok(rot90_ccw(out.view()))
     } else {
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_axis_aligned_crop_is_the_general_warp() {
+        // a page-like image and a box with fractional corners, as the detectors give them
+        let img = Array3::from_shape_fn((90, 260, 3), |(y, x, c)| ((x * 7 + y * 13 + c * 29 + (x * y) % 17) % 256) as u8);
+        let pts = [[12.4f32, 7.7], [201.9, 7.7], [201.9, 61.2], [12.4, 61.2]];
+        let (cw, ch) = (189usize, 53usize);
+        let m = get_perspective_transform(pts, [[0.0, 0.0], [cw as f32, 0.0], [cw as f32, ch as f32], [0.0, ch as f32]]).unwrap();
+        let mi = invert3(&m);
+        assert!([mi[1], mi[3], mi[6], mi[7]].iter().all(|v| v.abs() < 1e-12), "{mi:?}");
+        assert_eq!(warp_axis_aligned(img.view(), &mi, cw, ch), warp_general(img.view(), &mi, cw, ch));
+        // near the image edges (replicated border)
+        let pts = [[-3.5f32, -2.25], [258.6, -2.25], [258.6, 91.0], [-3.5, 91.0]];
+        let m = get_perspective_transform(pts, [[0.0, 0.0], [262.0, 0.0], [262.0, 93.0], [0.0, 93.0]]).unwrap();
+        let mi = invert3(&m);
+        assert_eq!(warp_axis_aligned(img.view(), &mi, 262, 93), warp_general(img.view(), &mi, 262, 93));
     }
 }
