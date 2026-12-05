@@ -4,9 +4,10 @@ import { layoutFormulaField } from "./formulaField";
 import { applyLandingDocumentMeta, detectLandingLang, saveLandingLang, type LandingLang } from "./i18n";
 import { SupportCodes } from "./SupportCodes";
 
-const VERSION = "1.3.1";
+const VERSION = "1.3.2";
 const DOWNLOAD_BASE = `https://download.visualtex.pauljianliao.com/visualtex-downloads/releases/v${VERSION}`;
-const OCR_MODEL_BASE = "https://download.visualtex.pauljianliao.com/ppformula-model";
+/** The OCR model pack the app downloads itself; here for installing it from a file. */
+const OCR_MODEL_PACK = "https://download.visualtex.pauljianliao.com/ocr-models/mathcraft-int8/VisualTeX-OCR-MathCraft-int8-v1.zip";
 const RELEASES_URL = "https://github.com/paulhe666/visualtex/releases";
 const REPO_URL = "https://github.com/paulhe666/visualtex";
 
@@ -18,22 +19,14 @@ const downloads = [
     name: "macName",
     meta: "macMeta",
     href: `${DOWNLOAD_BASE}/VisualTeX_${VERSION}_aarch64.dmg`,
-    secondaryHref: `${DOWNLOAD_BASE}/VisualTeX_${VERSION}_aarch64-no-ocr.dmg`,
   },
   {
     id: "windows",
     name: "winName",
     meta: "winMeta",
     href: `${DOWNLOAD_BASE}/VisualTeX_${VERSION}_x64-setup.exe`,
-    secondaryHref: `${DOWNLOAD_BASE}/VisualTeX_${VERSION}_x64-no-ocr-setup.exe`,
   },
-] as const satisfies readonly { id: PlatformId; name: InkKey; meta: InkKey; href: string; secondaryHref: string }[];
-
-const ocrModels = [
-  { label: "ocrS", href: `${OCR_MODEL_BASE}/VisualTeX_PP-FormulaNet_plus-S_windows-x64.vtxocrmodel` },
-  { label: "ocrM", href: `${OCR_MODEL_BASE}/VisualTeX_PP-FormulaNet_plus-M_windows-x64.vtxocrmodel` },
-  { label: "ocrL", href: `${OCR_MODEL_BASE}/VisualTeX_PP-FormulaNet_plus-L_windows-x64.vtxocrmodel` },
-] as const satisfies readonly { label: InkKey; href: string }[];
+] as const satisfies readonly { id: PlatformId; name: InkKey; meta: InkKey; href: string }[];
 
 const features = ["feature1", "feature2", "feature3", "feature4", "feature5", "feature6", "feature7"] as const satisfies readonly InkKey[];
 
@@ -377,16 +370,13 @@ export function LandingPage() {
                     <div className="landing-platform-meta"><Ink k={download.meta} lang={lang} /></div>
                     <div className="landing-platform-actions">
                       <BrushButton href={download.href} kind="solid" seed={index + 3}><Ink k="full" lang={lang} /></BrushButton>
-                      <BrushButton href={download.secondaryHref} kind="ghost" seed={index + 1}><Ink k="lite" lang={lang} /></BrushButton>
                     </div>
                   </div>
                 ))}
               </div>
               <div className="landing-models">
                 <span className="landing-models-cap"><Ink k="ocrCaption" lang={lang} /></span>
-                {ocrModels.map((model) => (
-                  <a className="landing-chip" key={model.label} href={model.href}><Ink k={model.label} lang={lang} /></a>
-                ))}
+                <a className="landing-chip" href={OCR_MODEL_PACK}><Ink k="ocrPack" lang={lang} /></a>
               </div>
               <a className="landing-releases" href={RELEASES_URL} target="_blank" rel="noreferrer">
                 <Ink k="allReleases" lang={lang} />{arrow}
