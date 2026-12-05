@@ -217,14 +217,15 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// The installer flavour this build belongs to: the no-OCR build is compiled with VISUALTEX_NO_OCR_BUNDLE=1
-/// (scripts/tauri_build.mjs).
+/// The installer this build updates from. There is one installer; the manifest names it under the no-OCR builds'
+/// old target ("windows-x86_64-noocr") too, so those updates bring them to it (scripts/prepare_windows_update.mjs).
 fn target() -> &'static str {
-    match option_env!("VISUALTEX_NO_OCR_BUNDLE") {
-        Some("1") => "windows-x86_64-noocr",
-        _ => "windows-x86_64",
-    }
+    "windows-x86_64"
 }
+
+/// The target the no-OCR builds before 1.4 read from the manifest.
+#[cfg(test)]
+const LEGACY_NO_OCR_TARGET: &str = "windows-x86_64-noocr";
 
 fn install_dir() -> Result<PathBuf, String> {
     std::env::current_exe()
@@ -640,7 +641,7 @@ async fn download(app: &AppHandle, offer: &Offer, generation: u64) -> Result<(),
         .unwrap_or(0)
         .min(offer.asset.size);
     let needed = offer.asset.size - existing + INSTALL_HEADROOM_BYTES;
-    if let Some(available) = crate::ocr::storage::available_space_bytes(&dir) {
+    if let Some(available) = crate::process_util::available_space_bytes(&dir) {
         if available < needed {
             return Err(format!(
                 "Not enough free disk space: the update needs {} MB, {} MB are free.",
@@ -1219,8 +1220,8 @@ mod tests {
 
     /// The release script's last check (scripts/prepare_windows_update.mjs): the folder VISUALTEX_RELEASE_DIR holds
     /// latest.json and the installers it names, taken as VisualTeX takes them from the server: the manifest signed
-    /// with this build's key (VISUALTEX_UPDATE_PUBLIC_KEY or update-public-key.txt), both flavours there under their
-    /// own names, each installer's size, SHA-256 and signature right. VISUALTEX_RELEASE_VERSION: the version it must be.
+    /// with this build's key (VISUALTEX_UPDATE_PUBLIC_KEY or update-public-key.txt), the one installer there, named
+    /// under both targets (the no-OCR builds' too), its size, SHA-256 and signature right. VISUALTEX_RELEASE_VERSION: the version it must be.
     /// Run: cargo test --lib the_release_folder_checks_out -- --ignored
     #[test]
     #[ignore]
@@ -1233,15 +1234,18 @@ mod tests {
         if !expected.is_empty() {
             assert_eq!(manifest.version, expected, "the manifest's version");
         }
-        for (target, no_ocr) in [("windows-x86_64", false), ("windows-x86_64-noocr", true)] {
+        let mut names = Vec::new();
+        for target in [target(), LEGACY_NO_OCR_TARGET] {
             let asset = manifest.platforms.get(target).unwrap_or_else(|| panic!("the manifest has no {target} installer"));
             let name = checked_asset(asset, MANIFEST_URL).unwrap_or_else(|error| panic!("{target}: {error}"));
             assert_eq!(version_in_name(&name).as_deref(), Some(manifest.version.as_str()), "{target}: the version in {name}");
-            assert_eq!(name.contains("no-ocr"), no_ocr, "{target}: {name} is the other flavour");
+            assert!(!name.contains("no-ocr"), "{target}: {name} is an old no-OCR installer; there is one installer now");
             let file = File::open(dir.join(&name)).unwrap_or_else(|error| panic!("{name}: {error}"));
             verify_installer(file, asset, &key).unwrap_or_else(|error| panic!("{name}: {error}"));
             println!("{target}: {name}, {} bytes, checked", asset.size);
+            names.push(name);
         }
+        assert_eq!(names[0], names[1], "both targets name the one installer");
     }
 
     #[test]

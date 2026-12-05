@@ -201,19 +201,28 @@ export function defaultInsertStyleHook(
   const bias = mathfield.styleBias;
   if (bias === 'none') return mathfield.defaultStyle;
 
-  // In text mode, we inherit the style of the sibling atom
+  // In text mode, we inherit the style of the sibling text (VisualTeX: not of a math sibling, whose variant would make
+  // the text \mathcal or italic; the style a text command asked for, \textbf, goes first)
   if (model.mode === 'text') {
-    return (
-      model.at(bias === 'right' ? info.after : info.before)?.style ??
-      mathfield.defaultStyle
-    );
+    const sibling = model.at(bias === 'right' ? info.after : info.before);
+    return sibling?.mode === 'text'
+      ? { ...sibling.style, ...mathfield.defaultStyle }
+      : mathfield.defaultStyle;
   }
 
   if (model.mode === 'math') {
     const atom = model.at(bias === 'right' ? info.after : info.before);
     if (!atom) return mathfield.defaultStyle;
+    // VisualTeX: a character typed after a math alphabet (\mathcal{H}, \mathbb{R}) is in the normal variant without the
+    // alphabet's shape: its upright shape kept would write \mathrm{x} and \mathrm{2} for a plain x and 2 (2026-11-26).
+    // A bold weight carries on as before.
+    const alphabet = atom.style.variant !== undefined && atom.style.variant !== 'normal';
+    const shape = atom.style.variantStyle;
+    const inherited = alphabet && shape !== 'bold' && shape !== 'bolditalic'
+      ? { ...atom.style, variantStyle: undefined }
+      : atom.style;
     // Merge inherited style with defaultStyle, where defaultStyle takes precedence
-    return { ...atom.style, variant: 'normal', ...mathfield.defaultStyle };
+    return { ...inherited, variant: 'normal', ...mathfield.defaultStyle };
   }
 
   return {};

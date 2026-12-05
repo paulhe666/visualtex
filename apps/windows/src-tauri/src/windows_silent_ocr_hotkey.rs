@@ -31,10 +31,7 @@ const PM_REMOVE: u32 = 0x0001;
 const SILENT_OCR_CONFIG_FILE: &str = "silent-ocr.json";
 const SILENT_OCR_HUD_LABEL: &str = "silent-ocr-hud";
 const SILENT_OCR_HUD_EVENT: &str = "visualtex-silent-ocr-status";
-const DEFAULT_SILENT_OCR_MODEL: &str = "PP-FormulaNet_plus-M";
 const DEFAULT_SILENT_OCR_COPY_FORMAT: &str = "display-dollar";
-const DEFAULT_SILENT_OCR_CAPTURE_MODE: &str = "windows";
-const SILENT_OCR_CAPTURE_TIMEOUT_MS: u64 = 60_000;
 const ALLOWED_SILENT_OCR_COPY_FORMATS: &[&str] = &[
     "raw",
     "mixed-inline-display",
@@ -106,14 +103,7 @@ unsafe extern "system" {
 #[serde(rename_all = "camelCase")]
 struct SilentOcrConfiguration {
     enabled: bool,
-    model: String,
     copy_format: String,
-    #[serde(default = "default_silent_ocr_capture_mode")]
-    capture_mode: String,
-}
-
-fn default_silent_ocr_capture_mode() -> String {
-    DEFAULT_SILENT_OCR_CAPTURE_MODE.to_string()
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -128,9 +118,7 @@ impl Default for SilentOcrConfiguration {
     fn default() -> Self {
         Self {
             enabled: false,
-            model: DEFAULT_SILENT_OCR_MODEL.to_string(),
             copy_format: DEFAULT_SILENT_OCR_COPY_FORMAT.to_string(),
-            capture_mode: default_silent_ocr_capture_mode(),
         }
     }
 }
@@ -150,15 +138,6 @@ static HUD_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 fn configuration_store() -> &'static Mutex<SilentOcrConfiguration> {
     CONFIGURATION.get_or_init(|| Mutex::new(SilentOcrConfiguration::default()))
-}
-
-/// The screenshot source chosen in the main app (it configures silent OCR with
-/// its quick-OCR capture mode); the Office editor's quick OCR uses it too.
-pub(crate) fn configured_capture_mode() -> String {
-    configuration_store()
-        .lock()
-        .map(|configuration| configuration.capture_mode.clone())
-        .unwrap_or_else(|_| default_silent_ocr_capture_mode())
 }
 
 fn hud_status_store() -> &'static Mutex<SilentOcrHudPayload> {
@@ -201,17 +180,9 @@ fn load_configuration(app: &AppHandle) -> SilentOcrConfiguration {
     let Ok(mut configuration) = serde_json::from_slice::<SilentOcrConfiguration>(&bytes) else {
         return SilentOcrConfiguration::default();
     };
-    if !crate::ocr::ALLOWED_MODELS.contains(&configuration.model.as_str()) {
-        configuration.model = DEFAULT_SILENT_OCR_MODEL.to_string();
-    }
     if !ALLOWED_SILENT_OCR_COPY_FORMATS.contains(&configuration.copy_format.as_str()) {
         configuration.copy_format = DEFAULT_SILENT_OCR_COPY_FORMAT.to_string();
     }
-    configuration.capture_mode = crate::windows_quick_ocr::normalize_capture_mode(
-        &configuration.capture_mode,
-    )
-    .unwrap_or(DEFAULT_SILENT_OCR_CAPTURE_MODE)
-    .to_string();
     configuration
 }
 
@@ -302,9 +273,12 @@ fn silent_ocr_progress_percent(stage: &str) -> u8 {
         "api-queued" => 48,
         "api-inference" => 76,
         "api-result" => 92,
+        "model-wait" => 30,
         "preprocess" => 38,
-        "model" => 58,
-        "inference" => 76,
+        "detect" => 50,
+        "recognize-formulas" => 66,
+        "recognize-text" => 78,
+        "layout" => 88,
         _ => 48,
     }
 }
@@ -681,13 +655,7 @@ fn format_silent_ocr_latex(lines: &[String], format: &str) -> String {
 }
 
 async fn run_silent_ocr(app: AppHandle, configuration: SilentOcrConfiguration) -> Result<(), String> {
-    let capture_mode = configuration.capture_mode.clone();
-    let capture = tauri::async_runtime::spawn_blocking(move || {
-        crate::windows_quick_ocr::capture_windows_quick_ocr_bytes(
-            &capture_mode,
-            SILENT_OCR_CAPTURE_TIMEOUT_MS,
-        )
-    })
+    let capture = tauri::async_runtime::spawn_blocking(crate::windows_quick_ocr::capture_windows_quick_ocr_bytes)
     .await
     .map_err(|error| format!("Silent OCR screenshot task failed: {error}"))??;
     let Some(bytes) = capture else {
@@ -711,17 +679,15 @@ async fn run_silent_ocr(app: AppHandle, configuration: SilentOcrConfiguration) -
         },
         24,
     );
-    // Keep silent OCR's installed-model fallback, but perform runtime validation,
-    // fallback selection and inference inside one OCR mutation. The previous path
-    // called runtime_status() here and recognize_local() immediately called it a
-    // second time, doubling the environment scan before every hotkey recognition.
+    // One recognition through the shared router (the local engine or the chosen OCR API); the
+    // local engine checks its model itself, no status read first.
     let recognition = ocr
-        .recognize_with_local_fallback(
+        .recognize(
             app.clone(),
             OcrImageRequest {
                 bytes,
                 extension: "png".to_string(),
-                model: configuration.model,
+                model: crate::ocr::local_ocr_model(),
             },
         )
         .await?;
@@ -734,7 +700,13 @@ async fn run_silent_ocr(app: AppHandle, configuration: SilentOcrConfiguration) -
     if latex_lines.is_empty() {
         return Err("OCR 没有返回可用公式".to_string());
     }
-    let formatted_latex = format_silent_ocr_latex(&latex_lines, &configuration.copy_format);
+    // a local result's rows have their kind: text lines are copied as text around their math
+    let formatted_latex = match recognition.lines.as_deref() {
+        Some(lines) if !lines.is_empty() => {
+            crate::ocr::format_ocr_lines_for_copy(lines, &configuration.copy_format, format_silent_ocr_latex)
+        }
+        _ => format_silent_ocr_latex(&latex_lines, &configuration.copy_format),
+    };
     if formatted_latex.is_empty() {
         return Err("OCR 源码格式化结果为空".to_string());
     }
@@ -880,27 +852,17 @@ fn set_registered(enabled: bool) -> Result<String, String> {
 pub(crate) fn configure(
     app: &AppHandle,
     enabled: bool,
-    model: &str,
     copy_format: &str,
-    capture_mode: &str,
 ) -> Result<String, String> {
-    let normalized_model = model.trim();
-    if !crate::ocr::ALLOWED_MODELS.contains(&normalized_model) {
-        return Err("Unsupported silent OCR model".to_string());
-    }
     let normalized_copy_format = copy_format.trim();
     if !ALLOWED_SILENT_OCR_COPY_FORMATS.contains(&normalized_copy_format) {
         return Err("Unsupported silent OCR LaTeX copy format".to_string());
     }
-    let normalized_capture_mode =
-        crate::windows_quick_ocr::normalize_capture_mode(capture_mode)?;
 
     let registered_shortcut = set_registered(enabled)?;
     let next = SilentOcrConfiguration {
         enabled,
-        model: normalized_model.to_string(),
         copy_format: normalized_copy_format.to_string(),
-        capture_mode: normalized_capture_mode.to_string(),
     };
     {
         let mut configuration = configuration_store()
@@ -956,7 +918,9 @@ mod tests {
         assert_eq!(silent_ocr_progress_percent("api-inference"), 76);
         assert_eq!(silent_ocr_progress_percent("api-result"), 92);
         assert_eq!(silent_ocr_progress_percent("preprocess"), 38);
-        assert_eq!(silent_ocr_progress_percent("model"), 58);
-        assert_eq!(silent_ocr_progress_percent("inference"), 76);
+        assert_eq!(silent_ocr_progress_percent("detect"), 50);
+        assert_eq!(silent_ocr_progress_percent("recognize-formulas"), 66);
+        assert_eq!(silent_ocr_progress_percent("recognize-text"), 78);
+        assert_eq!(silent_ocr_progress_percent("layout"), 88);
     }
 }

@@ -3,8 +3,9 @@
 // there in the other — and the same markup and look.
 import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
-import { Highlighter, Palette, Plus, X } from "lucide-react";
+import { Highlighter, Plus, X } from "lucide-react";
 import { normalizeCustomFormulaColor } from "../workspace/formulaColor";
+import { FontColorIcon } from "../components/FontColorIcon";
 
 export type ColorKind = "color" | "backgroundColor";
 type Lang = "en" | "zh";
@@ -39,46 +40,16 @@ function saveCustom(kind: ColorKind, colors: string[]) {
 }
 
 /**
- * A colour button with the formula editor's palette: fixed colours, "+" to save a colour of one's own, the saved
- * colours (each can be deleted), and for backgrounds "no background". The editor keeps the focus.
+ * The palette itself: fixed colours, "+" to save a colour of one's own, the saved colours (each can be deleted), and
+ * for backgrounds "no background". In the colour buttons' popovers and in a category menu's panel (the 格式 menu of
+ * a narrow window).
  */
-export function ColorMenuButton(props: {
-  kind: ColorKind;
-  lang: Lang;
-  /** the colour of the selection now (drawn under the icon) */
-  value: string | null;
-  label: string;
-  title: string;
-  onApply: (color: string | null) => void;
-}) {
-  const { kind, lang, value, label, title, onApply } = props;
-  const [open, setOpen] = useState(false);
+export function ColorPaletteBody(props: { kind: ColorKind; lang: Lang; value: string | null; onApply: (color: string | null) => void }) {
+  const { kind, lang, value, onApply: apply } = props;
   const [custom, setCustom] = useState<string[]>(() => loadCustom(kind));
   const [picker, setPicker] = useState(value && /^#[0-9a-f]{6}$/i.test(value) ? value : PRESETS[kind][0]);
   const draft = useRef<string | null>(null);
-  const buttonRef = useRef<HTMLButtonElement>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
-  const [place, setPlace] = useState<{ left: number; top: number } | null>(null);
 
-  useLayoutEffect(() => {
-    if (!open) {
-      setPlace(null);
-      return;
-    }
-    setCustom(loadCustom(kind));
-    const button = buttonRef.current?.getBoundingClientRect();
-    const panel = panelRef.current;
-    if (!button || !panel) return;
-    const below = window.innerHeight - button.bottom - 7;
-    const top = below >= panel.offsetHeight || button.top < panel.offsetHeight + 7 ? button.bottom + 7 : button.top - panel.offsetHeight - 7;
-    const left = Math.max(4, Math.min(button.right - panel.offsetWidth, window.innerWidth - panel.offsetWidth - 4));
-    setPlace({ left, top: Math.max(4, Math.min(top, window.innerHeight - panel.offsetHeight - 4)) });
-  }, [open, kind]);
-
-  const apply = (color: string | null) => {
-    setOpen(false);
-    onApply(color);
-  };
   const save = (raw: string) => {
     const color = normalizeCustomFormulaColor(raw);
     if (!color) return;
@@ -99,6 +70,123 @@ export function ColorMenuButton(props: {
   const keep = (event: { preventDefault: () => void }) => event.preventDefault();
 
   return (
+    <div className="formula-color-content">
+      <section className="formula-color-presets">
+        <span className="formula-color-section-label">{t(lang, "Preset", "固定颜色")}</span>
+        <button type="button" className="formula-color-none-action" onMouseDown={keep} onClick={() => apply(null)}>
+          <span className="formula-color-none-icon" aria-hidden="true" />
+          <span>{kind === "color" ? t(lang, "Default", "默认颜色") : t(lang, "None", "无背景")}</span>
+        </button>
+        <div className="formula-color-swatches" role="group">
+          {PRESETS[kind].map((color) => (
+            <button
+              key={color}
+              type="button"
+              className="formula-color-swatch"
+              style={{ backgroundColor: color }}
+              aria-label={`${t(lang, "Use", "使用")} ${color}`}
+              title={color}
+              onMouseDown={keep}
+              onClick={() => apply(color)}
+            />
+          ))}
+          <label className="formula-custom-color" title={t(lang, "Add custom color", "添加自定义颜色")}>
+            <input
+              type="color"
+              value={picker}
+              aria-label={t(lang, "Add custom color", "添加自定义颜色")}
+              onPointerDown={() => {
+                draft.current = null;
+              }}
+              onInput={(event) => save(event.currentTarget.value)}
+              onChange={(event) => save(event.currentTarget.value)}
+            />
+            <Plus size={13} />
+          </label>
+        </div>
+      </section>
+      <section className="formula-custom-colors-panel">
+        <div className="formula-custom-colors-heading">
+          <span>{t(lang, "Custom", "自定义颜色")}</span>
+          <small>
+            {custom.length}/{MAXIMUM}
+          </small>
+        </div>
+        {custom.length > 0 ? (
+          <div className="formula-custom-colors-grid">
+            {custom.map((color) => (
+              <div key={color} className="formula-custom-color-item">
+                <button
+                  type="button"
+                  className="formula-color-swatch"
+                  style={{ backgroundColor: color }}
+                  aria-label={`${t(lang, "Use custom", "使用自定义颜色")} ${color}`}
+                  title={color}
+                  onMouseDown={keep}
+                  onClick={() => apply(color)}
+                />
+                <button
+                  type="button"
+                  className="formula-custom-color-delete"
+                  aria-label={`${t(lang, "Delete custom", "删除自定义颜色")} ${color}`}
+                  title={t(lang, "Delete", "删除")}
+                  onPointerDown={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                  }}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    remove(color);
+                  }}
+                >
+                  <X size={9} strokeWidth={2.4} />
+                </button>
+              </div>
+            ))}
+          </div>
+        ) : null}
+      </section>
+    </div>
+  );
+}
+
+/** A colour button with the palette in a popover. The editor keeps the focus. */
+export function ColorMenuButton(props: {
+  kind: ColorKind;
+  lang: Lang;
+  /** the colour of the selection now (drawn under the icon) */
+  value: string | null;
+  label: string;
+  title: string;
+  onApply: (color: string | null) => void;
+}) {
+  const { kind, lang, value, label, title, onApply } = props;
+  const [open, setOpen] = useState(false);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const [place, setPlace] = useState<{ left: number; top: number } | null>(null);
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setPlace(null);
+      return;
+    }
+    const button = buttonRef.current?.getBoundingClientRect();
+    const panel = panelRef.current;
+    if (!button || !panel) return;
+    const below = window.innerHeight - button.bottom - 7;
+    const top = below >= panel.offsetHeight || button.top < panel.offsetHeight + 7 ? button.bottom + 7 : button.top - panel.offsetHeight - 7;
+    const left = Math.max(4, Math.min(button.right - panel.offsetWidth, window.innerWidth - panel.offsetWidth - 4));
+    setPlace({ left, top: Math.max(4, Math.min(top, window.innerHeight - panel.offsetHeight - 4)) });
+  }, [open, kind]);
+
+  const apply = (color: string | null) => {
+    setOpen(false);
+    onApply(color);
+  };
+  const keep = (event: { preventDefault: () => void }) => event.preventDefault();
+
+  return (
     <>
       <button
         ref={buttonRef}
@@ -111,7 +199,7 @@ export function ColorMenuButton(props: {
         onMouseDown={keep}
         onClick={() => setOpen((o) => !o)}
       >
-        {kind === "color" ? <Palette size={15} strokeWidth={2} /> : <Highlighter size={15} strokeWidth={2} />}
+        {kind === "color" ? <FontColorIcon /> : <Highlighter size={15} strokeWidth={2} />}
       </button>
       {open &&
         createPortal(
@@ -126,83 +214,7 @@ export function ColorMenuButton(props: {
               aria-label={label}
             >
               <strong>{kind === "color" ? t(lang, "Text color", "字体颜色") : t(lang, "Background color", "背景颜色")}</strong>
-              <div className="formula-color-content">
-                <section className="formula-color-presets">
-                  <span className="formula-color-section-label">{t(lang, "Preset", "固定颜色")}</span>
-                  <button type="button" className="formula-color-none-action" onMouseDown={keep} onClick={() => apply(null)}>
-                    <span className="formula-color-none-icon" aria-hidden="true" />
-                    <span>{kind === "color" ? t(lang, "Default", "默认颜色") : t(lang, "None", "无背景")}</span>
-                  </button>
-                  <div className="formula-color-swatches" role="group">
-                    {PRESETS[kind].map((color) => (
-                      <button
-                        key={color}
-                        type="button"
-                        className="formula-color-swatch"
-                        style={{ backgroundColor: color }}
-                        aria-label={`${t(lang, "Use", "使用")} ${color}`}
-                        title={color}
-                        onMouseDown={keep}
-                        onClick={() => apply(color)}
-                      />
-                    ))}
-                    <label className="formula-custom-color" title={t(lang, "Add custom color", "添加自定义颜色")}>
-                      <input
-                        type="color"
-                        value={picker}
-                        aria-label={t(lang, "Add custom color", "添加自定义颜色")}
-                        onPointerDown={() => {
-                          draft.current = null;
-                        }}
-                        onInput={(event) => save(event.currentTarget.value)}
-                        onChange={(event) => save(event.currentTarget.value)}
-                      />
-                      <Plus size={13} />
-                    </label>
-                  </div>
-                </section>
-                <section className="formula-custom-colors-panel">
-                  <div className="formula-custom-colors-heading">
-                    <span>{t(lang, "Custom", "自定义颜色")}</span>
-                    <small>
-                      {custom.length}/{MAXIMUM}
-                    </small>
-                  </div>
-                  {custom.length > 0 ? (
-                    <div className="formula-custom-colors-grid">
-                      {custom.map((color) => (
-                        <div key={color} className="formula-custom-color-item">
-                          <button
-                            type="button"
-                            className="formula-color-swatch"
-                            style={{ backgroundColor: color }}
-                            aria-label={`${t(lang, "Use custom", "使用自定义颜色")} ${color}`}
-                            title={color}
-                            onMouseDown={keep}
-                            onClick={() => apply(color)}
-                          />
-                          <button
-                            type="button"
-                            className="formula-custom-color-delete"
-                            aria-label={`${t(lang, "Delete custom", "删除自定义颜色")} ${color}`}
-                            title={t(lang, "Delete", "删除")}
-                            onPointerDown={(event) => {
-                              event.preventDefault();
-                              event.stopPropagation();
-                            }}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              remove(color);
-                            }}
-                          >
-                            <X size={9} strokeWidth={2.4} />
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  ) : null}
-                </section>
-              </div>
+              <ColorPaletteBody kind={kind} lang={lang} value={value} onApply={apply} />
             </div>
           </>,
           document.body,

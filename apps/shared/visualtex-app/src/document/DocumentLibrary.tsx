@@ -17,7 +17,6 @@ import {
   FolderPlus,
   FolderSearch,
   MoreHorizontal,
-  PanelLeft,
   PanelLeftClose,
   Pencil,
   RotateCcw,
@@ -67,27 +66,6 @@ function shortTime(ms: number, isEn: boolean): string {
   if (date.getFullYear() === now.getFullYear())
     return isEn ? date.toLocaleDateString("en", { month: "short", day: "numeric" }) : `${date.getMonth() + 1}月${date.getDate()}日`;
   return `${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()}`;
-}
-
-/** The toolbar's first button while the library is hidden: shows it. */
-export function DocumentLibraryToggle(props: { isEn: boolean }) {
-  const setOpen = useDocumentLibraryStore((state) => state.setOpen);
-  const label = props.isEn ? "Documents" : "文档库";
-  return (
-    <>
-      <button
-        type="button"
-        className="icon-button compact formula-formatting-button document-library-toggle"
-        title={label}
-        aria-label={label}
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={() => setOpen(true)}
-      >
-        <PanelLeft size={16} strokeWidth={2} />
-      </button>
-      <span className="formula-formatting-divider" aria-hidden="true" />
-    </>
-  );
 }
 
 function InlineName(props: { value: string; placeholder: string; onDone: (value: string | null) => void }) {

@@ -13,7 +13,7 @@ import { _MathEnvironment } from '../core/math-environment';
 import { ModeEditor } from '../editor-mathfield/mode-editor';
 import { ArrayAtom } from '../atoms/array';
 import { isCellBranch } from '../core/atom-class';
-import { addRowAfter, addColumnAfter } from './array';
+import { addColumnAfter } from './array';
 import { range } from './selection-utils';
 
 export function moveAfterParent(model: _Model): boolean {
@@ -321,12 +321,19 @@ export function leapTo(model: _Model, target: Atom | number): boolean {
   return true;
 }
 
+// Function names (\sin, \log, \ln ...) put their scripts beside them like
+// a letter does, so sin^2x is \sin^2 x: only operators with real limits
+// (\sum, \int, \lim, \max ...) keep multi-character scripts.
+function visualTexIsAdjacentFunction(atom: Atom): boolean {
+  return atom.isFunction && atom.subsupPlacement === "adjacent";
+}
+
 export function visualTexIsBoundedOperatorParent(parent: Atom | undefined): boolean {
   if (!parent) return false;
-  if (parent.type === "mop" || parent.type === "operator" || parent.type === "extensible-symbol") return true;
+  if (parent.type === "mop" || parent.type === "operator" || parent.type === "extensible-symbol") return !visualTexIsAdjacentFunction(parent);
   if (parent.type !== "subsup") return false;
   const base = parent.leftSibling;
-  return Boolean(base && (base.type === "error" || base.type === "mop" || base.type === "operator" || base.type === "extensible-symbol"));
+  return Boolean(base && (base.type === "error" || base.type === "mop" || base.type === "operator" || base.type === "extensible-symbol") && !visualTexIsAdjacentFunction(base));
 }
 
 export function visualTexBoundedOperatorBranchPlaceholders(
@@ -795,24 +802,6 @@ register(
   { target: 'model', changeSelection: true }
 );
 
-// VisualTeX kernel: Tab is the editing core's (navigation.ts). In the last cell
-// of a matrix-like environment it asks the kernel for a new row.
-export function visualTexTabAddRow(model: _Model): boolean {
-  let child = model.at(model.position);
-  while (child && child.parent && !(child.parent instanceof ArrayAtom && isCellBranch(child.parentBranch)))
-    child = child.parent;
-  const array = child == null ? void 0 : child.parent;
-  if (!(array instanceof ArrayAtom)) return false;
-  const cell = array.getCell(
-    (child!.parentBranch as [number, number])[0],
-    (child!.parentBranch as [number, number])[1]
-  );
-  if (cell != null && cell.length) model.position = model.offsetOf(cell[cell.length - 1]);
-  model.mathfield.flushInlineShortcutBuffer();
-  model.mathfield.snapshot("addRowAfter");
-  return addRowAfter(model);
-}
-
 // VisualTeX kernel: & in a matrix, cases or array is LaTeX's column
 // separator. It moves to the cell on the right, and at the end of the row it
 // adds a column (Alt+Tab, MathLive's key for that, is Windows' window
@@ -838,8 +827,9 @@ export function visualTexNextColumn(model: _Model): boolean {
 
 register(
   {
-    visualTexTabForward: (model) => visualTexEditingCore.tab(model, 1, _MathEnvironment.fractionNavigationOrder, { addRowAfter: () => visualTexTabAddRow(model) }),
-    visualTexTabBackward: (model) => visualTexEditingCore.tab(model, -1, _MathEnvironment.fractionNavigationOrder, { addRowAfter: () => false }),
+    // VisualTeX kernel: Tab is the editing core's (navigation.ts); it only moves.
+    visualTexTabForward: (model) => visualTexEditingCore.tab(model, 1, _MathEnvironment.fractionNavigationOrder),
+    visualTexTabBackward: (model) => visualTexEditingCore.tab(model, -1, _MathEnvironment.fractionNavigationOrder),
     visualTexNextColumn,
   },
   { target: 'model', changeSelection: true }

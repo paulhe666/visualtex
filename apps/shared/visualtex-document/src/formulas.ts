@@ -292,6 +292,11 @@ export function typeIntoOpenFormula(view: EditorView, text: string) {
   );
 }
 
+/** A key pressed in the formula that was just opened (Backspace right after it): it goes in once its editor is there. */
+export function pressInOpenFormula(view: EditorView, key: string) {
+  deliverKeys(view, [{ key, code: key, shift: false, alt: false, ctrl: false, meta: false }]);
+}
+
 export interface FormulaCommands {
   undo(state: EditorState, dispatch?: (tr: Transaction) => void): boolean;
   redo(state: EditorState, dispatch?: (tr: Transaction) => void): boolean;

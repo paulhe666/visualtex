@@ -234,6 +234,8 @@ export function buildEditorGeometry(
   caret: CaretMetrics = CM_CARET,
   /** the caret stops carry their regions (the L-shaped caret); not for a formula set on several lines */
   withRegions = true,
+  /** whether the caret can stand at a stop (the editing core's rule); absent: every stop */
+  isStop?: (offset: number) => boolean,
 ): EditorGeometry {
   const { up: BAR_UP, down: BAR_DOWN, markerWidth: MARKER_WIDTH } = caret;
   const markers = new Map<Tag, Rect>();
@@ -424,7 +426,7 @@ export function buildEditorGeometry(
     stops.push({ x, ...band(baseline, s), baseline, scale: s, side: "center", ...(region ? { region, underline: true } : {}) });
   }
 
-  separateCoincidingStops(model, stops);
+  separateCoincidingStops(model, stops, isStop);
 
   // A big operator's operand has its own region (AxMath: the underline under only the operand while the caret is in it):
   // the stops inside it (and the one right after the operator, its start) are in the operand; at its end the caret
@@ -499,9 +501,12 @@ export function buildEditorGeometry(
  * nothing moving. The stop outside the structure stands a little outside it;
  * at the start of the formula, where nothing is left of it, the stop inside
  * stands a little inside instead. Stops at one depth (an atom without width)
- * stay where they are.
+ * stay where they are. Only stops the caret can stand at count: the places
+ * inside a macro's own expansion (\evaluated's phantom) were spread too and
+ * pushed the stop after a fraction eight gaps back into the fraction, whose
+ * right part then took clicks for the place after it.
  */
-function separateCoincidingStops(model: GeometryModel, stops: (CaretGeometry | null)[]): void {
+function separateCoincidingStops(model: GeometryModel, stops: (CaretGeometry | null)[], isStop?: (offset: number) => boolean): void {
   const depthOf = (offset: number) => {
     let depth = 0;
     for (let a = model.at(offset); a?.parent; a = a.parent) depth++;
@@ -509,20 +514,22 @@ function separateCoincidingStops(model: GeometryModel, stops: (CaretGeometry | n
   };
   const together = (a: CaretGeometry | null, b: CaretGeometry | null) =>
     !!a && !!b && !a.empty && !b.empty && Math.abs(a.x - b.x) <= SAME_PLACE && Math.abs(a.top - b.top) <= SAME_PLACE;
-  for (let k = 0; k < stops.length; ) {
+  const offsets: number[] = [];
+  for (let offset = 0; offset < stops.length; offset++) if (stops[offset] && (isStop?.(offset) ?? true)) offsets.push(offset);
+  for (let k = 0; k < offsets.length; ) {
     let end = k + 1;
-    while (end < stops.length && together(stops[k], stops[end])) end++;
+    while (end < offsets.length && together(stops[offsets[k]], stops[offsets[end]])) end++;
     const run = end - k;
     if (run > 1) {
-      const depths = Array.from({ length: run }, (_, i) => depthOf(k + i));
+      const depths = Array.from({ length: run }, (_, i) => depthOf(offsets[k + i]));
       if (depths.some((d) => d !== depths[0])) {
-        const first = stops[k]!;
+        const first = stops[offsets[k]]!;
         const gap = STOP_GAP * first.scale;
         // into a structure (deeper along the run): the stops before it move
         // left of the innermost one, unless that leaves the formula
         const inward = depths[run - 1] > depths[0];
         const shift = inward && first.x - (run - 1) * gap >= 0 ? -(run - 1) * gap : 0;
-        for (let i = 0; i < run; i++) stops[k + i] = { ...stops[k + i]!, x: Math.round(first.x + shift + i * gap) };
+        for (let i = 0; i < run; i++) stops[offsets[k + i]] = { ...stops[offsets[k + i]]!, x: Math.round(first.x + shift + i * gap) };
       }
     }
     k = end;

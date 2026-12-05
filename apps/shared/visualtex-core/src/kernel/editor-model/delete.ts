@@ -132,6 +132,19 @@ function onDelete(
     if (deleteRow(model, atom, branch[0], direction)) return true;
   }
 
+  // VisualTeX: right after (before) an array — a matrix, cases, a system — Backspace (Delete) goes into it, to the end
+  // of its last cell (the start of its first), as it does for a fraction or a root: the array is not deleted whole by
+  // one key (2026-11-29: Backspace after a system of equations deleted the system)
+  if (!branch && atom instanceof ArrayAtom && parent) {
+    const cells = atom.cells.filter((cell) => cell.some((a) => a.type !== 'first'));
+    if (cells.length === 0) return false;
+    if (direction === 'backward') {
+      const items = cells[cells.length - 1].filter((a) => a.type !== 'first');
+      model.position = model.offsetOf(visualTexThroughWrappers(items[items.length - 1], 'backward')!);
+    } else model.position = model.offsetOf(atom.rows.flat().find((cell) => cell)![0]);
+    return true;
+  }
+
   //
   // 'leftright': \left\right
   //
@@ -595,6 +608,48 @@ function visualTexDeleteEmptySourceShell(model: _Model): boolean {
 /**
  * Delete the item at the current position
  */
+// VisualTeX: transparent wrappers (bare groups, style switches: visualtex-core structures.ts isTransparentWrapper) are
+// not deleted whole: Backspace and Delete take the item at their edge, and an emptied wrapper goes with it.
+const visualTexIsWrapper = (atom: Atom | null | undefined): atom is Atom =>
+  !!atom && !!visualTexEditingCore?.isTransparentWrapper(atom);
+
+/** The item a key deletes in place of a wrapper: the last (backward) or first (forward) item inside it. */
+function visualTexThroughWrappers(atom: Atom | null | undefined, direction: 'backward' | 'forward'): Atom | null | undefined {
+  let at = atom;
+  while (visualTexIsWrapper(at)) {
+    const items = (at.body ?? []).filter((a) => a.type !== 'first');
+    if (items.length === 0) break;
+    at = direction === 'backward' ? items[items.length - 1] : items[0];
+  }
+  return at;
+}
+
+/** At the end of wrappers: the outermost wrapper whose end this atom is (the atom itself when it ends none). */
+function visualTexWrapperEnd(atom: Atom): Atom {
+  let at = atom;
+  while (at.isLastSibling && visualTexIsWrapper(at.parent)) at = at.parent!;
+  return at;
+}
+
+/** Wrappers emptied by a deletion go too; the slot they were in (null: none went). */
+function visualTexDropEmptiedWrappers(
+  model: _Model,
+  parent: Atom,
+): { parent: Atom; branch: Branch | undefined } | null {
+  let dropped: { parent: Atom; branch: Branch | undefined } | null = null;
+  let at = parent;
+  while (visualTexIsWrapper(at) && at.parent && !(at.body ?? []).some((a) => a.type !== 'first')) {
+    const outer = at.parent;
+    const branch = at.parentBranch;
+    const left = at.leftSibling;
+    outer.removeChild(at);
+    model.position = model.offsetOf(left);
+    dropped = { parent: outer, branch };
+    at = outer;
+  }
+  return dropped;
+}
+
 export function deleteBackward(model: _Model): boolean {
   if (!model.mathfield.isSelectionEditable) return false;
   if (visualTexDeleteEmptySourceShell(model)) return true;
@@ -628,7 +683,7 @@ export function deleteBackward(model: _Model): boolean {
         visualTexRemoveScriptStructure(model, visualTexStructure);
         return;
       }
-      let target: Atom | null = model.at(model.position);
+      let target: Atom | null = visualTexThroughWrappers(model.at(model.position), 'backward') ?? null;
 
       if (target && visualTexFilledAccent(target)) {
         visualTexTakeBackAccentContent(model, target, 'backward');
@@ -650,13 +705,15 @@ export function deleteBackward(model: _Model): boolean {
         return;
       }
 
-      const targetParent = target.parent!;
-      const targetBranch = target.parentBranch;
+      let targetParent = target.parent!;
+      let targetBranch = target.parentBranch;
       const targetLeftSibling = target.leftSibling;
       const targetSlot = visualTexLiveStructuralSlot(target);
       model.position = model.offsetOf(targetLeftSibling);
       targetParent.removeChild(target);
       model.announce('delete', undefined, [target]);
+      const visualTexOuter = visualTexDropEmptiedWrappers(model, targetParent);
+      if (visualTexOuter) ({ parent: targetParent, branch: targetBranch } = visualTexOuter);
 
       // If deleting the last LaTeX atom leaves an empty LaTeX group, remove it
       // so the caret is not trapped in command mode.
@@ -721,7 +778,9 @@ export function deleteForward(model: _Model): boolean {
   const visualTexDeleteResult = model.deferNotifications(
     { content: true, selection: true, type: 'deleteContentForward' },
     () => {
-      let target: Atom | undefined = model.at(model.position).rightSibling;
+      // (at the end of wrappers, the item after the outermost; a wrapper ahead, its first item)
+      const visualTexEnd = visualTexWrapperEnd(model.at(model.position));
+      let target: Atom | undefined = visualTexThroughWrappers(visualTexEnd.rightSibling, 'forward') ?? undefined;
 
       if (target && visualTexFilledAccent(target)) {
         visualTexTakeBackAccentContent(model, target, 'forward');
@@ -731,7 +790,7 @@ export function deleteForward(model: _Model): boolean {
       if (target && onDelete(model, 'forward', target)) return;
 
       if (!target) {
-        target = model.at(model.position);
+        target = visualTexEnd;
         if (
           target.isLastSibling &&
           onDelete(model, 'forward', target.parent!, target.parentBranch)
@@ -740,6 +799,7 @@ export function deleteForward(model: _Model): boolean {
 
         target = undefined;
       } else if (
+        visualTexEnd === model.at(model.position) &&
         model.at(model.position).isLastSibling &&
         onDelete(model, 'forward', target.parent!, target.parentBranch)
       )
@@ -750,11 +810,17 @@ export function deleteForward(model: _Model): boolean {
         return;
       }
 
-      const targetParent = target.parent!;
-      const targetBranch = target.parentBranch;
+      let targetParent = target.parent!;
+      let targetBranch = target.parentBranch;
       const targetLeftSibling = target.leftSibling;
       const targetSlot = visualTexLiveStructuralSlot(target);
+      const visualTexPosition = model.position;
       targetParent.removeChild(target);
+      const visualTexOuter = visualTexDropEmptiedWrappers(model, targetParent);
+      if (visualTexOuter) {
+        ({ parent: targetParent, branch: targetBranch } = visualTexOuter);
+        model.position = Math.min(visualTexPosition, model.lastOffset);
+      }
       let sibling = model.at(model.position)?.rightSibling;
       while (sibling?.type === 'subsup') {
         sibling.parent!.removeChild(sibling);

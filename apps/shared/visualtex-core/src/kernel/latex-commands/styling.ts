@@ -227,10 +227,18 @@ defineFunction(
   {
     createAtom: (options): Atom =>
       new Atom({ ...options, body: argAtoms(options.args![0]) }),
-    serialize: (atom, options) =>
-      options.skipStyles
-        ? atom.bodyToLatex(options)
-        : `{${joinLatex([atom.command, atom.bodyToLatex(options)])}}`,
+    serialize: (atom, options) => {
+      if (options.skipStyles) return atom.bodyToLatex(options);
+      const latex = joinLatex([atom.command, atom.bodyToLatex(options)]);
+      // VisualTeX: alone in a group, that group's braces already scope it ({\displaystyle x} stays as it is; each save
+      // used to add a pair: {{\displaystyle x}} after one edit, {{{…}}} after the next)
+      const group = atom.parent;
+      const alone =
+        group?.type === 'group' &&
+        atom.parentBranch === 'body' &&
+        (group.body ?? []).filter((a) => a.type !== 'first').length === 1;
+      return alone ? latex : `{${latex}}`;
+    },
   }
 );
 

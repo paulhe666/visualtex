@@ -421,149 +421,8 @@
 :root[data-theme-palette] textarea:focus::placeholder {
   color: var(--text-placeholder-focus, var(--text-placeholder-selected));
 }
-
-.quick-ocr-controls {
-  height: 34px;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.quick-ocr-split {
-  position: relative;
-  height: 34px;
-  display: inline-flex;
-  align-items: stretch;
-}
-
-.quick-ocr-button,
-.silent-ocr-toggle {
-  height: 34px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  background: var(--surface);
-  color: var(--text-muted);
-  box-shadow: var(--shadow-sm);
-}
-
-.quick-ocr-button {
-  padding: 0 10px;
-  cursor: pointer;
-  font-size: 9px;
-  font-weight: 700;
-}
-
 /* the left half of a split button only when the mode half follows it */
-.quick-ocr-primary:has(+ .quick-ocr-mode-trigger) {
-  border-radius: 9px 0 0 9px;
-  border-right: 0;
-}
-
 /* Without the capture-mode half (the Office editor window) it is a whole button */
-.quick-ocr-split > .quick-ocr-primary:only-child {
-  border-radius: 9px;
-  border-right: 1px solid var(--border);
-}
-
-.quick-ocr-mode-menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: 190;
-  width: 258px;
-  display: grid;
-  gap: 4px;
-  padding: 5px;
-  border: 1px solid var(--border-strong);
-  border-radius: 10px;
-  background: var(--surface);
-  box-shadow: var(--shadow-md);
-}
-
-.quick-ocr-mode-menu > button {
-  display: grid;
-  gap: 3px;
-  padding: 8px 9px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-  text-align: left;
-}
-
-.quick-ocr-mode-menu > button:hover,
-.quick-ocr-mode-menu > button.is-active {
-  background: var(--surface-hover);
-  color: var(--text);
-}
-
-.quick-ocr-mode-menu > button.is-active {
-  box-shadow: inset 2px 0 0 var(--accent);
-}
-
-.quick-ocr-mode-menu strong {
-  font-size: 10px;
-  font-weight: 750;
-}
-
-.quick-ocr-mode-menu span {
-  color: var(--text-faint);
-  font-size: 8px;
-  line-height: 1.35;
-}
-
-.quick-ocr-button svg {
-  color: var(--accent);
-}
-
-.quick-ocr-button:hover:not(:disabled) {
-  border-color: var(--accent-border);
-  background: var(--surface-hover);
-  color: var(--accent);
-}
-
-.quick-ocr-button:disabled {
-  cursor: wait;
-  opacity: 0.55;
-}
-
-.silent-ocr-toggle {
-  position: relative;
-  padding: 0 8px;
-  cursor: pointer;
-  font-size: 8px;
-  font-weight: 700;
-}
-
-.silent-ocr-toggle input {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  opacity: 0;
-  pointer-events: none;
-}
-
-.silent-ocr-toggle.is-active {
-  border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
-  color: var(--accent);
-}
-
-.silent-ocr-toggle kbd {
-  padding: 1px 4px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--bg-elevated);
-  color: var(--text-faint);
-  font-family: "JetBrains Mono", monospace;
-  font-size: 7px;
-  font-weight: 650;
-}
-
 .formula-tile-list {
   min-width: 0;
   min-height: 0;
@@ -1344,7 +1203,7 @@
    prevents independently-positioned headers from overlapping at narrow widths. */
 .app-shell:not(.is-keypad-mode):not(.office-dialog-shell) {
   --desktop-toolbar-control-size: 32px;
-  grid-template-rows: var(--panel-header-height, 52px) minmax(0, 1fr) 24px;
+  grid-template-rows: var(--panel-header-height, 52px) minmax(0, 1fr);
 }
 
 .app-shell:not(.is-keypad-mode):not(.office-dialog-shell) > .app-header {
@@ -1390,12 +1249,7 @@
 .app-shell:not(.is-keypad-mode):not(.office-dialog-shell) > .app-header .header-actions .icon-button,
 .app-shell:not(.is-keypad-mode):not(.office-dialog-shell) > .app-header .menu-button,
 .app-shell:not(.is-keypad-mode):not(.office-dialog-shell) > .app-header .code-format-primary,
-.app-shell:not(.is-keypad-mode):not(.office-dialog-shell) > .app-header .keypad-mode-toggle,
-.app-shell:not(.is-keypad-mode):not(.office-dialog-shell) > .app-header .workspace-export-trigger,
-.app-shell:not(.is-keypad-mode):not(.office-dialog-shell) > .app-header .canvas-input-behavior-trigger,
-.app-shell:not(.is-keypad-mode):not(.office-dialog-shell) > .app-header .quick-ocr-button,
-.app-shell:not(.is-keypad-mode):not(.office-dialog-shell) > .app-header .silent-ocr-toggle,
-.app-shell:not(.is-keypad-mode):not(.office-dialog-shell) > .app-header .canvas-ocr-model {
+.app-shell:not(.is-keypad-mode):not(.office-dialog-shell) > .app-header .keypad-mode-toggle {
   box-sizing: border-box;
   width: var(--desktop-toolbar-control-size);
   min-width: var(--desktop-toolbar-control-size);
@@ -1442,8 +1296,6 @@
 
 .desktop-top-tools-mount .desktop-editor-header-controls,
 .desktop-top-tools-mount .canvas-tool-group,
-.desktop-top-tools-mount .quick-ocr-controls,
-.desktop-top-tools-mount .quick-ocr-split,
 .desktop-top-tools-mount .canvas-controls {
   min-width: 0;
   display: flex;
@@ -1451,60 +1303,17 @@
   gap: 3px;
 }
 
-.desktop-top-tools-mount .workspace-export-trigger > span,
-.desktop-top-tools-mount .canvas-input-behavior-trigger > span,
-.desktop-top-tools-mount .canvas-input-behavior-trigger > svg:last-child,
-.desktop-top-tools-mount .keypad-mode-toggle > span,
-.desktop-top-tools-mount .canvas-controls > span {
+.desktop-top-tools-mount .keypad-mode-toggle > span {
   display: none !important;
+}
+
+/* zoom reads as one control: [− 100% +] (app.css draws the frame) */
+.desktop-top-tools-mount .canvas-controls {
+  margin-left: 4px;
 }
 
 .desktop-top-tools-mount .desktop-editor-header-controls {
   margin-left: 0;
-}
-
-.desktop-top-tools-mount .quick-ocr-primary {
-  border-radius: 7px !important;
-}
-
-.desktop-top-tools-mount .silent-ocr-toggle {
-  justify-content: center;
-  gap: 0;
-}
-
-.desktop-top-tools-mount .silent-ocr-toggle input {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  opacity: 0;
-  pointer-events: none;
-}
-
-.desktop-top-tools-mount .canvas-ocr-model {
-  position: relative;
-  overflow: visible;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--text-muted);
-}
-
-.desktop-top-tools-mount .canvas-ocr-model > svg {
-  display: block !important;
-  margin: 0;
-  pointer-events: none;
-}
-
-.desktop-top-tools-mount .canvas-ocr-model select {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  min-width: 0;
-  height: 100%;
-  min-height: 0;
-  margin: 0;
-  padding: 0;
-  opacity: 0;
-  cursor: pointer;
 }
 
 .desktop-top-tools-mount .canvas-controls {
@@ -1581,12 +1390,6 @@
   display: flex;
   align-items: center;
   z-index: 2;
-}
-
-@media (max-width: 760px) {
-  .desktop-top-tools-mount .canvas-controls > span {
-    display: none;
-  }
 }
 
 @media (max-width: 460px) {
@@ -1687,23 +1490,6 @@
 }
 
 @media (max-width: 900px) {
-
-  .workspace:not(.is-office-workspace)
-    .editor-pane-header
-    .workspace-export-trigger {
-    width: 30px;
-    min-width: 30px;
-    padding: 0;
-    justify-content: center;
-    gap: 0;
-  }
-
-  .workspace:not(.is-office-workspace)
-    .editor-pane-header
-    .workspace-export-trigger > span {
-    display: none;
-  }
-
   .workspace:not(.is-office-workspace)
     .editor-pane-header
     .canvas-controls > span {
@@ -1900,38 +1686,6 @@
 /* Desktop compact-width parity. The classic tile rail can leave only ~500px
    for the editor at an 820px viewport, so keep every header action available
    while collapsing labels exactly like the current macOS layout. */
-@media (max-width: 1040px) {
-  .workspace:not(.is-office-workspace) .quick-ocr-button {
-    width: 30px;
-    min-width: 30px;
-    padding: 0;
-    justify-content: center;
-  }
-
-  .workspace:not(.is-office-workspace) .quick-ocr-button > span,
-  .workspace:not(.is-office-workspace)
-    .silent-ocr-toggle
-    > span:not(.silent-ocr-indicator),
-  .workspace:not(.is-office-workspace) .silent-ocr-toggle kbd,
-  .workspace:not(.is-office-workspace) .canvas-ocr-model > svg {
-    display: none;
-  }
-
-  .workspace:not(.is-office-workspace) .silent-ocr-toggle {
-    width: 30px;
-    min-width: 30px;
-    padding: 0;
-    justify-content: center;
-  }
-
-  .workspace:not(.is-office-workspace) .canvas-ocr-model {
-    padding-inline: 3px;
-  }
-
-  .workspace:not(.is-office-workspace) .canvas-ocr-model select {
-    width: 104px;
-  }
-}
 
 @media (max-width: 900px) {
   .workspace:not(.is-office-workspace) .editor-pane-header {
@@ -1944,36 +1698,6 @@
     min-width: 0;
     gap: 3px;
   }
-
-  .workspace:not(.is-office-workspace) .canvas-input-behavior-trigger {
-    width: 30px;
-    min-width: 30px;
-    padding: 0;
-    justify-content: center;
-  }
-
-  .workspace:not(.is-office-workspace) .canvas-input-behavior-trigger > span,
-  .workspace:not(.is-office-workspace)
-    .canvas-input-behavior-trigger
-    > svg:last-child {
-    display: none;
-  }
-
-  .workspace:not(.is-office-workspace) .workspace-export-trigger {
-    width: 30px;
-    min-width: 30px;
-    padding: 0;
-    justify-content: center;
-  }
-
-  .workspace:not(.is-office-workspace) .workspace-export-trigger > span {
-    display: none;
-  }
-
-  .workspace:not(.is-office-workspace) .canvas-ocr-model select {
-    width: 88px;
-  }
-
   .workspace:not(.is-office-workspace) .canvas-controls > span {
     display: none;
   }
@@ -2045,23 +1769,6 @@
 }
 
 /* the keypad window's header: every control as tall as the keypad toggle */
-.app-shell.is-keypad-mode .workspace-export-trigger,
-.app-shell.is-keypad-mode .canvas-input-behavior-trigger,
-.app-shell.is-keypad-mode .quick-ocr-controls,
-.app-shell.is-keypad-mode .quick-ocr-split,
-.app-shell.is-keypad-mode .quick-ocr-button,
-.app-shell.is-keypad-mode .silent-ocr-toggle {
-  height: 30px;
-  min-height: 30px;
-}
-
-.app-shell.is-keypad-mode .workspace-export-trigger,
-.app-shell.is-keypad-mode .canvas-input-behavior-trigger,
-.app-shell.is-keypad-mode .quick-ocr-button,
-.app-shell.is-keypad-mode .silent-ocr-toggle {
-  border-radius: 7px;
-}
-
 .workspace.is-keypad-mode .formula-workspace.editor-pane {
   border-right: 0;
 }
@@ -2476,48 +2183,7 @@
   height: 30px;
   min-height: 30px;
 }
-
-.editor-pane-header.is-office-editor-header .canvas-input-behavior-trigger {
-  width: 92px;
-  height: 30px;
-  min-height: 30px;
-  gap: 4px;
-  padding: 0 7px;
-  border-radius: 7px;
-  font-size: 11px;
-}
-
 /* the Office editor's camera button is a whole 30 px button like its neighbours (2026-11-09) */
-.editor-pane-header.is-office-editor-header .quick-ocr-controls,
-.editor-pane-header.is-office-editor-header .quick-ocr-split {
-  height: 30px;
-}
-
-.editor-pane-header.is-office-editor-header .quick-ocr-button {
-  width: 30px;
-  min-width: 30px;
-  height: 30px;
-  padding: 0;
-  border-radius: 7px;
-}
-
-.editor-pane-header.is-office-editor-header .canvas-ocr-model {
-  width: 136px;
-  height: 30px;
-  min-height: 30px;
-  gap: 3px;
-  padding: 0 4px 0 6px;
-  border-radius: 7px;
-}
-
-.editor-pane-header.is-office-editor-header .canvas-ocr-model select {
-  width: 112px;
-  height: 26px;
-  min-height: 26px;
-  padding: 0 18px 0 5px;
-  font-size: 10px;
-}
-
 .editor-pane-header.is-office-editor-header .canvas-controls {
   height: 30px;
   min-height: 30px;
@@ -2668,36 +2334,6 @@
 
   .editor-pane-header.is-office-editor-header .office-font-size-setting select {
     width: 92px;
-  }
-
-  .editor-pane-header.is-office-editor-header .canvas-input-behavior-trigger {
-    width: 84px;
-    padding-inline: 5px;
-  }
-
-  .editor-pane-header.is-office-editor-header .canvas-ocr-model {
-    width: 124px;
-  }
-
-  .editor-pane-header.is-office-editor-header .canvas-ocr-model select {
-    width: 100px;
-  }
-}
-
-@media (max-width: 760px) {
-  .editor-pane-header.is-office-editor-header .canvas-input-behavior-trigger {
-    width: 30px;
-    min-width: 30px;
-    padding: 0;
-    justify-content: center;
-    gap: 0;
-  }
-
-  .editor-pane-header.is-office-editor-header .canvas-input-behavior-trigger > span,
-  .editor-pane-header.is-office-editor-header
-    .canvas-input-behavior-trigger
-    > svg:last-child {
-    display: none;
   }
 }
 
@@ -3002,7 +2638,7 @@
    spill over the formula pane. */
 .app-shell.is-standard-app-layout:not(.is-keypad-mode) {
   position: relative;
-  grid-template-rows: var(--panel-header-height, 52px) minmax(0, 1fr) 24px;
+  grid-template-rows: var(--panel-header-height, 52px) minmax(0, 1fr);
 }
 
 .workspace.is-standard-layout:not(.is-office-workspace) {
@@ -3063,10 +2699,6 @@
 .workspace.is-standard-layout:not(.is-office-workspace)
   .canvas-tool-group,
 .workspace.is-standard-layout:not(.is-office-workspace)
-  .quick-ocr-controls,
-.workspace.is-standard-layout:not(.is-office-workspace)
-  .quick-ocr-split,
-.workspace.is-standard-layout:not(.is-office-workspace)
   .canvas-controls {
   min-width: 0;
   display: flex;
@@ -3087,16 +2719,6 @@
   .desktop-editor-header-controls
   .keypad-mode-toggle,
 .workspace.is-standard-layout:not(.is-office-workspace)
-  .workspace-export-trigger,
-.workspace.is-standard-layout:not(.is-office-workspace)
-  .canvas-input-behavior-trigger,
-.workspace.is-standard-layout:not(.is-office-workspace)
-  .quick-ocr-button,
-.workspace.is-standard-layout:not(.is-office-workspace)
-  .silent-ocr-toggle,
-.workspace.is-standard-layout:not(.is-office-workspace)
-  .canvas-ocr-model,
-.workspace.is-standard-layout:not(.is-office-workspace)
   .canvas-controls
   .icon-button {
   box-sizing: border-box;
@@ -3109,15 +2731,6 @@
 }
 
 .workspace.is-standard-layout:not(.is-office-workspace)
-  .workspace-export-trigger
-  > span,
-.workspace.is-standard-layout:not(.is-office-workspace)
-  .canvas-input-behavior-trigger
-  > span,
-.workspace.is-standard-layout:not(.is-office-workspace)
-  .canvas-input-behavior-trigger
-  > svg:last-child,
-.workspace.is-standard-layout:not(.is-office-workspace)
   .canvas-controls
   > span,
 .workspace.is-standard-layout:not(.is-office-workspace)
@@ -3125,58 +2738,6 @@
   > span {
   display: none !important;
 }
-
-.workspace.is-standard-layout:not(.is-office-workspace)
-  .quick-ocr-primary {
-  border-radius: 6px !important;
-}
-
-.workspace.is-standard-layout:not(.is-office-workspace)
-  .silent-ocr-toggle {
-  justify-content: center;
-  gap: 0;
-}
-
-.workspace.is-standard-layout:not(.is-office-workspace)
-  .silent-ocr-toggle input {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  opacity: 0;
-  pointer-events: none;
-}
-
-.workspace.is-standard-layout:not(.is-office-workspace)
-  .canvas-ocr-model {
-  position: relative;
-  overflow: visible;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--text-muted);
-}
-
-.workspace.is-standard-layout:not(.is-office-workspace)
-  .canvas-ocr-model
-  > svg {
-  display: block !important;
-  margin: 0;
-  pointer-events: none;
-}
-
-.workspace.is-standard-layout:not(.is-office-workspace)
-  .canvas-ocr-model select {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  min-width: 0;
-  height: 100%;
-  min-height: 0;
-  margin: 0;
-  padding: 0;
-  opacity: 0;
-  cursor: pointer;
-}
-
 /* Standard-layout category tint parity ------------------------------------
    Vertical/standard formula tools render only the active category, so they
    need the category tint on the strip itself instead of relying on the

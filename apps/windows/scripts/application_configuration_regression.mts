@@ -182,7 +182,6 @@ const expectedStorage = {
   "visualtex-office-editor-toolbar-open": "true",
   "visualtex-office-editor-tiles-open": "false",
   "visualtex-office-editor-source-open": "true",
-  "visualtex.ocr.model": "PP-FormulaNet_plus-L",
   "visualtex.silent-ocr.enabled": "true",
   "visualtex.quick-ocr.capture-mode": "system-screenshot",
   "visualtex.custom-theme.v1": JSON.stringify({ mode: "light", colors: {} }),
@@ -296,7 +295,8 @@ const sanitized = parseVisualTexConfiguration(
       unknownFutureSetting: "ignored",
     },
     storage: {
-      "visualtex.ocr.model": "not-a-model",
+      // the removed local OCR model choice of older backups
+      "visualtex.ocr.model": "PP-FormulaNet_plus-L",
       "visualtex.silent-ocr.enabled": "maybe",
       "visualtex.quick-ocr.capture-mode": "invalid-mode",
       "visualtex-custom-formula-tiles": "not-json",
@@ -345,12 +345,12 @@ const legacyV1 = parseVisualTexConfiguration(
     version: 1,
     exportedAt: "2026-01-01T00:00:00.000Z",
     editorSettings: { zoom: 1.1 },
-    storage: { "visualtex.ocr.model": "PP-FormulaNet_plus-S" },
+    storage: { "visualtex.silent-ocr.enabled": "false" },
   }),
 );
 await applyVisualTexConfiguration(legacyV1);
 assert.equal(useEditorStore.getState().zoom, 1.1);
-assert.equal(safeStorage.getItem("visualtex.ocr.model"), "PP-FormulaNet_plus-S");
+assert.equal(safeStorage.getItem("visualtex.silent-ocr.enabled"), "false");
 assert.equal(
   safeStorage.getItem("visualtex-custom-formula-text-colors"),
   JSON.stringify(["#abcdef"]),

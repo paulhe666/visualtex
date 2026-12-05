@@ -1,25 +1,28 @@
-// Click -> caret (docs/editing-core/DESIGN.md §5 hitTest, §6.9), AxMath's rule
+// Click -> caret (docs/editing-core/DESIGN.md §5 hitTest, §6.9), after AxMath
 // (research: claude-work/axmath-mouse-reverse, selection-caret.md §2): no
-// nearest-point search and no glyph outlines, but rectangles. Each atom is a
-// rectangle in device pixels: across, its advance, from the caret before it to
-// the caret after it (AxMath's boxes are layout boxes, so the space around an
-// operator is the operator's; ink boxes would leave gaps between atoms), grown
-// 1 px right and 1 px left (3 px at the start of a slot, so the caret before
-// the first item is easy to reach); up and down, its own box grown by a
-// fraction of the font size, at the top level of the formula the whole row.
-// The point is tested along a slot's atoms (where two rectangles meet, the
-// first one's: a base takes the pixel or two where its scripts start); in an
-// atom, its slots are tried first, in their order; when no slot holds the
-// point, the middle of the atom's rectangle decides: the caret after the atom
-// (right half) or before it (left half). The start of a slot (an empty slot:
-// its marker) holds the caret at that start. Nothing in the row: the
-// formula's start or end, whichever side of its start the point is. Pixels
-// are truncated as Windows does and rectangles hold their left and top edges
-// but not their right and bottom ones.
+// nearest-point search and no glyph outlines, but rectangles in device pixels.
+// Each atom has two: its box — across, its advance, from the caret before it
+// to the caret after it (layout boxes, so the space around an operator is the
+// operator's and there are no gaps between atoms); up and down, its own box,
+// at the top level of the formula the whole row — and its reach: the box 1 px
+// wider each side (3 px left of a slot's start, so the caret before the first
+// item is easy to reach) and a fraction of the font size higher and lower.
+// One rule decides between neighbours: a box holding the point wins over a
+// reach holding it — along a slot's atoms and among an atom's slots alike
+// (AxMath tries the rectangles in order and the first wins, so a base took
+// the pixel or two where its scripts start, and a subscript's margin the
+// lower part of the superscript above it; where scripts are drawn 3 px wide
+// that was half a letter, clicked in vain, 2026-11-29). In an atom its slots
+// are tried first, in their order; when no slot holds the point, the middle
+// of the atom's own box decides: the caret after it (right half) or before it
+// (left half). The start of a slot (an empty slot: its marker) has only a
+// reach. Nothing in the row: the formula's start or end, whichever side of its
+// start the point is. Pixels are truncated as Windows does and rectangles hold
+// their left and top edges but not their right and bottom ones.
 import type { EditorGeometry } from "../../tex-layout/src/index.ts";
 import { regionOf } from "./pointer.ts";
 import { allowedStops, type CoreModel } from "./stops.ts";
-import { isPlaceholder, slotAtoms, slotOrder, type CoreAtom } from "./structures.ts";
+import { isPlaceholder, slotAtoms, slotOrder, wrapperEnd, type CoreAtom } from "./structures.ts";
 
 /**
  * How far an atom's rectangle reaches above and below its box, in em of the
@@ -86,9 +89,20 @@ function startBox(view: RectHitView, first: CoreAtom): FormulaBox | null {
   return stop ? { x0: stop.x, x1: stop.x, y0: stop.top, y1: stop.bottom } : null;
 }
 
-/** An atom's own box (a placeholder among other items: its marker). */
+/**
+ * An atom's own box (a placeholder among other items: its marker). An atom the layout gives no box of its own — a
+ * group, an array, a style switch: containers drawn only through what they hold — spans the boxes of its contents.
+ */
 function boxOf(view: RectHitView, atom: CoreAtom): FormulaBox | null {
-  return regionOf(view.geometry, atom) ?? (isPlaceholder(atom) ? view.geometry.markers.get(atom as never) ?? null : null);
+  const own = regionOf(view.geometry, atom) ?? (isPlaceholder(atom) ? view.geometry.markers.get(atom as never) ?? null : null);
+  if (own) return own;
+  let box: FormulaBox | null = null;
+  for (const child of atom.children) {
+    const r = view.geometry.regions.get(child as never) as FormulaBox | undefined;
+    if (!r) continue;
+    box = box ? { x0: Math.min(box.x0, r.x0), x1: Math.max(box.x1, r.x1), y0: Math.min(box.y0, r.y0), y1: Math.max(box.y1, r.y1) } : { ...r };
+  }
+  return box;
 }
 
 /**
@@ -154,21 +168,30 @@ function lineBandOf(view: RectHitView, atom: CoreAtom): { top: number; bottom: n
   };
 }
 
-function hitRect(view: RectHitView, atom: CoreAtom): PixelRect | null {
+/** An atom's rectangle: its box, or with `reach` the box grown around it (a slot's start has only a reach). */
+function hitRect(view: RectHitView, atom: CoreAtom, reach: boolean): PixelRect | null {
   const start = atom.type === "first";
+  if (start && !reach) return null;
   const box = start ? startBox(view, atom) : advanceBox(view, atom);
   const page = box && view.toPage(box);
   if (!page) return null;
   const s = view.scale;
-  const margin = Math.trunc(HIT_VERTICAL_MARGIN_EM * view.fontPx * s);
+  const margin = reach ? Math.trunc(HIT_VERTICAL_MARGIN_EM * view.fontPx * s) : 0;
+  const side = reach ? Math.trunc(s) : 0;
   const vertical = topLevel(view.model, atom) ? lineBandOf(view, atom) ?? view.band : page;
   return {
-    left: Math.trunc(page.left * s) - Math.trunc(start ? 3 * s : s),
-    right: Math.trunc(page.right * s) + Math.trunc(s),
+    left: Math.trunc(page.left * s) - (reach && start ? Math.trunc(3 * s) : side),
+    right: Math.trunc(page.right * s) + side,
     top: Math.trunc(vertical.top * s) - margin,
     bottom: Math.trunc(vertical.bottom * s) + margin,
   };
 }
+
+/** Whether an atom's box (`reach` false) or reach holds the point. */
+const holds = (view: RectHitView, atom: CoreAtom, x: number, y: number, reach: boolean) => {
+  const rect = hitRect(view, atom, reach);
+  return !!rect && contains(rect, x, y);
+};
 
 /**
  * Where a click on an atom turns from the caret before it to the caret after it: the middle of the atom's own box (its
@@ -189,32 +212,110 @@ function middleOf(view: RectHitView, atom: CoreAtom, rect: PixelRect): number {
  */
 function hitSlot(view: RectHitView, atoms: CoreAtom[], x: number, y: number): CoreAtom | null {
   const empty = atoms.length === 2 && isPlaceholder(atoms[1]);
-  for (let i = 0; i < atoms.length; i++) {
-    const atom = atoms[i];
-    // an empty slot is its start, whose rectangle is the marker
-    if (empty && i === 1) continue;
-    const rect = hitRect(view, atom);
-    if (!rect || !contains(rect, x, y)) continue;
-    if (atom.type === "first") return atom;
-    const inSlots = hitSlots(view, atom, x, y);
-    if (inSlots) return inSlots;
-    const middle = middleOf(view, atom, rect);
-    return x >= middle ? atom : (atoms[i - 1] ?? atom);
-  }
-  return null;
-}
-
-/** The first of an atom's slots, in their order, that holds the point (a macro's expansion too: the stop is checked after). */
-function hitSlots(view: RectHitView, atom: CoreAtom, x: number, y: number): CoreAtom | null {
-  for (const key of slotOrder(atom)) {
-    const hit = hitSlot(view, slotAtoms({ owner: atom, key }), x, y);
-    if (hit) return hit;
-  }
-  return null;
+  // an empty slot is its start, whose rectangle is the marker
+  const candidates = atoms.filter((_, i) => !(empty && i === 1));
+  const holder =
+    candidates.find((atom) => holds(view, atom, x, y, false)) ?? candidates.find((atom) => holds(view, atom, x, y, true));
+  if (!holder) return null;
+  if (holder.type === "first") return holder;
+  const inSlots = hitSlots(view, holder, x, y);
+  if (inSlots) return inSlots;
+  const i = atoms.indexOf(holder);
+  return x >= middleOf(view, holder, hitRect(view, holder, true)!) ? holder : (atoms[i - 1] ?? holder);
 }
 
 /**
- * The caret stop a page point means in a rendered formula (AxMath's rule;
+ * The first of an atom's slots, in their order, that holds the point — one of
+ * whose items' boxes holds it, else one of whose reaches does (a macro's
+ * expansion too: the stop is checked after).
+ */
+function hitSlots(view: RectHitView, atom: CoreAtom, x: number, y: number): CoreAtom | null {
+  const slots = slotOrder(atom).map((key) => slotAtoms({ owner: atom, key }));
+  for (const reach of [false, true]) {
+    for (const atoms of slots) {
+      if (!atoms.some((a) => holds(view, a, x, y, reach))) continue;
+      const hit = hitSlot(view, atoms, x, y);
+      if (hit) return hit;
+    }
+  }
+  return atom.rows ? hitCell(view, atom, x, y) : null;
+}
+
+/** A rectangle's span along one axis. */
+interface Span {
+  lo: number;
+  hi: number;
+}
+
+/**
+ * An array's cells have boxes of their own beyond their items: the cell's row band across its column band (rows and
+ * columns meet halfway between their items; the outer ones reach the array's edges). A point there beside the cell's
+ * items is the cell's start or end, whichever side of its items it is — not the place before or after the whole
+ * array (2026-11-29: a click right of a short row of a system put the caret after the array, and Backspace there
+ * deleted the system).
+ */
+function hitCell(view: RectHitView, array: CoreAtom, x: number, y: number): CoreAtom | null {
+  const s = view.scale;
+  const rows = array.rows!;
+  const cells: { r: number; c: number; atoms: CoreAtom[]; box: PixelRect | null }[] = [];
+  const rowSpan = new Map<number, Span>();
+  const colSpan = new Map<number, Span>();
+  const widen = (map: Map<number, Span>, k: number, lo: number, hi: number) => {
+    const span = map.get(k);
+    map.set(k, span ? { lo: Math.min(span.lo, lo), hi: Math.max(span.hi, hi) } : { lo, hi });
+  };
+  rows.forEach((row, r) =>
+    row.forEach((_, c) => {
+      const atoms = array.getCell?.(r, c);
+      if (!atoms) return;
+      let box: PixelRect | null = null;
+      for (const a of atoms) {
+        const rect = a.type === "first" ? null : hitRect(view, a, false);
+        if (!rect) continue;
+        box = box
+          ? { left: Math.min(box.left, rect.left), right: Math.max(box.right, rect.right), top: Math.min(box.top, rect.top), bottom: Math.max(box.bottom, rect.bottom) }
+          : rect;
+      }
+      const start = atoms[0] && view.geometry.stops[view.model.offsetOf(atoms[0])];
+      const startPage = start && view.toPage({ x0: start.x, x1: start.x, y0: start.top, y1: start.bottom });
+      if (!box && startPage) box = { left: Math.trunc(startPage.left * s), right: Math.trunc(startPage.left * s), top: Math.trunc(startPage.top * s), bottom: Math.trunc(startPage.bottom * s) };
+      if (!box) return;
+      cells.push({ r, c, atoms, box });
+      widen(rowSpan, r, box.top, box.bottom);
+      widen(colSpan, c, box.left, box.right);
+    }),
+  );
+  const own = boxOf(view, array);
+  const page = own && view.toPage(own);
+  if (!page || !cells.length) return null;
+  const edges = { left: Math.trunc(page.left * s), right: Math.trunc(page.right * s), top: Math.trunc(page.top * s), bottom: Math.trunc(page.bottom * s) };
+  // the band holding a coordinate: between the halfway lines to the neighbours, the outer bands to the array's edges
+  const band = (spans: Map<number, Span>, v: number, lo: number, hi: number): number | null => {
+    const keys = [...spans.keys()].sort((a, b) => spans.get(a)!.lo - spans.get(b)!.lo);
+    for (let i = 0; i < keys.length; i++) {
+      const from = i === 0 ? lo : (spans.get(keys[i - 1])!.hi + spans.get(keys[i])!.lo) / 2;
+      const to = i === keys.length - 1 ? hi : (spans.get(keys[i])!.hi + spans.get(keys[i + 1])!.lo) / 2;
+      if (v >= from && v < to) return keys[i];
+    }
+    return null;
+  };
+  if (x < edges.left || x >= edges.right || y < edges.top || y >= edges.bottom) return null;
+  const r = band(rowSpan, y, edges.top, edges.bottom);
+  const c = band(colSpan, x, edges.left, edges.right);
+  const cell = cells.find((k) => k.r === r && k.c === c);
+  if (!cell) return null;
+  const items = cell.atoms.filter((a) => a.type !== "first");
+  // over an item (above or below it): the item's middle decides; beside them: the cell's start or end
+  for (let i = 0; i < items.length; i++) {
+    const rect = hitRect(view, items[i], false);
+    if (!rect || x < rect.left || x >= rect.right) continue;
+    return x >= middleOf(view, items[i], rect) ? items[i] : (i > 0 ? items[i - 1] : cell.atoms[0]);
+  }
+  return !items.length || x < cell.box!.left ? cell.atoms[0] : items[items.length - 1];
+}
+
+/**
+ * The caret stop a page point means in a rendered formula (the rule above;
  * null: nothing to stand at, which only a formula without stops gives).
  */
 export function rectHitTest(view: RectHitView, clientX: number, clientY: number): number | null {
@@ -257,7 +358,8 @@ export function rectHitTest(view: RectHitView, clientX: number, clientY: number)
     const startX = startPage ? Math.trunc(startPage.left * s) : 0;
     return x < startX ? stops[0] : stops[stops.length - 1];
   }
-  const stop = model.offsetOf(hit);
+  // the place after a transparent wrapper is the place after its last item
+  const stop = model.offsetOf(wrapperEnd(hit));
   if (allowed.has(stop)) return stop;
   // inside something the caret does not enter (an accent's base, a macro's
   // expansion): before or after the nearest enclosing atom it may stand beside
@@ -268,7 +370,7 @@ export function rectHitTest(view: RectHitView, clientX: number, clientY: number)
     const b = allowed.has(before);
     if (!a && !b) continue;
     if (a && b) {
-      const rect = hitRect(view, atom);
+      const rect = hitRect(view, atom, true);
       if (rect) return x >= middleOf(view, atom, rect) ? after : before;
     }
     return a ? after : before;

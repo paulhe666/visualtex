@@ -2,7 +2,6 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useEditorStore } from "../stores/editorStore";
 import { safeStorage } from "./safeStorage";
 import { publishSynchronizedTheme } from "../themeSync";
-import { OCR_MODELS } from "../ocr/ocrModels";
 import { normalizeQuickOcrCaptureMode } from "@platform/quickOcr";
 import {
   normalizeWordPreferences,
@@ -72,7 +71,6 @@ const configurationStorageKeys = [
   "visualtex-office-editor-toolbar-open",
   "visualtex-office-editor-tiles-open",
   "visualtex-office-editor-source-open",
-  "visualtex.ocr.model",
   "visualtex.silent-ocr.enabled",
   "visualtex.quick-ocr.capture-mode",
   "visualtex.custom-theme.v1",
@@ -305,11 +303,6 @@ function normalizeStorage(value: unknown) {
     } else if (
       booleanConfigurationStorageKeys.has(key) &&
       !["true", "false", "1", "0"].includes(raw)
-    ) {
-      continue;
-    } else if (
-      key === "visualtex.ocr.model" &&
-      !OCR_MODELS.some((item) => item.id === raw)
     ) {
       continue;
     } else if (key === "visualtex.quick-ocr.capture-mode") {

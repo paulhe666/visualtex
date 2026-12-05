@@ -1,8 +1,7 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import process from "node:process";
 import {
   windowsPowerShellEnvironment,
@@ -28,7 +27,7 @@ function run(command, args, env = process.env) {
   if (result.status !== 0) process.exit(result.status ?? 1);
 }
 
-function preparePatchedNsisTemplate({ noOcrBundle = false, targetRoot = null } = {}) {
+function preparePatchedNsisTemplate({ targetRoot = null } = {}) {
   const nativePackage =
     process.arch === "arm64"
       ? "@tauri-apps/cli-win32-arm64-msvc"
@@ -55,17 +54,6 @@ function preparePatchedNsisTemplate({ noOcrBundle = false, targetRoot = null } =
   if (!template) {
     throw new Error(
       `Unable to extract the exact NSIS installer template from ${nativeCliPath}`,
-    );
-  }
-
-  if (noOcrBundle) {
-    const hookInclude = '!include "{{installer_hooks}}"';
-    if (!template.includes(hookInclude)) {
-      throw new Error("The Tauri NSIS installer-hooks include changed unexpectedly");
-    }
-    template = template.replace(
-      hookInclude,
-      `!define VISUALTEX_NO_OCR_BUNDLE\n${hookInclude}`,
     );
   }
 
@@ -244,7 +232,7 @@ function preparePatchedNsisTemplate({ noOcrBundle = false, targetRoot = null } =
     "Page custom PageReinstall PageLeaveReinstall",
   ].join("\n");
   const newMaintenancePageAnchor = [
-    "; 4. VisualTeX components (Office and WPS add-ins, input method, OCR) and the Office-process guard",
+    "; 4. VisualTeX components (Office and WPS add-ins, input method) and the Office-process guard",
     ";    This must run before Tauri maintenance can uninstall an existing build.",
     "Page custom VisualTeXOfficePageCreate VisualTeXOfficePageLeave",
     "",
@@ -268,7 +256,6 @@ function preparePatchedNsisTemplate({ noOcrBundle = false, targetRoot = null } =
     "; 6. Start menu shortcut page",
     "Var AppStartMenuFolder",
   ].join("\n");
-  // The OCR choice is a box on the components page (hooks.nsh VisualTeXOfficePageCreate).
   const newInstallerPageSequence = [
     "; 6. Choose install directory page",
     "!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive",
@@ -279,7 +266,7 @@ function preparePatchedNsisTemplate({ noOcrBundle = false, targetRoot = null } =
   ].join("\n");
   if (!template.includes(oldInstallerPageSequence)) {
     throw new Error(
-      "The Tauri NSIS installer page sequence changed unexpectedly; refusing a build where the VisualTeX OCR choice might be hidden",
+      "The Tauri NSIS installer page sequence changed unexpectedly; refusing a build where the VisualTeX components page might be hidden",
     );
   }
   template = template.replace(oldInstallerPageSequence, newInstallerPageSequence);
@@ -294,8 +281,8 @@ function preparePatchedNsisTemplate({ noOcrBundle = false, targetRoot = null } =
     "  {{/each}}",
   ].join("\n");
   const newResourceCopy = [
-    "  ; Copy resources through VisualTeX hooks so optional OCR payloads can be",
-    "  ; skipped before extraction while all non-OCR Tauri resources remain exact.",
+    "  ; Copy resources through VisualTeX hooks, which list every written file",
+    "  ; in installed-files.txt (ONNX Runtime lands next to the program).",
     "  {{#each resources_dirs}}",
     '    !insertmacro VisualTeXCreateBundledResourceDirectory "{{this}}"',
     "  {{/each}}",
@@ -305,7 +292,7 @@ function preparePatchedNsisTemplate({ noOcrBundle = false, targetRoot = null } =
   ].join("\n");
   if (!template.includes(oldResourceCopy)) {
     throw new Error(
-      "The Tauri NSIS resource copy block changed unexpectedly; refusing an installer where optional OCR extraction cannot be verified",
+      "The Tauri NSIS resource copy block changed unexpectedly; refusing an installer whose installed-files list cannot be verified",
     );
   }
   template = template.replace(oldResourceCopy, newResourceCopy);
@@ -332,8 +319,8 @@ function preparePatchedNsisTemplate({ noOcrBundle = false, targetRoot = null } =
   }
   template = template.replace(oldBinaryCopy, newBinaryCopy);
 
-  // The uninstaller's first page: two boxes instead of Tauri's "delete app data",
-  // both off: the OCR environment, and settings with formula documents. Caches and
+  // The uninstaller's first page: Tauri's "delete app data" box becomes "settings
+  // and formula documents", off. Caches, the OCR models, old OCR environments and
   // everything else go anyway; remove_visualtex_leftovers.ps1 (hooks.nsh
   // PREUNINSTALL) does it, so Tauri's own deletion of the app-data folders goes.
   const oldConfirmBoxes = [
@@ -362,24 +349,18 @@ function preparePatchedNsisTemplate({ noOcrBundle = false, targetRoot = null } =
     "  IntOp $5 $5 / 96",
     "  IntOp $6 $6 / 96",
     "  IntOp $7 $7 / 96",
-    "  System::Call 'user32::CreateWindowEx(i r3, w \"${__NSD_CheckBox_CLASS}\", w \"${VISUALTEX_UNINSTALL_REMOVE_OCR_LABEL}\", i ${__NSD_CheckBox_STYLE}, i r4, i r5, i r6, i r7, p r1, i0, i0, i0) i .s'",
-    "  Pop $VisualTeXRemoveOcrCheckbox",
-    "  IntOp $5 130 * $2",
-    "  IntOp $5 $5 / 96",
     "  System::Call 'user32::CreateWindowEx(i r3, w \"${__NSD_CheckBox_CLASS}\", w \"${VISUALTEX_UNINSTALL_REMOVE_SETTINGS_LABEL}\", i ${__NSD_CheckBox_STYLE}, i r4, i r5, i r6, i r7, p r1, i0, i0, i0) i .s'",
     "  Pop $DeleteAppDataCheckbox",
     "  SendMessage $HWNDPARENT ${WM_GETFONT} 0 0 $1",
     "  SendMessage $DeleteAppDataCheckbox ${WM_SETFONT} $1 1",
-    "  SendMessage $VisualTeXRemoveOcrCheckbox ${WM_SETFONT} $1 1",
     "FunctionEnd",
     "!define MUI_PAGE_CUSTOMFUNCTION_LEAVE un.ConfirmLeave",
     "Function un.ConfirmLeave",
     "  SendMessage $DeleteAppDataCheckbox ${BM_GETCHECK} 0 0 $DeleteAppDataCheckboxState",
-    "  SendMessage $VisualTeXRemoveOcrCheckbox ${BM_GETCHECK} 0 0 $VisualTeXRemoveOcrState",
     "FunctionEnd",
   ].join("\n");
   if (!template.includes(oldConfirmBoxes)) {
-    throw new Error("The Tauri NSIS uninstall confirmation page changed unexpectedly; the OCR and settings choices cannot be added");
+    throw new Error("The Tauri NSIS uninstall confirmation page changed unexpectedly; the settings choice cannot be relabelled");
   }
   template = template.replace(oldConfirmBoxes, newConfirmBoxes);
 
@@ -398,7 +379,7 @@ function preparePatchedNsisTemplate({ noOcrBundle = false, targetRoot = null } =
   template = template.replace(oldAppDataRemoval, newAppDataRemoval);
 
   const output = resolve(
-    targetRoot ?? resolve("src-tauri", noOcrBundle ? "target-no-ocr" : "target"),
+    targetRoot ?? resolve("src-tauri", "target"),
     "nsis-template",
     "visualtex-installer.nsi",
   );
@@ -414,7 +395,7 @@ function releaseArguments(args) {
     if (argument === "--debug" || argument === "-d") {
       throw new Error("VisualTeX Windows installer builds must use release mode");
     }
-    if (argument === "--no-bundle" || argument === "--no-ocr-bundle") continue;
+    if (argument === "--no-bundle") continue;
     if (argument === "--bundles" || argument === "-b") {
       index += 1;
       continue;
@@ -429,22 +410,16 @@ const npm = process.platform === "win32" ? "npm.cmd" : "npm";
 const tauri = process.platform === "win32" ? "tauri.cmd" : "tauri";
 const node = process.execPath;
 const powershell = process.platform === "win32" ? windowsPowerShellPath() : "powershell";
-const noOcrBundle =
-  process.argv.includes("--no-ocr-bundle") ||
-  process.env.VISUALTEX_NO_OCR_BUNDLE === "1";
 if (process.argv.includes("--prepare-nsis-template-only")) {
   if (process.platform !== "win32") {
     throw new Error("VisualTeX NSIS template preparation is Windows-only");
   }
-  preparePatchedNsisTemplate({ noOcrBundle });
+  preparePatchedNsisTemplate();
   process.exit(0);
 }
 const forwarded = releaseArguments(process.argv.slice(2));
 
 if (process.platform !== "win32") {
-  if (noOcrBundle) {
-    throw new Error("The no-OCR installer flavor is Windows-only");
-  }
   run(npm, ["run", "build:desktop"]);
   run(node, ["scripts/verify_frontend_dist.mjs"]);
   run(tauri, ["build", ...forwarded]);
@@ -464,69 +439,32 @@ if (!updateKey && process.env.VISUALTEX_ALLOW_NO_UPDATE_KEY !== "1") {
   );
 }
 
-const noOcrTargetRoot = resolve("src-tauri", "target-no-ocr");
-const targetRoot = noOcrBundle ? noOcrTargetRoot : resolve("src-tauri", "target");
-const flavorEnvironment = noOcrBundle
-  ? {
-      ...process.env,
-      VISUALTEX_NO_OCR_BUNDLE: "1",
-      CARGO_TARGET_DIR: noOcrTargetRoot,
-    }
-  : process.env;
+const targetRoot = resolve("src-tauri", "target");
 const powershellEnvironment =
   process.platform === "win32"
-    ? windowsPowerShellEnvironment(flavorEnvironment)
-    : flavorEnvironment;
-const flavorConfigArguments = noOcrBundle
-  ? ["--config", "src-tauri/tauri.no-ocr.conf.json"]
-  : ["--config", "src-tauri/tauri.ocr-bundle.conf.json"];
+    ? windowsPowerShellEnvironment(process.env)
+    : process.env;
 
-// The full build's cleanup empties bundle/nsis: the other installers already there (the no-OCR copy) are kept
-// aside and put back after the build, whether it succeeds or not. (The no-OCR build has a target of its own and
-// leaves bundle/nsis alone.)
-const deliveryDirectory = resolve("src-tauri", "target", "release", "bundle", "nsis");
-const ownInstaller = /^VisualTeX_.+_x64-setup\.exe$/;
-let keptInstallers = null;
-if (!noOcrBundle && existsSync(deliveryDirectory)) {
-  keptInstallers = mkdtempSync(join(tmpdir(), "visualtex-installers-"));
-  for (const name of readdirSync(deliveryDirectory)) {
-    if (name.endsWith(".exe") && !ownInstaller.test(name)) copyFileSync(join(deliveryDirectory, name), join(keptInstallers, name));
-  }
-}
-function restoreKeptInstallers() {
-  if (!keptInstallers) return;
-  mkdirSync(deliveryDirectory, { recursive: true });
-  for (const name of readdirSync(keptInstallers)) copyFileSync(join(keptInstallers, name), join(deliveryDirectory, name));
-  rmSync(keptInstallers, { recursive: true, force: true });
-  keptInstallers = null;
-}
-// run() exits on a failed step: the kept installers come back
-process.on("exit", restoreKeptInstallers);
+// 1. Remove only stale outputs.
+run(node, ["scripts/clean_windows_release_outputs.mjs"]);
 
-// 1. Remove only stale outputs for this flavor. The lightweight build uses its
-// own Cargo/Tauri target tree so it cannot overwrite the already-accepted full
-// installer or reuse its generated resource table.
-const cleanArguments = ["scripts/clean_windows_release_outputs.mjs"];
-if (noOcrBundle) cleanArguments.push("--target-dir", "src-tauri/target-no-ocr");
-run(node, cleanArguments, flavorEnvironment);
-
-// 2. Prepare the exact Tauri-version NSIS template and native bundle inputs.
-// The lightweight flavor deliberately skips private OCR Python preparation.
-preparePatchedNsisTemplate({ noOcrBundle });
-run(npm, ["run", "build:bundle"], flavorEnvironment);
+// 2. Prepare the exact Tauri-version NSIS template and native bundle inputs
+// (ONNX Runtime included: scripts/prepare_onnxruntime.mjs).
+preparePatchedNsisTemplate();
+run(npm, ["run", "build:bundle"]);
 
 // 3. Build the main frontend exactly once, then validate every referenced asset
 // before Tauri build.rs/codegen is allowed to execute.
-run(npm, ["run", "build:desktop"], flavorEnvironment);
-run(node, ["scripts/verify_frontend_dist.mjs"], flavorEnvironment);
+run(npm, ["run", "build:desktop"]);
+run(node, ["scripts/verify_frontend_dist.mjs"]);
 
 // 4. Build the Rust application without bundling. beforeBuildCommand performs
 // validation only and therefore cannot rebuild or replace dist.
 run(
   tauri,
-  ["build", "--no-bundle", ...flavorConfigArguments, ...forwarded],
+  ["build", "--no-bundle", ...forwarded],
   {
-    ...flavorEnvironment,
+    ...process.env,
     VISUALTEX_FRONTEND_PREBUILT: "1",
   },
 );
@@ -534,16 +472,15 @@ const builtExecutable = resolve(targetRoot, "release", "visualtex.exe");
 run(
   node,
   ["scripts/verify_embedded_frontend_assets.mjs", "--exe", builtExecutable],
-  flavorEnvironment,
 );
 
 // 5. Bundle directly with the verified custom NSIS template. This avoids
 // depending on Tauri's ephemeral generated installer.nsi after makensis exits.
 run(
   tauri,
-  ["bundle", "--bundles", "nsis", ...flavorConfigArguments, ...forwarded],
+  ["bundle", "--bundles", "nsis", ...forwarded],
   {
-    ...flavorEnvironment,
+    ...process.env,
     VISUALTEX_FRONTEND_PREBUILT: "1",
   },
 );
@@ -562,61 +499,20 @@ if (!existsSync(generatedInstaller)) {
   throw new Error(`Expected NSIS installer is missing: ${generatedInstaller}`);
 }
 
-// 6. Verify the correct flavor and run the clean-directory installed-runtime
-// smoke. For the lightweight flavor, publish a distinct local artifact name only
-// after verification; the accepted full installer remains untouched.
-if (noOcrBundle) {
-  run(
-    powershell,
-    [
-      "-NoProfile",
-      "-ExecutionPolicy",
-      "Bypass",
-      "-File",
-      "scripts/verify_windows_no_ocr_installer.ps1",
-      "-InstallerPath",
-      generatedInstaller,
-    ],
-    flavorEnvironment,
-  );
-  if (process.env.VISUALTEX_SKIP_INSTALL_SMOKE !== "1") {
-    run(
-      powershell,
-      [
-        "-NoProfile",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-File",
-        "scripts/test_windows_installed_release.ps1",
-        "-InstallerPath",
-        generatedInstaller,
-      ],
-      flavorEnvironment,
-    );
-  }
-  const deliveryInstaller = resolve(
-    deliveryDirectory,
-    `VisualTeX_${version}_x64-no-ocr-setup.exe`,
-  );
-  mkdirSync(deliveryDirectory, { recursive: true });
-  copyFileSync(generatedInstaller, deliveryInstaller);
-  console.log(`No-OCR installer copied without replacing the full installer: ${deliveryInstaller}`);
-} else {
+// 6. Verify the installer and run the clean-directory installed-runtime smoke.
+run(powershell, [
+  "-NoProfile",
+  "-ExecutionPolicy",
+  "Bypass",
+  "-File",
+  "scripts/verify_windows_release_artifacts.ps1",
+], powershellEnvironment);
+if (process.env.VISUALTEX_SKIP_INSTALL_SMOKE !== "1") {
   run(powershell, [
     "-NoProfile",
     "-ExecutionPolicy",
     "Bypass",
     "-File",
-    "scripts/verify_windows_release_artifacts.ps1",
+    "scripts/test_windows_installed_release.ps1",
   ], powershellEnvironment);
-  if (process.env.VISUALTEX_SKIP_INSTALL_SMOKE !== "1") {
-    run(powershell, [
-      "-NoProfile",
-      "-ExecutionPolicy",
-      "Bypass",
-      "-File",
-      "scripts/test_windows_installed_release.ps1",
-    ], powershellEnvironment);
-  }
-  restoreKeptInstallers();
 }

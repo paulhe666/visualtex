@@ -37,6 +37,17 @@ const STANDARD_COMPATIBILITY_MACROS = {
   symbfsfup: ["\\boldsymbol{\\mathsf{#1}}", 1] as const,
   symbfsfit: ["\\boldsymbol{\\mathsf{\\mathit{#1}}}", 1] as const,
   symtt: ["\\mathtt{#1}", 1] as const,
+  // VisualTeX: amsmath's capital accents (the kernel's own accents too), which MathJax lacks
+  Acute: ["\\acute{#1}", 1] as const,
+  Grave: ["\\grave{#1}", 1] as const,
+  Dot: ["\\dot{#1}", 1] as const,
+  Ddot: ["\\ddot{#1}", 1] as const,
+  Tilde: ["\\tilde{#1}", 1] as const,
+  Bar: ["\\bar{#1}", 1] as const,
+  Breve: ["\\breve{#1}", 1] as const,
+  Check: ["\\check{#1}", 1] as const,
+  Hat: ["\\hat{#1}", 1] as const,
+  Vec: ["\\vec{#1}", 1] as const,
   // VisualTeX: LaTeX's \nobreak and stmaryrd's brackets, which MathJax lacks
   nobreak: "",
   llparenthesis: "\\mathopen{\\unicode{x2987}}",

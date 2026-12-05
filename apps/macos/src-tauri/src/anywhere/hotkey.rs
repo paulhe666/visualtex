@@ -222,7 +222,7 @@ fn saved_chord(app: &AppHandle, slot: Slot) -> Option<AnywhereChord> {
         return Some(slot.default_chord());
     };
     match serde_json::from_str::<Option<AnywhereChord>>(&text) {
-        Ok(None) if slot != Slot::Toggle => None,
+        Ok(None) => None,
         Ok(Some(chord)) if crate::office::hotkeys::carbon_key_code(&chord.code).is_some() => Some(chord),
         _ => Some(slot.default_chord()),
     }
@@ -254,17 +254,8 @@ pub(super) fn register(app: &AppHandle) -> Result<(), String> {
     let mut result = Ok(());
     for slot in Slot::ALL {
         let Some(chord) = saved_chord(app, slot) else { continue };
-        let registered = set_chord(slot, Some(&chord)).or_else(|error| {
-            // A saved combination macOS no longer accepts: the default instead.
-            let fallback = slot.default_chord();
-            if chord != fallback {
-                super::log(&format!("{error}; using {}", fallback.label()));
-                set_chord(slot, Some(&fallback))
-            } else {
-                Err(error)
-            }
-        });
-        if let Err(error) = registered {
+        // (a saved combination macOS refuses stays unregistered: never one the user did not choose)
+        if let Err(error) = set_chord(slot, Some(&chord)) {
             if slot == Slot::Toggle {
                 result = Err(error);
             } else {
@@ -356,16 +347,12 @@ pub(super) fn shortcut_label() -> String {
         .lock()
         .ok()
         .and_then(|registered| registered[Slot::Toggle.index()].as_ref().map(|(chord, _)| chord.label()))
-        .unwrap_or_else(|| Slot::Toggle.default_chord().label())
+        .unwrap_or_default()
 }
 
 /// Settings > Shortcuts: registers the slot's `chord` (main thread), or
-/// removes it (None, not for the inline one), and keeps it for the next
-/// start; returns its label.
+/// removes it (None), and keeps it for the next start; returns its label.
 pub(crate) fn configure(app: &AppHandle, slot: Slot, chord: Option<AnywhereChord>) -> Result<String, String> {
-    if chord.is_none() && slot == Slot::Toggle {
-        return Err("The shortcut that opens formulas cannot be removed".to_string());
-    }
     let (sender, receiver) = std::sync::mpsc::sync_channel(1);
     let wanted = chord.clone();
     app.run_on_main_thread(move || {

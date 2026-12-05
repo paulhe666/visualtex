@@ -28,10 +28,10 @@ export async function run({ client, evaluate, sleep, waitForEvaluation }) {
 
   const toolbar = await waitForEvaluation(`(() => {
         const selectors = [
-          "[data-formula-selection-bold]",
-          "[data-formula-selection-italic]",
-          "[data-formula-selection-color]",
-          "[data-formula-selection-background]",
+          "[data-formula-bold]",
+          "[data-formula-italic]",
+          "[data-formula-format-brush]",
+          "[data-formula-font-color]",
         ];
         const buttons = selectors.map((selector) => document.querySelector(selector));
         const visible = buttons.every((button) => {

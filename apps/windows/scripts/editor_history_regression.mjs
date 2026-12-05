@@ -155,8 +155,6 @@ async function main() {
                 elapsedMs: 5,
                 processedWidth: 64,
                 processedHeight: 32,
-                backgroundInverted: false,
-                backgroundLuminance: 255,
                 formulas: [{ latex: "\\\\theta" }],
               };
             }
@@ -168,7 +166,6 @@ async function main() {
             }
             if (
               command === "cancel_ocr_recognition" ||
-              command === "restart_ocr_worker" ||
               command === "warmup_ocr_model"
             ) {
               return null;
@@ -703,7 +700,13 @@ async function main() {
       lines: [{ id: "history-line", latex: "r=s" }],
       history: [historyEntry],
     });
-    await click('button[aria-label="公式历史"]');
+    // history and new are main-menu items since 2026-11-27
+    const clickMenuItem = async (label) => {
+      await click(".menu-button");
+      await evaluate(`[...document.querySelectorAll("#app-main-menu [role=menuitem]")]
+        .find((item) => item.textContent?.includes(${JSON.stringify(label)}))?.click()`);
+    };
+    await clickMenuItem("公式历史");
     await click(".history-item");
     assertDeepEqual(await values(), ["p=q"], "history item should restore formula");
     await undo();
@@ -715,11 +718,11 @@ async function main() {
       window.__confirmCount = 0;
       window.confirm = () => { window.__confirmCount += 1; return window.__confirmAnswer; };
     })()`);
-    await click('button[aria-label="新建"]');
+    await clickMenuItem("新建公式");
     await sleep(100);
     assertDeepEqual(await values(), ["u=v"], "cancelling the unsaved prompt should keep the document");
     await evaluate("window.__confirmAnswer = true");
-    await click('button[aria-label="新建"]');
+    await clickMenuItem("新建公式");
     await sleep(100);
     assertEqual(await evaluate("window.__confirmCount"), 2, "new should ask before discarding unsaved formulas");
     assertDeepEqual(await values(), [""], "new document should create blank line");

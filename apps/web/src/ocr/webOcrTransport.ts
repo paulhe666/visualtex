@@ -96,8 +96,6 @@ async function recognize(request: { bytes: number[]; extension: string }) {
     elapsedMs: result.elapsedMs,
     processedWidth: 0,
     processedHeight: 0,
-    backgroundInverted: false,
-    backgroundLuminance: 1,
     formulas: result.formulas.map((latex) => ({ latex })),
   };
 }

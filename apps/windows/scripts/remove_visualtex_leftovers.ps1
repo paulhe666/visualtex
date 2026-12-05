@@ -1,15 +1,15 @@
 # What an uninstall leaves after its regular steps (the Office integration's own uninstall, the input
 # method's, the program files): VisualTeX's caches, logs and certificate files, the WebView folder, startup
 # entries, what WPS and Office remember about the add-ins, MathType's WPS placeholder (MathType's own template
-# goes back), program-folder remains, and Windows Installer records of a package that could not be removed.
+# goes back), program-folder remains, Windows Installer records of a package that could not be removed, the
+# OCR models (%LOCALAPPDATA%\VisualTeXData\ocr-models) and the Python OCR environments of older versions.
 # Kept unless asked: settings and formula documents (%APPDATA%\com.visualtex.studio and %APPDATA%\VisualTeX;
-# the Office preferences move there from the registry) and the OCR environment. Never touched: the documents
+# the Office preferences move there from the registry; the online OCR settings in ...\ocr). Never touched: the documents
 # in Documents\VisualTeX. Runs as the user; asks for administrator rights once, and only when something under
 # Program Files, the Windows folder or HKLM is left. The NSIS uninstaller shows the output. ASCII only.
 param(
     [string]$InstallDir = '',
     [switch]$RemoveSettings,
-    [switch]$RemoveOcr,
     [switch]$Elevated,
     [string]$OutputPath = ''
 )
@@ -22,7 +22,6 @@ if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProces
         $forward = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath)
         if ($InstallDir) { $forward += @('-InstallDir', $InstallDir) }
         if ($RemoveSettings) { $forward += '-RemoveSettings' }
-        if ($RemoveOcr) { $forward += '-RemoveOcr' }
         & $native @forward
         exit $LASTEXITCODE
     }
@@ -100,9 +99,22 @@ function Test-OcrRoot([string]$Path) {
     if (-not (Test-Path -LiteralPath $marker -PathType Leaf)) { return $false }
     try { $m = Get-Content -LiteralPath $marker -Raw | ConvertFrom-Json; return ($m.product -eq 'VisualTeX' -and $m.kind -eq 'ocr-runtime') } catch { return $false }
 }
-function Test-HasPython([string]$Path) {
-    foreach ($p in 'python\python.exe', 'venv\Scripts\python.exe') { if (Test-Path -LiteralPath (Join-Path $Path $p) -PathType Leaf) { return $true } }
-    return $false
+# OCR folders go without following links: a junction or symbolic link is removed as a link (Windows
+# PowerShell's Remove-Item -Recurse would empty its target), and rmdir /s removes links inside as links.
+function Remove-OcrPathNow([string]$Path) {
+    if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { return }
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+    if ($null -eq $item) { return }
+    try {
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            if ($item.PSIsContainer) { [IO.Directory]::Delete($item.FullName, $false) } else { [IO.File]::Delete($item.FullName) }
+        } elseif ($item.PSIsContainer) {
+            & cmd.exe /d /c ('rmdir /s /q "' + $item.FullName + '"') 2>&1 | Out-Null
+        } else {
+            Remove-Item -LiteralPath $item.FullName -Force -ErrorAction SilentlyContinue
+        }
+    } catch { }
+    if (Test-Path -LiteralPath $Path) { Say ('could not remove (in use or denied): ' + $Path) } else { Say ('removed ' + $Path) }
 }
 # Pack-Guid: Windows Installer's registry form of a product code
 function Pack-Guid([string]$Guid) {
@@ -228,31 +240,31 @@ foreach ($relative in 'anywhere.log', 'office\logs', 'office\formulas', 'office\
 }
 Get-ChildItem -LiteralPath $env:TEMP -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^visualtex' } | ForEach-Object { Remove-PathNow $_.FullName }
 
-# The OCR environment: where the configuration points, the default and older places, VisualTeX's own
-# folders only (the marker file); kept unless asked.
+# The OCR models, and the Python OCR environments of older versions: where their configuration pointed
+# (only a folder with VisualTeX's marker file), the default places (ocr-runtime inside VisualTeX's own data
+# folders) and the VisualTeX-OCR folders older versions offered (marker file only). The online OCR settings
+# (%APPDATA%\com.visualtex.studio\ocr) are settings: they go only with the settings below.
+$dataRoot = Join-Path $env:LOCALAPPDATA 'VisualTeXData'
+Remove-OcrPathNow (Join-Path $dataRoot 'ocr-models')
+Remove-OcrPathNow (Join-Path $dataRoot 'ocr-runtime')
+Remove-OcrPathNow (Join-Path $settingsRoot 'ocr-runtime')
 $ocrRoots = New-Object System.Collections.Generic.List[string]
 $storageFile = Join-Path $sharedRoot 'ocr-storage.json'
 if (Test-Path -LiteralPath $storageFile) { try { $configured = (Get-Content -LiteralPath $storageFile -Raw | ConvertFrom-Json).runtimeRoot; if ($configured) { [void]$ocrRoots.Add([string]$configured) } } catch { } }
-foreach ($candidate in (Join-Path $env:LOCALAPPDATA 'VisualTeXData\ocr-runtime'), (Join-Path $settingsRoot 'ocr-runtime'), (Join-Path $env:APPDATA 'VisualTeX-OCR'), (Join-Path $env:LOCALAPPDATA 'VisualTeX-OCR'), (Join-Path $env:USERPROFILE 'VisualTeX-OCR'), (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'VisualTeX-OCR')) { [void]$ocrRoots.Add($candidate) }
-$keptOcr = @()
+foreach ($candidate in (Join-Path $env:APPDATA 'VisualTeX-OCR'), (Join-Path $env:LOCALAPPDATA 'VisualTeX-OCR'), (Join-Path $env:USERPROFILE 'VisualTeX-OCR'), (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'VisualTeX-OCR')) { [void]$ocrRoots.Add($candidate) }
 foreach ($root in @($ocrRoots | Select-Object -Unique)) {
     if (-not (Test-Path -LiteralPath $root) -or -not (Test-OcrRoot $root)) { continue }
-    if ($RemoveOcr) { Remove-PathNow $root }
-    elseif (Test-HasPython $root) { $keptOcr += $root }
-    else { Remove-PathNow $root }   # what moving the storage away left (marker, logs, empty caches)
+    Remove-OcrPathNow $root
 }
-if ($RemoveOcr) { Remove-PathNow $storageFile }
-# the default OCR folder's parent once no file is left in it (with or without the box: empty folders are no
-# environment; they stayed after every uninstall that kept the OCR environment)
-$dataRoot = Join-Path $env:LOCALAPPDATA 'VisualTeXData'
+Remove-OcrPathNow $storageFile
+# VisualTeX's data folder once no file is left in it
 if ((Test-Path -LiteralPath $dataRoot) -and -not (Get-ChildItem -LiteralPath $dataRoot -Recurse -File -Force -ErrorAction SilentlyContinue)) { Remove-PathNow $dataRoot }
 
-# Settings and formula documents, only when asked; an OCR environment kept above stays where it is
+# Settings and formula documents, only when asked
 if ($RemoveSettings) {
     foreach ($folder in $settingsRoot, $sharedRoot) {
         if (-not (Test-Path -LiteralPath $folder)) { continue }
         foreach ($item in @(Get-ChildItem -LiteralPath $folder -Force)) {
-            if ($keptOcr -contains $item.FullName -or ($item.Name -eq 'ocr-storage.json' -and $keptOcr.Count -gt 0)) { continue }
             Remove-PathNow $item.FullName
         }
         if (-not (Get-ChildItem -LiteralPath $folder -Force)) { Remove-PathNow $folder }
@@ -278,6 +290,5 @@ if ($needAdmin) {
     }
 }
 
-if ($keptOcr.Count -gt 0) { Say ('kept the OCR environment: ' + ($keptOcr -join '; ')) }
 if (-not $RemoveSettings) { Say ('kept settings and formula documents: ' + $settingsRoot + '; ' + $sharedRoot) }
 exit 0

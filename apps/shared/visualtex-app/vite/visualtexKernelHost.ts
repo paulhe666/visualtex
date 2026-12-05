@@ -9,6 +9,7 @@ import { sourceWrapperCanonicalTargets, sourceWrapperKinds } from "../src/editor
 import { nativeSuggestionPreviewTable } from "../src/editor/nativeSuggestionPreviews";
 import { VISUALTEX_CORE_MATHLIVE_MACROS } from "../src/math/coreLatexAliases";
 import { VISUALTEX_PHYSICS_KERNEL_MACROS } from "../src/math/physicsKernelMacros";
+import { ESINT_INTEGRAL_REPLACEMENTS } from "../src/math/extendedIntegralCompatibility";
 import {
   RARE_INTEGRAL_GLYPHS_GZIP_BASE64,
   RARE_INTEGRAL_GLYPHS_JSON_SHA256,
@@ -62,6 +63,12 @@ function rareIntegralSymbols() {
       ),
     ),
   );
+  // esint's own integrals (\sqint, \sqiint, \idotsint, \varoiint, ...): the engine draws them from esint10; here they
+  // only need to be known commands, or the editor offered no candidate for them and showed the typed name as an error
+  // (they left with the MathLive drawing code, 2026-11-14). The editor glyph is the nearest Unicode one.
+  const esintEditorGlyphs: Record<string, string> = { idotsint: "∫⋯∫", dotsint: "∫⋯∫" };
+  for (const [command, glyph] of Object.entries(ESINT_INTEGRAL_REPLACEMENTS))
+    if (!(command in characters)) characters[command] = esintEditorGlyphs[command] ?? glyph;
   return Object.entries(characters)
     .filter(([command]) => !["intclockwise", "varointclockwise", "ointctrclockwise", "intctrclockwise"].includes(command))
     .map(([command, character]) => `  ${JSON.stringify(command)}: ${JSON.stringify(character)},`)

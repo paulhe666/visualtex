@@ -1,4 +1,4 @@
-use super::{OcrFormulaResult, OcrImageRequest, OcrRecognitionResult, MAX_IMAGE_BYTES};
+use super::{OcrImageRequest, OcrRecognitionResult, MAX_IMAGE_BYTES};
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -804,19 +804,14 @@ async fn recognize_remote_inner(
     if provider != PADDLEOCR_PROVIDER {
         emit_remote_provider_progress(progress, provider, "api-result");
     }
-    Ok(OcrRecognitionResult {
-        provider: provider.to_string(),
+    Ok(OcrRecognitionResult::online(
+        provider,
         model,
-        elapsed_ms: started.elapsed().as_millis().min(u64::MAX as u128) as u64,
+        started.elapsed().as_millis().min(u64::MAX as u128) as u64,
         processed_width,
         processed_height,
-        background_inverted: false,
-        background_luminance: 0.0,
-        formulas: formulas
-            .into_iter()
-            .map(|latex| OcrFormulaResult { latex })
-            .collect(),
-    })
+        formulas,
+    ))
 }
 
 async fn recognize_paddleocr_aistudio(

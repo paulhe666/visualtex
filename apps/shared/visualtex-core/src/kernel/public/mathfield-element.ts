@@ -28,6 +28,7 @@ import {
 import { _Mathfield } from '../editor-mathfield/mathfield-private';
 import { offsetFromPoint, PointerTracker } from '../editor-mathfield/pointer-input';
 import { dropResult, goToStopDrawn, pointOnSelection, rangeFont, selectStops, styledResult, type DropEdit, type DropResult } from '../editor-mathfield/selection-drag';
+import { visualTexSelectionColors } from '../editor-model/array';
 import { getElementInfo, getHref } from '../editor-mathfield/utils';
 import {
   isBrowser,
@@ -51,8 +52,8 @@ import { defaultInsertStyleHook } from '../editor-mathfield/styling';
 import { _MathEnvironment } from '../core/math-environment';
 import { keyboardEventToString } from '../editor/keyboard';
 import {
-  visualTexAutoExitAccentAfterDirectInput,
-  visualTexAutoExitScriptAfterDirectInput,
+  visualTexAutoExitAfterSymbol,
+  visualTexInsertIntoSourceWrapper,
   visualTexJudgeKeystroke,
 } from '../editor-mathfield/keyboard-input';
 
@@ -688,6 +689,8 @@ export class MathfieldElement extends HTMLElement implements Mathfield {
   visualTexInsertToolbarTemplate(latex: string, options?: InsertOptions): boolean {
     const mathfield = this._mathfield;
     if (!mathfield) return false;
+    // into an open \hat{} or \mathcal{} box: its source (keyboard-input.ts)
+    if (visualTexInsertIntoSourceWrapper(mathfield, latex)) return true;
     const model = mathfield.model;
     const before = model.at(Math.max(model.position, model.anchor));
     const parent = before?.parent;
@@ -696,11 +699,7 @@ export class MathfieldElement extends HTMLElement implements Mathfield {
     if (inserted && options?.selectionMode !== 'placeholder') {
       const atom = model.at(model.position);
       if (atom?.parent === parent && atom?.parentBranch === branch) {
-        if (
-          visualTexAutoExitAccentAfterDirectInput(mathfield, atom) ||
-          visualTexAutoExitScriptAfterDirectInput(mathfield, atom)
-        )
-          requestUpdate(mathfield);
+        if (visualTexAutoExitAfterSymbol(mathfield, atom)) requestUpdate(mathfield);
       }
     }
     return inserted;
@@ -782,6 +781,12 @@ export class MathfieldElement extends HTMLElement implements Mathfield {
   /** VisualTeX kernel: whether every glyph of a range is bold (italic); null when it holds none. */
   visualTexRangeFont(range: [number, number]): { bold: boolean; italic: boolean } | null {
     return this._mathfield ? rangeFont(this._mathfield, range) : null;
+  }
+
+  /** VisualTeX kernel: the text and background color of a range's first glyph (null: none set). */
+  visualTexRangeColors(range: [number, number]): { color: string | null; backgroundColor: string | null } | null {
+    if (!this._mathfield) return null;
+    return visualTexSelectionColors(this._mathfield.model, { ranges: [[Math.min(...range), Math.max(...range)]], direction: 'forward' });
   }
 
   /** VisualTeX kernel: the formula's LaTeX with a range set bold (italic) or not, worked out and undone. */

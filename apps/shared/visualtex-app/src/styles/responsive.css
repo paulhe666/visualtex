@@ -57,20 +57,71 @@
   display: none;
 }
 
-/* Priority levels, least important first. Everything hidden here is also
-   reachable from the main menu or a keyboard shortcut. */
+/* Document mode: the document's toolbar sits in the header row (2026-11-28, the user: no row of its own, more room
+   for the document), right after the mode switch. */
+.app-shell:not(.is-keypad-mode):not(.office-dialog-shell) > .app-header > .document-toolbar-slot {
+  flex: 0 0 auto;
+  min-width: max-content;
+  display: flex;
+  align-items: center;
+}
+.app-header > .document-toolbar-slot > .document-top-toolbar {
+  width: auto;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  flex-wrap: nowrap;
+}
+
+/* Priority levels, least important first (2026-11-27 header: undo/redo, 识别▾, 视图▾, zoom, settings; document mode
+   adds its toolbar after the mode switch). The header stays one row at every width (2026-11-28, the user: no second
+   row; when it does not fit, icons only). The category buttons never leave: they are the only way to their items.
+   1 formula title · 2 zoom percentage · 3 识别/视图 labels · 4 the document toolbar's labels but the paragraph's ·
+   5 the paragraph's label · 6 the menus' ▾ · 7 undo/redo · 8 zoom · 9 the keypad window's header controls ·
+   10 B I U S and the colours fold into one 格式 menu (and the toolbar's dividers go, the mode switch tightens).
+   Levels 4, 5 and 10 change nothing in formula mode. */
 .app-header[data-vt-collapse~="1"] > .document-title-area,
-.app-header[data-vt-collapse~="2"] .file-actions,
-.app-header[data-vt-collapse~="3"] .canvas-ocr-model,
-.app-header[data-vt-collapse~="3"] .silent-ocr-toggle,
-.app-header[data-vt-collapse~="4"] .header-actions > .workspace-action,
-.app-header[data-vt-collapse~="5"] .edit-actions,
-.app-header[data-vt-collapse~="6"] .workspace-export-trigger,
-.app-header[data-vt-collapse~="6"] .input-behavior-menu,
-.app-header[data-vt-collapse~="7"] .canvas-controls,
-.app-header[data-vt-collapse~="8"] .quick-ocr-controls,
-.app-header[data-vt-collapse~="8"] .desktop-editor-header-controls {
+.app-header[data-vt-collapse~="2"] .canvas-controls > span,
+.app-header[data-vt-collapse~="3"] > .header-actions .header-menu-label,
+.app-header[data-vt-collapse~="4"] > .document-toolbar-slot .header-menu:not([data-header-menu="doc-paragraph"]) .header-menu-label,
+.app-header[data-vt-collapse~="5"] > .document-toolbar-slot .header-menu-label,
+.app-header[data-vt-collapse~="6"] .header-menu-caret,
+.app-header[data-vt-collapse~="7"] .edit-actions,
+.app-header[data-vt-collapse~="8"] .canvas-controls,
+.app-header[data-vt-collapse~="9"] .desktop-editor-header-controls,
+.app-header[data-vt-collapse~="10"] > .document-toolbar-slot .document-format-buttons {
   display: none !important;
+}
+.app-header[data-vt-collapse~="6"] .header-menu-trigger {
+  padding: 0 6px;
+}
+
+/* the document toolbar's format buttons: in the row as they are, or (level 10) behind the 格式 menu */
+.document-top-toolbar > .document-format-buttons {
+  display: contents;
+}
+.document-top-toolbar > .document-format-menu {
+  display: none;
+}
+.app-header[data-vt-collapse~="10"] > .document-toolbar-slot .document-format-menu {
+  display: inline-flex;
+}
+/* level 10 also drops the toolbar's dividers and tightens the 公式/文档 switch */
+.app-header[data-vt-collapse~="10"] > .document-toolbar-slot .formula-formatting-divider {
+  display: none;
+}
+.app-header[data-vt-collapse~="10"] .workspace-content-switch {
+  margin-left: 2px;
+}
+.app-header[data-vt-collapse~="10"] .workspace-content-switch button {
+  padding: 0 6px;
+}
+/* below the window's minimum width nothing wraps either: the toolbar is cut at the right */
+.app-shell:not(.is-keypad-mode):not(.office-dialog-shell) > .app-header[data-vt-collapse~="10"] > .document-toolbar-slot {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
 }
 
 /* ---- Standard layout ----------------------------------------------------
@@ -241,33 +292,8 @@ body[data-workspace-resize="tiles"] .standard-panel-resizer {
   padding-right: 0;
 }
 
-.editor-pane-header.is-office-editor-header[data-vt-collapse]
-  .canvas-input-behavior-trigger {
-  width: 92px;
-  min-width: 92px;
-  padding: 0 7px;
-  justify-content: normal;
-  gap: 4px;
-}
-
-.editor-pane-header.is-office-editor-header[data-vt-collapse]
-  .canvas-input-behavior-trigger
-  > span,
-.editor-pane-header.is-office-editor-header[data-vt-collapse]
-  .canvas-input-behavior-trigger
-  > svg:last-child,
 .editor-pane-header.is-office-editor-header[data-vt-collapse] .canvas-controls > span {
   display: block;
-}
-
-.editor-pane-header.is-office-editor-header[data-vt-collapse] .canvas-ocr-model {
-  display: flex;
-  width: auto;
-  min-width: max-content;
-}
-
-.editor-pane-header.is-office-editor-header[data-vt-collapse] .canvas-ocr-model select {
-  width: auto;
 }
 
 .editor-pane-header.is-office-editor-header[data-vt-collapse] .canvas-controls {
@@ -275,31 +301,16 @@ body[data-workspace-resize="tiles"] .standard-panel-resizer {
   min-width: 92px;
 }
 
-/* 1: the input-behavior button keeps only its icon. */
-.editor-pane-header.is-office-editor-header[data-vt-collapse~="1"]
-  .canvas-input-behavior-trigger {
-  width: 30px;
-  min-width: 30px;
-  padding: 0;
-  justify-content: center;
-  gap: 0;
-}
-
-.editor-pane-header.is-office-editor-header[data-vt-collapse~="1"]
-  .canvas-input-behavior-trigger
-  > span,
-.editor-pane-header.is-office-editor-header[data-vt-collapse~="1"]
-  .canvas-input-behavior-trigger
-  > svg:last-child,
+/* 1: the category buttons keep their icon and caret. */
+.editor-pane-header.is-office-editor-header[data-vt-collapse~="1"] .header-menu-label,
 /* 2: zoom keeps its two buttons, without the percentage. */
 .editor-pane-header.is-office-editor-header[data-vt-collapse~="2"] .canvas-controls > span,
 /* 3: the selects keep their values, without the captions. */
 .editor-pane-header.is-office-editor-header[data-vt-collapse~="3"]
   .office-font-size-setting
   > span,
-/* 4: the OCR model selector leaves (5 narrows the selects); 6: undo and redo leave (⌘Z still works). Level 7
-   compacts a platform's own header controls (src/platform/styles.css). */
-.editor-pane-header.is-office-editor-header[data-vt-collapse~="4"] .canvas-ocr-model,
+/* (4: free since the recogniser moved into 识别▾; 5 narrows the selects); 6: undo and redo leave (⌘Z still
+   works). Level 7 compacts a platform's own header controls (src/platform/styles.css). */
 .editor-pane-header.is-office-editor-header[data-vt-collapse~="6"]
   .office-inline-actions
   > .icon-button,

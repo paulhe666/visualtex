@@ -3,11 +3,7 @@ import { OCR_BACKEND } from "@platform/ocrBackend";
 import { APP_FEATURES } from "@platform/appInfo";
 import { VISUALTEX_ALIGNMENT_MARKER_LATEX } from "../editor/alignmentMarkers";
 import {
-  decodeBooleanOcrResult,
   decodeNullableOcrModelDownloadSnapshot,
-  decodeOcrInstallProgress,
-  decodeOcrInstallStatus,
-  decodeOcrModelCatalog,
   decodeOcrModelDownloadSnapshot,
   decodeOcrProviderConfiguration,
   decodeOcrRecognitionProgress,
@@ -34,16 +30,8 @@ export interface OcrTransport {
   ): Promise<UnlistenFn>;
 }
 
-/** What a system's OCR backend offers besides installing the runtime, importing models and recognizing. */
+/** What a system's OCR backend offers besides the local engine. */
 export interface OcrBackendFeatures {
-  /** the command that loads a model into the OCR worker before the first recognition */
-  warmupCommand: string;
-  /** an installation state that outlives the dialog: cancel, retry from the failed step, the install log */
-  installRecovery: boolean;
-  /** a storage folder the user chooses, shown with its free space */
-  storageLocation: boolean;
-  /** the model catalog with verified downloads */
-  modelDownloads: boolean;
   /** the online services this app can reach (the recognizer menu lists them); all of them when absent */
   remoteProviders?: readonly RemoteOcrProviderId[];
 }
@@ -122,91 +110,30 @@ export function formatOcrError(
   return fragments.join("\n").trim() || fallback;
 }
 
-import { OCR_MODELS, type OcrModelName } from "./ocrModels";
-export { DEFAULT_OCR_MODEL, OCR_MODELS, type OcrModelName } from "./ocrModels";
+import { LOCAL_OCR_MODEL, type OcrModelName } from "./ocrModels";
+export { LOCAL_OCR_MODEL, type OcrModelName } from "./ocrModels";
 
+/** The local engine as the backend reports it (get_ocr_runtime_status and the model commands). */
 export interface OcrRuntimeStatus {
-  installed: boolean;
-  pythonPath: string | null;
-  pythonVersion: string | null;
-  paddleVersion: string | null;
-  paddleocrVersion: string | null;
-  runtimePath: string;
-  // A backend without a managed storage folder, model downloads or quarantine leaves the next fields out; the
-  // payload check fills them in ("", "default", false, null, []).
-  storageConfigPath: string;
-  /** "discovered": found again by its marker after its configuration was lost */
-  storageSource: "configured" | "legacy" | "default" | "discovered" | string;
-  storageManaged: boolean;
-  storageAvailableBytes: number | null;
-  storagePersistentAcrossUninstall: boolean;
-  runtimeBundleAvailable: boolean;
-  offlineBundleAvailable: boolean;
-  installedModels: string[];
-  damagedModels: string[];
-  modelCatalogAvailable: boolean;
-  defaultModel: string;
-  message: string;
-}
-
-export function resolveAvailableOcrModel(
-  runtime: Pick<OcrRuntimeStatus, "installedModels" | "defaultModel">,
-  requested: OcrModelName,
-): OcrModelName {
-  const installed = new Set(runtime.installedModels);
-  if (installed.has(requested)) return requested;
-  if (installed.has(runtime.defaultModel)) {
-    return runtime.defaultModel as OcrModelName;
-  }
-  const fallback = OCR_MODELS.find((item) => installed.has(item.id));
-  return fallback?.id ?? requested;
-}
-
-export type OcrInstallState =
-  | "notInstalled"
-  | "installing"
-  | "installFailed"
-  | "dependenciesInstalled"
-  | "verifying"
-  | "verificationFailed"
-  | "complete"
-  | "cancelled";
-
-export interface OcrInstallProgress {
-  stage: string;
-  state: OcrInstallState;
-  percent: number;
-  message: string;
-  detail: string | null;
-  error: string | null;
-  logPath: string | null;
-}
-
-export interface OcrInstallStatus {
-  schemaVersion: number;
-  state: OcrInstallState;
-  currentStep: string | null;
-  completedSteps: string[];
-  percent: number;
-  message: string;
-  detail: string | null;
-  error: string | null;
-  logPath: string;
-  updatedAtMs: number;
-}
-
-export interface OcrModelCatalogEntry {
-  model: OcrModelName;
-  url: string;
-  size: number;
-  sha256: string;
-}
-
-export interface OcrModelCatalog {
-  schemaVersion: number;
-  platform: "windows";
-  architecture: "x64";
-  entries: OcrModelCatalogEntry[];
+  engine: OcrModelName;
+  modelInstalled: boolean;
+  modelVersion: string | null;
+  modelPath: string | null;
+  /** what is wrong with an installed model pack (missing or damaged files); empty when it is sound */
+  modelProblems: string[];
+  /** where recognition runs now */
+  device: "gpu" | "cpu";
+  /** whether this platform offers the GPU switch (not on macOS) */
+  gpuAvailable: boolean;
+  /** the GPU switch */
+  gpuRequested: boolean;
+  gpuName: string | null;
+  /** why the GPU was asked for but the CPU runs */
+  gpuFallbackReason: string | null;
+  warm: boolean;
+  downloadUrl: string;
+  downloadSizeBytes: number;
+  message: string | null;
 }
 
 export type OcrModelDownloadState =
@@ -234,12 +161,27 @@ export interface OcrFormulaResult {
   latex: string;
 }
 
+/** A local result's row with its kind, as its LaTeX decides it: a display formula, or a line of text with
+ *  its inline formulas (the text as \\text{…}, how the formula editor stores an inline row). */
+export interface OcrLineResult {
+  latex: string;
+  mode: "inline" | "display";
+}
+
 export interface OcrRecognitionProgress {
   event: "progress";
   id: string;
-  stage: "preprocess" | "model" | "inference" | string;
+  /** local: preprocess, detect, recognize-text, recognize-formulas, layout, model-wait; online services their own */
+  stage:
+    | "preprocess"
+    | "detect"
+    | "recognize-text"
+    | "recognize-formulas"
+    | "layout"
+    | "model-wait"
+    | string;
   message: string;
-  model: OcrModelName;
+  model: string;
 }
 
 export type OcrProviderId =
@@ -263,13 +205,15 @@ export interface OcrRecognizerOption {
   labelEn: string;
 }
 
+export const LOCAL_OCR_SELECTION: OcrRecognizerSelection = `local:${LOCAL_OCR_MODEL.id}`;
+
 export const OCR_RECOGNIZER_OPTIONS: readonly OcrRecognizerOption[] = [
-  ...OCR_MODELS.map((item) => ({
-    id: `local:${item.id}` as OcrRecognizerSelection,
-    group: "local" as const,
-    labelZh: item.labelZh,
-    labelEn: item.labelEn,
-  })),
+  {
+    id: LOCAL_OCR_SELECTION,
+    group: "local",
+    labelZh: LOCAL_OCR_MODEL.labelZh,
+    labelEn: LOCAL_OCR_MODEL.labelEn,
+  },
   {
     id: "provider:openai-compatible",
     group: "api",
@@ -307,29 +251,19 @@ export function ocrProviderDisplayLabel(provider: OcrProviderId, isEn: boolean) 
     (item) => item.id === `provider:${provider}`,
   );
   if (option) return isEn ? option.labelEn : option.labelZh;
-  return isEn ? "Local PP-FormulaNet" : "本地 PP-FormulaNet";
+  return isEn ? LOCAL_OCR_MODEL.labelEn : LOCAL_OCR_MODEL.labelZh;
 }
 
-export function ocrRecognizerSelection(
-  provider: OcrProviderId,
-  model: OcrModelName,
-): OcrRecognizerSelection {
+export function ocrRecognizerSelection(provider: OcrProviderId): OcrRecognizerSelection {
   return provider === "local"
-    ? (`local:${model}` as OcrRecognizerSelection)
+    ? LOCAL_OCR_SELECTION
     : (`provider:${provider}` as OcrRecognizerSelection);
 }
 
 export function parseOcrRecognizerSelection(value: string): {
   provider: OcrProviderId;
-  model?: OcrModelName;
 } | null {
-  if (value.startsWith("local:")) {
-    const model = value.slice("local:".length);
-    if (OCR_MODELS.some((item) => item.id === model)) {
-      return { provider: "local", model: model as OcrModelName };
-    }
-    return null;
-  }
+  if (value === LOCAL_OCR_SELECTION) return { provider: "local" };
   if (value.startsWith("provider:")) {
     const provider = value.slice("provider:".length) as OcrProviderId;
     if (
@@ -427,9 +361,28 @@ export interface OcrRecognitionResult {
   elapsedMs: number;
   processedWidth: number;
   processedHeight: number;
-  backgroundInverted: boolean;
-  backgroundLuminance: number;
+  /** one LaTeX row a line (text in a line as \\text{…}): the formula editor, Anywhere, Office, silent OCR */
   formulas: OcrFormulaResult[];
+  /** local results: the recognised page as Markdown (text with $…$ / $$…$$), what document mode inserts */
+  markdown?: string;
+  /** local results: the rows with their kind (formula mode); the text the model put at a formula's edge is
+   *  outside it */
+  lines?: OcrLineResult[];
+  /** local results: the engine's layout blocks */
+  blocks?: unknown[];
+}
+
+/** The Markdown of a result for document mode; null when it has none (online services): then its formulas. */
+export function ocrResultMarkdown(result: Pick<OcrRecognitionResult, "markdown">): string | null {
+  const markdown = result.markdown?.replace(/\r\n?/g, "\n").trim();
+  return markdown ? markdown : null;
+}
+
+/** A local result's rows with their kind for the formula editor; null when it has none (online services):
+ *  then its formula rows. */
+export function ocrResultLines(result: Pick<OcrRecognitionResult, "lines">): OcrLineResult[] | null {
+  const lines = (result.lines ?? []).filter((line) => line.latex.trim());
+  return lines.length ? lines : null;
 }
 
 const OCR_MULTILINE_ENVIRONMENTS = new Set([
@@ -639,6 +592,13 @@ export function splitOcrLatexIntoFormulaLines(value: string): string[] {
     if (OCR_MULTILINE_ENVIRONMENTS.has(environment.name)) {
       return splitTopLevelOcrRows(environment.body);
     }
+    // the formula model writes some multi-line derivations as an array of one column, or of a right and a left
+    // column ({rl}, like aligned); wider arrays are tables and stay one formula
+    const rowsArray = environment.name === "array" ? /^\{\s*(l|c|r|r\s*l)\s*\}([\s\S]*)$/.exec(environment.body) : null;
+    if (rowsArray) {
+      const rows = splitTopLevelOcrRows(rowsArray[2]);
+      if (rows.length > 1) return rows;
+    }
     break;
   }
 
@@ -724,16 +684,13 @@ export function validateOcrImage(file: File) {
   }
 }
 
-export async function fileToOcrRequest(
-  file: File,
-  model: OcrModelName,
-): Promise<OcrImageRequest> {
+export async function fileToOcrRequest(file: File): Promise<OcrImageRequest> {
   validateOcrImage(file);
   const buffer = await file.arrayBuffer();
   return {
     bytes: Array.from(new Uint8Array(buffer)),
     extension: getImageExtension(file),
-    model,
+    model: LOCAL_OCR_MODEL.id,
   };
 }
 
@@ -763,8 +720,15 @@ function requireOcrEnvironment() {
 
 function requireDesktopOcrEnvironment() {
   if (!isTauriEnvironment()) {
-    throw new Error("可选 OCR 模型包只能在 VisualTeX 桌面应用中管理。");
+    throw new Error("OCR 模型只能在 VisualTeX 桌面应用中管理。");
   }
+}
+
+// The model commands answer with the engine's status; one that answers nothing: the status read again.
+async function runtimeStatusAfter(value: unknown): Promise<OcrRuntimeStatus> {
+  return value === null || value === undefined
+    ? getOcrRuntimeStatus(true)
+    : decodeOcrRuntimeStatus(value);
 }
 
 export async function getOcrProviderConfiguration(): Promise<OcrProviderConfiguration> {
@@ -833,40 +797,6 @@ export async function getOcrRuntimeStatus(
   );
 }
 
-export async function configureOcrStorageLocation(
-  selectedDirectory: string,
-): Promise<OcrRuntimeStatus> {
-  requireDesktopOcrEnvironment();
-  return decodeOcrRuntimeStatus(
-    await invoke<unknown>("configure_ocr_storage_location", { selectedDirectory }),
-  );
-}
-
-export async function openOcrStorageLocation(): Promise<void> {
-  requireDesktopOcrEnvironment();
-  return invoke("open_ocr_storage_location");
-}
-
-export async function installOcrRuntime(): Promise<OcrRuntimeStatus> {
-  requireOcrEnvironment();
-  return decodeOcrRuntimeStatus(await invoke<unknown>("install_ocr_runtime"));
-}
-
-export async function getOcrInstallStatus(): Promise<OcrInstallStatus> {
-  requireOcrEnvironment();
-  return decodeOcrInstallStatus(await invoke<unknown>("get_ocr_install_status"));
-}
-
-export async function cancelOcrInstall(): Promise<void> {
-  requireOcrEnvironment();
-  return invoke("cancel_ocr_install");
-}
-
-export async function openOcrInstallLogs(): Promise<void> {
-  requireOcrEnvironment();
-  return invoke("open_ocr_install_logs");
-}
-
 export async function recognizeFormulaImage(
   request: OcrImageRequest,
 ): Promise<OcrRecognitionResult> {
@@ -881,42 +811,10 @@ export async function cancelOcrRecognition(): Promise<void> {
   return invoke("cancel_ocr_recognition");
 }
 
-export async function restartOcrWorker(): Promise<void> {
+/** Loads the local engine before the first recognition (and runs it once on the GPU). */
+export async function warmupOcrModel(): Promise<void> {
   requireOcrEnvironment();
-  return invoke("restart_ocr_worker");
-}
-
-export async function warmupOcrModel(model: OcrModelName): Promise<void> {
-  requireOcrEnvironment();
-  return invoke(OCR_BACKEND.warmupCommand, { model });
-}
-
-export async function resetOcrRuntime(): Promise<OcrRuntimeStatus> {
-  requireOcrEnvironment();
-  return decodeOcrRuntimeStatus(await invoke<unknown>("reset_ocr_runtime"));
-}
-
-export async function installOptionalOcrModel(
-  packagePath: string,
-): Promise<OcrRuntimeStatus> {
-  requireDesktopOcrEnvironment();
-  return decodeOcrRuntimeStatus(
-    await invoke<unknown>("install_optional_ocr_model", { packagePath }),
-  );
-}
-
-export async function removeOptionalOcrModel(
-  model: OcrModelName,
-): Promise<OcrRuntimeStatus> {
-  requireDesktopOcrEnvironment();
-  return decodeOcrRuntimeStatus(
-    await invoke<unknown>("remove_optional_ocr_model", { model }),
-  );
-}
-
-export async function getOcrModelCatalog(): Promise<OcrModelCatalog> {
-  requireDesktopOcrEnvironment();
-  return decodeOcrModelCatalog(await invoke<unknown>("get_ocr_model_catalog"));
+  return invoke("warmup_ocr_model");
 }
 
 export async function getOcrModelDownloadStatus(): Promise<OcrModelDownloadSnapshot | null> {
@@ -926,21 +824,51 @@ export async function getOcrModelDownloadStatus(): Promise<OcrModelDownloadSnaps
   );
 }
 
-export async function downloadOcrModel(
-  model: OcrModelName,
+export async function downloadOcrModel(): Promise<OcrRuntimeStatus> {
+  requireDesktopOcrEnvironment();
+  return runtimeStatusAfter(await invoke<unknown>("download_ocr_model"));
+}
+
+export async function cancelOcrModelDownload(): Promise<void> {
+  requireDesktopOcrEnvironment();
+  await invoke<unknown>("cancel_ocr_model_download");
+}
+
+/** Installs the model pack (.zip) the user downloaded. */
+export async function installOcrModelFromFile(
+  packagePath: string,
 ): Promise<OcrRuntimeStatus> {
   requireDesktopOcrEnvironment();
-  return decodeOcrRuntimeStatus(
-    await invoke<unknown>("download_ocr_model", { model }),
+  return runtimeStatusAfter(
+    await invoke<unknown>("install_ocr_model_from_file", { packagePath }),
   );
 }
 
-export async function cancelOcrModelDownload(): Promise<boolean> {
+export async function removeOcrModel(): Promise<OcrRuntimeStatus> {
   requireDesktopOcrEnvironment();
-  return decodeBooleanOcrResult(
-    await invoke<unknown>("cancel_ocr_model_download"),
-    "cancelOcrModelDownload",
-  );
+  return runtimeStatusAfter(await invoke<unknown>("remove_ocr_model"));
+}
+
+/** The 识别 menu's 保留编号: whether results keep their equation numbers (\\tag); saved in the backend, which
+ *  applies it to every recognition (formula and document mode, background OCR, Office, Anywhere). */
+export async function getOcrKeepEquationNumbers(): Promise<boolean> {
+  requireDesktopOcrEnvironment();
+  const keep = await invoke<unknown>("get_ocr_keep_equation_numbers");
+  if (typeof keep !== "boolean") throw new Error("VisualTeX OCR returned an invalid equation-number setting");
+  return keep;
+}
+
+export async function setOcrKeepEquationNumbers(keep: boolean): Promise<boolean> {
+  requireDesktopOcrEnvironment();
+  const saved = await invoke<unknown>("set_ocr_keep_equation_numbers", { keep });
+  if (typeof saved !== "boolean") throw new Error("VisualTeX OCR returned an invalid equation-number setting");
+  return saved;
+}
+
+/** The GPU switch: the backend falls back to the CPU when the GPU cannot run the models (the status says why). */
+export async function setOcrDevice(useGpu: boolean): Promise<OcrRuntimeStatus> {
+  requireDesktopOcrEnvironment();
+  return runtimeStatusAfter(await invoke<unknown>("set_ocr_device", { useGpu }));
 }
 
 export async function listenOcrModelDownloadProgress(
@@ -958,14 +886,5 @@ export async function listenOcrRecognitionProgress(
   requireOcrEnvironment();
   return listen<unknown>("ocr-recognition-progress", (event) => {
     listener(decodeOcrRecognitionProgress(event.payload));
-  });
-}
-
-export async function listenOcrInstallProgress(
-  listener: (progress: OcrInstallProgress) => void,
-): Promise<UnlistenFn> {
-  requireOcrEnvironment();
-  return listen<unknown>("ocr-install-progress", (event) => {
-    listener(decodeOcrInstallProgress(event.payload));
   });
 }

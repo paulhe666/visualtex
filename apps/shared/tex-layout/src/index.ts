@@ -197,6 +197,8 @@ export interface LayoutOptions {
   alphabetGlyphs?: { bbm?: PathAlphabetSet };
   /** where the editor shows the caret: the editing core's rule (apps/shared/visualtex-core) */
   caretState?: (mathfield: any) => CaretState;
+  /** whether the caret can stand at a stop of a field's model: the editing core's rule */
+  isCaretStop?: (model: any, offset: number) => boolean;
   /**
    * The letter font chosen for formulas (CSS family lists of its upright and
    * italic faces), or null for LaTeX's Computer Modern: letters, digits and
@@ -536,7 +538,8 @@ export function createVisualTexLayout(data: LayoutData, options: LayoutOptions =
         : caret;
     // (a formula set on several lines keeps the short bar: a line along its regions would not meet the pieces moved to other
     // lines; on alignment markers each end of the line moves with the material above it, as the bar does: caretShifts)
-    const geometry = buildEditorGeometry(model, regions, ship, box, alignMarkers, scales, fieldCaret, (lines?.pieces.length ?? 0) <= 1);
+    const isStop = options.isCaretStop ? (offset: number) => options.isCaretStop!(model, offset) : undefined;
+    const geometry = buildEditorGeometry(model, regions, ship, box, alignMarkers, scales, fieldCaret, (lines?.pieces.length ?? 0) <= 1, isStop);
     if (lines) geometry.lines = lines;
     mathfield.visualTexGeometry = geometry;
     const state: CaretState = options.caretState?.(mathfield) ?? { kind: "none" };

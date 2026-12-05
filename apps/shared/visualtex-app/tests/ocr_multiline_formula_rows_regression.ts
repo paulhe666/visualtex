@@ -34,6 +34,26 @@ assert.deepEqual(
 
 assert.deepEqual(
   splitOcrLatexIntoFormulaLines(
+    String.raw`\begin{array} { r l } { \int x } & { { } = a } \\ { } & { { } = b. } \end{array}`,
+  ),
+  [`{ \\int x } ${VISUALTEX_ALIGNMENT_MARKER_LATEX} { { } = a }`, `{ } ${VISUALTEX_ALIGNMENT_MARKER_LATEX} { { } = b. }`],
+  "an OCR array of a right and a left column is aligned rows",
+);
+
+assert.deepEqual(
+  splitOcrLatexIntoFormulaLines(String.raw`\begin{array} { l } { a = 1, } \\ { b = 2. } \\ \end{array}`),
+  ["{ a = 1, }", "{ b = 2. }"],
+  "an OCR array of one column is one row per line",
+);
+
+assert.deepEqual(
+  splitOcrLatexIntoFormulaLines(String.raw`\begin{array}{ccc}1&2&3\\4&5&6\end{array}`),
+  [String.raw`\begin{array}{ccc}1&2&3\\4&5&6\end{array}`],
+  "a wider array is a table: one formula line",
+);
+
+assert.deepEqual(
+  splitOcrLatexIntoFormulaLines(
     String.raw`A=\begin{pmatrix}1&2\\3&4\end{pmatrix}`,
   ),
   [String.raw`A=\begin{pmatrix}1&2\\3&4\end{pmatrix}`],

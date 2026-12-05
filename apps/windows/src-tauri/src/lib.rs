@@ -9,8 +9,7 @@ use tauri::{AppHandle, Manager};
 mod anywhere;
 mod app_lifecycle;
 mod ocr;
-#[path = "../../../shared/visualtex-backend/src/ocr_offline.rs"]
-mod ocr_offline;
+mod process_util;
 #[cfg(windows)]
 mod system_math_glyphs;
 
@@ -33,6 +32,8 @@ mod settings_snapshot;
 mod updater;
 #[cfg(windows)]
 mod windows_quick_ocr;
+#[cfg(target_os = "windows")]
+mod screen_capture;
 #[cfg(windows)]
 mod windows_silent_ocr_hotkey;
 
@@ -200,7 +201,7 @@ fn shutdown_runtime(app: &AppHandle, started: &AtomicBool, reason: &str) {
     if let Some(state) = app.try_state::<ocr::OcrState>() {
         if let Err(error) = state.shutdown(app) {
             app_lifecycle::append_lifecycle_log(format!(
-                "Unable to stop OCR worker and child processes: {error}"
+                "Unable to stop the OCR engine: {error}"
             ));
         }
     }
@@ -303,6 +304,12 @@ pub fn run() {
                 return Ok(());
             }
 
+            // the bundled ONNX Runtime for local OCR (before the Office companion reports whether OCR is
+            // available), and the first start's removal of the old Python OCR environments
+            if !isolated {
+                office_ocr_state.initialize(app.handle());
+            }
+
             // the files only the version an update replaced had (installed-files lists), and the Office
             // preferences an uninstall kept in the settings folder
             if !isolated {
@@ -362,8 +369,8 @@ pub fn run() {
             }
 
             if !isolated && run_mode.schedules_ocr_warmup() {
-                // Preserve OCR model prewarming. It is independent from the main
-                // embedded index.html and from the removed Office editor WebView prewarm.
+                // Warm the local OCR engine after the start-up delay when its model is installed. It is
+                // independent from the main embedded index.html and from the removed Office editor WebView prewarm.
                 office_ocr_state.schedule_startup_warmup(app.handle().clone());
                 app_lifecycle::append_lifecycle_log("OCR startup warmup scheduled");
             }
@@ -437,25 +444,19 @@ pub fn run() {
             document_library::document_library_set_migration,
             document_library::document_pending_files,
             ocr::get_ocr_runtime_status,
-            ocr::configure_ocr_storage_location,
-            ocr::open_ocr_storage_location,
-            ocr::install_ocr_runtime,
-            ocr::get_ocr_install_status,
-            ocr::cancel_ocr_install,
-            ocr::open_ocr_install_logs,
+            ocr::get_ocr_keep_equation_numbers,
+            ocr::set_ocr_keep_equation_numbers,
             ocr::get_ocr_provider_configuration,
             ocr::save_ocr_provider_configuration,
             ocr::recognize_formula_image,
             ocr::cancel_ocr_recognition,
-            ocr::restart_ocr_worker,
             ocr::warmup_ocr_model,
-            ocr::reset_ocr_runtime,
-            ocr::install_optional_ocr_model,
-            ocr::remove_optional_ocr_model,
-            ocr::get_ocr_model_catalog,
-            ocr::get_ocr_model_download_status,
             ocr::download_ocr_model,
             ocr::cancel_ocr_model_download,
+            ocr::get_ocr_model_download_status,
+            ocr::install_ocr_model_from_file,
+            ocr::remove_ocr_model,
+            ocr::set_ocr_device,
             ocr::configure_silent_ocr,
             windows_silent_ocr_hotkey::get_silent_ocr_hud_status,
             anywhere::anywhere_ready,
@@ -608,7 +609,7 @@ pub fn run() {
             } else {
                 api.prevent_close();
                 app_lifecycle::append_lifecycle_log(
-                    "main window close requested with background disabled; stopping companion, OCR worker and child processes",
+                    "main window close requested with background disabled; stopping companion, OCR engine and child processes",
                 );
                 shutdown_runtime(app, &shutdown_for_events, "main-window-close");
                 app.exit(0);

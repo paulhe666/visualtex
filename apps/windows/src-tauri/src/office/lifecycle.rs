@@ -92,22 +92,9 @@ fn resolve_ui_root(app: &AppHandle) -> Result<PathBuf, String> {
     )
 }
 
-fn ocr_worker_available(app: &AppHandle) -> bool {
-    let bundled = app
-        .path()
-        .resolve("ocr/worker.py", BaseDirectory::Resource)
-        .map(|path| path.is_file())
-        .unwrap_or(false);
-    #[cfg(debug_assertions)]
-    {
-        bundled
-            || PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("ocr")
-                .join("worker.py")
-                .is_file()
-    }
-    #[cfg(not(debug_assertions))]
-    bundled
+/// The local OCR engine is available: ONNX Runtime is loaded (whether the model is installed is separate).
+fn local_ocr_engine_available(ocr: &OcrState) -> bool {
+    ocr.engine_available()
 }
 
 struct PreparedOfficeConfiguration {
@@ -321,6 +308,7 @@ pub fn initialize(app: &AppHandle, ocr: OcrState) -> Result<OfficeCompanionState
     }
 
     append_office_log(&paths, "startup.log", "startup initialization completed");
+    let ocr_available = local_ocr_engine_available(&ocr);
     Ok(OfficeCompanionState::new(
         Some(app.clone()),
         ocr,
@@ -328,7 +316,7 @@ pub fn initialize(app: &AppHandle, ocr: OcrState) -> Result<OfficeCompanionState
         prepared.install_token,
         session_store,
         formula_cache,
-        ocr_worker_available(app),
+        ocr_available,
     ))
 }
 
@@ -780,7 +768,7 @@ fn run_windows_script(
         ));
     }
     let powershell_script = powershell_compatible_path(&script);
-    let powershell = crate::ocr::install::windows_powershell_executable()?;
+    let powershell = crate::process_util::windows_powershell_executable()?;
     let output = hidden_windows_command(&powershell)
         .args([
             "-NoProfile",
@@ -795,10 +783,10 @@ fn run_windows_script(
         .args(arguments)
         .output()
         .map_err(|error| format!("Unable to start Windows Office script: {error}"))?;
-    let stdout = crate::ocr::install::decode_process_output(&output.stdout)
+    let stdout = crate::process_util::decode_process_output(&output.stdout)
         .trim()
         .to_string();
-    let stderr = crate::ocr::install::decode_process_output(&output.stderr)
+    let stderr = crate::process_util::decode_process_output(&output.stderr)
         .trim()
         .to_string();
     if output.status.success() {

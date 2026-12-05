@@ -1,8 +1,9 @@
-import { ChangeEvent, Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
+import { ChangeEvent, Suspense, lazy, useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { createPortal } from "react-dom";
 import { useDocumentModeStore } from "./stores/documentModeStore";
 import { DocumentHistoryButtons } from "./document/DocumentControls";
-import { useDocumentLibraryStore } from "./document/documentLibraryApi";
 import { watchSystemOpenRequests } from "./document/documentOpenRequests";
+import { useDocumentLibraryStore } from "./document/documentLibraryApi";
 import {
   DOCUMENT_COPY_MARKDOWN_EVENT,
   DOCUMENT_EXPORT_PDF_EVENT,
@@ -22,6 +23,7 @@ const LazyCustomSymbolDesignerDialog = lazy(async () => {
 });
 import { invoke } from "@tauri-apps/api/core";
 import {
+  ChevronDown,
   AlertCircle,
   BookOpenText,
   Check,
@@ -34,6 +36,7 @@ import {
   History,
   Keyboard,
   Languages,
+  Library,
   LoaderCircle,
   Menu,
   PanelLeftClose,
@@ -84,24 +87,26 @@ import { formulaExportErrorMessage } from "./math/latexCompatibility";
 import { copyFormulasAsMathMl, type MathMlFormula } from "./export/mathMlClipboard";
 import { ask } from "@tauri-apps/plugin-dialog";
 import {
-  DEFAULT_OCR_MODEL,
-  OCR_MODELS,
+  LOCAL_OCR_MODEL,
   availableOcrRecognizerOptions,
   cancelOcrRecognition,
   fileToOcrRequest,
   formatOcrError,
   getOcrProviderConfiguration,
   isOcrAvailable,
+  getOcrKeepEquationNumbers,
   isTauriEnvironment,
+  setOcrKeepEquationNumbers,
   listenOcrRecognitionProgress,
   normalizeOcrFormulaLines,
   ocrProviderDisplayLabel,
+  ocrResultLines,
+  ocrResultMarkdown,
   ocrRecognizerSelection,
   parseOcrRecognizerSelection,
   recognizeFormulaImage,
   setActiveOcrProvider,
   warmupOcrModel,
-  type OcrModelName,
   type OcrProviderId,
 } from "./ocr/ocrService";
 import {
@@ -118,7 +123,7 @@ import { onPlatform } from "./runtime/platformConventions";
 import { AppOfficeIntegration } from "@platform/AppOfficeIntegration";
 import { APP_FEATURES } from "@platform/appInfo";
 import { nativeUpdater } from "@platform/appUpdate";
-import { configureAnywhereGlobalHotkey, useAnywhereHotkeyStore } from "./stores/anywhereHotkeyStore";
+import { anywhereHotkeyErrorText, configureAnywhereGlobalHotkey, useAnywhereHotkeyStore } from "./stores/anywhereHotkeyStore";
 import {
   captureQuickOcrScreenshot,
   configureSilentOcr,
@@ -139,12 +144,10 @@ interface InlineOcrState {
   status: InlineOcrStatus;
   message: string;
   seconds: number;
-  model: OcrModelName;
   sourceLabel?: string;
 }
 
-const OCR_MODEL_STORAGE_KEY = "visualtex.ocr.model";
-const APP_HEADER_COLLAPSE_LEVELS = 8;
+const APP_HEADER_COLLAPSE_LEVELS = 10;
 
 function documentContentKey() {
   const { title, lines } = useEditorStore.getState();
@@ -168,6 +171,7 @@ function App() {
   const appMenuRef = useRef<HTMLDivElement>(null);
   const copyMenuButtonRef = useRef<HTMLButtonElement>(null);
   const copyMenuRef = useRef<HTMLDivElement>(null);
+  const [copyMenuAnchor, setCopyMenuAnchor] = useState<DOMRect | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -176,6 +180,8 @@ function App() {
   const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 1040);
   const [copyMenuOpen, setCopyMenuOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const documentLibraryOpen = useDocumentLibraryStore((state) => state.open);
+  const setDocumentLibraryOpen = useDocumentLibraryStore((state) => state.setOpen);
   const [keypadMode, setKeypadMode] = useState(false);
   const [updateOpen, setUpdateOpen] = useState(false);
   const [updateChecking, setUpdateChecking] = useState(false);
@@ -193,14 +199,11 @@ function App() {
   const [savedPulse, setSavedPulse] = useState(false);
   const [desktopTopToolsMount, setDesktopTopToolsMount] =
     useState<HTMLDivElement | null>(null);
+  // document mode: the document's toolbar in the header row (DocumentWorkspace portals it here)
+  const [documentToolbarMount, setDocumentToolbarMount] =
+    useState<HTMLDivElement | null>(null);
   const [appHeader, setAppHeader] = useState<HTMLElement | null>(null);
   const [sourceDocumentRevision, setSourceDocumentRevision] = useState(0);
-  const [ocrModel, setOcrModel] = useState<OcrModelName>(() => {
-    const stored = readLocalStorage(OCR_MODEL_STORAGE_KEY);
-    return OCR_MODELS.some((item) => item.id === stored)
-      ? (stored as OcrModelName)
-      : DEFAULT_OCR_MODEL;
-  });
   const [activeOcrProvider, setActiveOcrProviderId] =
     useState<OcrProviderId>("local");
   const [ocrProviderLoaded, setOcrProviderLoaded] = useState(false);
@@ -208,13 +211,18 @@ function App() {
     () => readLocalStorage(SILENT_OCR_STORAGE_KEY) === "true",
   );
   const [silentOcrShortcut, setSilentOcrShortcut] = useState(SILENT_OCR_SHORTCUT);
+  // 保留编号 (the backend's setting, read once at start)
+  const [keepEquationNumbers, setKeepEquationNumbers] = useState(true);
+  useEffect(() => {
+    if (!isTauriEnvironment()) return;
+    getOcrKeepEquationNumbers().then(setKeepEquationNumbers, () => undefined);
+  }, []);
   const [quickOcrCaptureMode, setQuickOcrCaptureMode] = useState<QuickOcrCaptureMode>(() => {
     const stored = readLocalStorage(QUICK_OCR_CAPTURE_MODE_STORAGE_KEY);
     return normalizeQuickOcrCaptureMode(stored) ?? QUICK_OCR_CAPTURE_MODES[0].id;
   });
   const [quickOcrCaptureBusy, setQuickOcrCaptureBusy] = useState(false);
   const [inlineOcr, setInlineOcr] = useState<InlineOcrState | null>(null);
-  const startupOcrModelRef = useRef(ocrModel);
   const inlineOcrBusyRef = useRef(false);
   const inlineOcrCancelRequestedRef = useRef(false);
   const inlineOcrRunIdRef = useRef(0);
@@ -273,15 +281,7 @@ function App() {
     (latexFormatProfile.numbered ? "" : "*");
   const latexProfileSummary =
     `${inlineProfileLabel} · ${displayProfileLabel} · ${multilineProfileLabel}`;
-  const selectedOcrModel =
-    OCR_MODELS.find((item) => item.id === ocrModel) ??
-    OCR_MODELS.find((item) => item.id === DEFAULT_OCR_MODEL)!;
-  const selectedOcrRecognizer = ocrRecognizerSelection(
-    activeOcrProvider,
-    ocrModel,
-  );
-  const inlineOcrModel =
-    OCR_MODELS.find((item) => item.id === inlineOcr?.model) ?? selectedOcrModel;
+  const selectedOcrRecognizer = ocrRecognizerSelection(activeOcrProvider);
   const inlineOcrIsBusy =
     inlineOcr?.status === "running" || inlineOcr?.status === "cancelling";
 
@@ -348,7 +348,7 @@ function App() {
     if (!appHeader) return;
     return trackPriorityCollapse(appHeader, {
       maxLevel: APP_HEADER_COLLAPSE_LEVELS,
-      fits: childrenFitRow,
+      fits: (row) => childrenFitRow(row),
     });
   }, [appHeader]);
 
@@ -382,15 +382,15 @@ function App() {
   const anywhereToggleChord = useAnywhereHotkeyStore((state) => state.bindings["anywhere-toggle"]);
   const anywhereDisplayChord = useAnywhereHotkeyStore((state) => state.bindings["anywhere-open-display"]);
   useEffect(() => {
-    if (!isTauriEnvironment() || !anywhereToggleChord) return;
+    if (!isTauriEnvironment()) return;
     void configureAnywhereGlobalHotkey("anywhere-toggle", anywhereToggleChord).catch((error) => {
-      setToast(error instanceof Error ? error.message : String(error));
+      setToast(`${isEn ? "Formula input method: " : "公式输入法："}${anywhereHotkeyErrorText(error, anywhereToggleChord, null, isEn)}`);
     });
   }, [anywhereToggleChord]);
   useEffect(() => {
     if (!isTauriEnvironment()) return;
     void configureAnywhereGlobalHotkey("anywhere-open-display", anywhereDisplayChord).catch((error) => {
-      setToast(error instanceof Error ? error.message : String(error));
+      setToast(`${isEn ? "Formula input method: " : "公式输入法："}${anywhereHotkeyErrorText(error, anywhereDisplayChord, null, isEn)}`);
     });
   }, [anywhereDisplayChord]);
 
@@ -422,7 +422,7 @@ function App() {
       return;
     }
     const timer = window.setTimeout(() => {
-      void warmupOcrModel(startupOcrModelRef.current).catch(() => undefined);
+      void warmupOcrModel().catch(() => undefined);
     }, 50);
     return () => window.clearTimeout(timer);
   }, [activeOcrProvider, ocrProviderLoaded]);
@@ -432,7 +432,6 @@ function App() {
     let cancelled = false;
     void configureSilentOcr(
       silentOcrEnabled,
-      ocrModel,
       latexCodeFormat,
       quickOcrCaptureMode,
     )
@@ -458,7 +457,7 @@ function App() {
     return () => {
       cancelled = true;
     };
-  }, [silentOcrEnabled, ocrModel, latexCodeFormat, quickOcrCaptureMode, isEn]);
+  }, [silentOcrEnabled, latexCodeFormat, quickOcrCaptureMode, isEn]);
 
   useEffect(() => {
     const menu = menuOpen ? appMenuRef.current : copyMenuOpen ? copyMenuRef.current : null;
@@ -495,6 +494,19 @@ function App() {
       menu.removeEventListener("keydown", handleMenuKeyDown);
     };
   }, [menuOpen, copyMenuOpen]);
+
+  // the LaTeX format menu floats on the body (formula dock): a press anywhere else closes it
+  useEffect(() => {
+    if (!copyMenuOpen) return;
+    const close = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (copyMenuRef.current?.contains(target) || copyMenuButtonRef.current?.contains(target)) return;
+      setCopyMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", close, true);
+    return () => document.removeEventListener("pointerdown", close, true);
+  }, [copyMenuOpen]);
 
   const inlineOcrStatus = inlineOcr?.status;
   useEffect(() => {
@@ -533,16 +545,6 @@ function App() {
     }, delay);
   };
 
-  const handleOcrModelChange = (nextModel: OcrModelName) => {
-    if (inlineOcrBusyRef.current || nextModel === ocrModel) return;
-    startupOcrModelRef.current = nextModel;
-    setOcrModel(nextModel);
-    writeLocalStorage(OCR_MODEL_STORAGE_KEY, nextModel);
-    if (activeOcrProvider === "local") {
-      void warmupOcrModel(nextModel).catch(() => undefined);
-    }
-  };
-
   const handleOcrRecognizerChange = async (selection: string) => {
     if (inlineOcrBusyRef.current || quickOcrCaptureBusy) return;
     const parsed = parseOcrRecognizerSelection(selection);
@@ -551,12 +553,7 @@ function App() {
       if (parsed.provider === "local") {
         const saved = await setActiveOcrProvider("local");
         setActiveOcrProviderId(saved.activeProvider);
-        if (parsed.model) {
-          startupOcrModelRef.current = parsed.model;
-          setOcrModel(parsed.model);
-          writeLocalStorage(OCR_MODEL_STORAGE_KEY, parsed.model);
-          void warmupOcrModel(parsed.model).catch(() => undefined);
-        }
+        void warmupOcrModel().catch(() => undefined);
         return;
       }
       const saved = await setActiveOcrProvider(parsed.provider);
@@ -636,25 +633,14 @@ function App() {
           ? `Sending the image to ${remoteSourceLabel}…`
           : `正在通过 ${remoteSourceLabel} 识别公式…`,
       seconds: 0,
-      model: ocrModel,
       sourceLabel: remoteSourceLabel,
     });
 
     let unlisten: (() => void) | undefined;
     try {
-      // The native recognition command owns provider/runtime validation. The old
-      // frontend preflight called getOcrRuntimeStatus() here and recognize_local()
-      // immediately called runtime_status() again, scanning Python metadata and
-      // model storage twice before every local OCR request.
-      const availableOcrModel = ocrModel;
-
+      // The native recognition command owns provider and model validation (no status check before each request).
       unlisten = await listenOcrRecognitionProgress((progress) => {
-        if (
-          inlineOcrRunIdRef.current !== runId ||
-          progress.model !== ocrModel
-        ) {
-          return;
-        }
+        if (inlineOcrRunIdRef.current !== runId) return;
         setInlineOcr((current) =>
           current
             ? {
@@ -665,7 +651,7 @@ function App() {
         );
       });
 
-      const request = await fileToOcrRequest(file, availableOcrModel);
+      const request = await fileToOcrRequest(file);
       if (inlineOcrCancelRequestedRef.current) throw new Error("OCR_CANCELLED");
       const result = await recognizeFormulaImage(request);
       if (
@@ -675,13 +661,27 @@ function App() {
         throw new Error("OCR_CANCELLED");
       }
 
+      // Document mode takes a local result's Markdown (text and formulas); a place that holds only a formula (a
+      // formula row, an open formula in a document) and online results: the formula rows.
+      const markdown = ocrResultMarkdown(result);
+      const markdownInserted = markdown
+        ? editorRef.current?.insertMarkdownAt?.(target, markdown) ?? null
+        : null;
+      // formula mode: a local result's rows with their kind (each row inline or display as its LaTeX is);
+      // online results (and a document's open formula): the formula rows
+      const rows = ocrResultLines(result);
       const recognizedLatex = normalizeOcrFormulaLines(result.formulas).join("\n");
-      if (!recognizedLatex) {
+      if (markdownInserted === null && !recognizedLatex && !rows) {
         throw new Error(isEn ? "OCR returned an empty formula" : "OCR 没有返回可用公式");
       }
 
+      const editor = editorRef.current;
       const inserted =
-        editorRef.current?.insertLatexAt(target, recognizedLatex, "ocr") ?? false;
+        markdownInserted ??
+        (rows && editor?.insertRowsAt
+          ? editor.insertRowsAt(target, rows, "ocr")
+          : editor?.insertLatexAt(target, recognizedLatex, "ocr")) ??
+        false;
       if (!inserted) {
         throw new Error(
           isEn
@@ -692,15 +692,8 @@ function App() {
 
       setInlineOcr((current) => ({
         status: "success",
-        message: result.backgroundInverted
-          ? isEn
-            ? "Inserted (background inverted)"
-            : "已插入（已反色）"
-          : isEn
-            ? "Inserted"
-            : "已插入",
+        message: isEn ? "Inserted" : "已插入",
         seconds: current?.seconds ?? 0,
-        model: ocrModel,
         sourceLabel: current?.sourceLabel,
       }));
       setToast(
@@ -725,7 +718,6 @@ function App() {
           status: "cancelled",
           message: isEn ? "OCR cancelled" : "OCR 已取消",
           seconds: current?.seconds ?? 0,
-          model: ocrModel,
           sourceLabel: current?.sourceLabel,
         }));
         scheduleInlineOcrClear(1200);
@@ -736,12 +728,11 @@ function App() {
           status: "error",
           message,
           seconds: current?.seconds ?? 0,
-          model: ocrModel,
           sourceLabel: current?.sourceLabel,
         }));
         if (
           usingLocalProvider &&
-          /(runtime is not installed|python executable is missing|model .* is not installed|package metadata is missing)/i.test(
+          /(not installed|OCR_MODEL_MISSING|未安装)/i.test(
             message,
           )
         ) {
@@ -816,6 +807,15 @@ function App() {
     setToast(
       (QUICK_OCR_CAPTURE_MODES.find((item) => item.id === mode) ?? QUICK_OCR_CAPTURE_MODES[0]).changed[isEn ? 1 : 0],
     );
+  };
+
+  const handleKeepEquationNumbersChange = async (keep: boolean) => {
+    try {
+      setKeepEquationNumbers(await setOcrKeepEquationNumbers(keep));
+      setToast(keep ? (isEn ? "Equation numbers kept" : "保留编号") : isEn ? "Equation numbers removed" : "不保留编号");
+    } catch (error) {
+      setToast(formatOcrError(error, isEn ? "Unable to save the setting" : "无法保存设置"));
+    }
   };
 
   const handleSilentOcrEnabledChange = (enabled: boolean) => {
@@ -1283,12 +1283,15 @@ function App() {
     updateOpen,
   ]);
 
-  const renderLatexProfileMenu = () =>
+  // In the main window the button sits in the formula dock (2026-11-27): the menu floats above it on the body, out
+  // of the dock's stacking context and over the menu dismiss layer.
+  const renderLatexProfileMenu = (floating?: CSSProperties) =>
     copyMenuOpen ? (
       <div
         ref={copyMenuRef}
         id="copy-format-menu"
-        className="copy-menu code-format-menu latex-profile-menu"
+        className={"copy-menu code-format-menu latex-profile-menu" + (floating ? " is-floating" : "")}
+        style={floating}
         role="dialog"
         aria-label={isEn ? "LaTeX format profile" : "LaTeX 格式配置"}
       >
@@ -1503,7 +1506,11 @@ function App() {
       <button
         ref={copyMenuButtonRef}
         type="button"
-        className="copy-primary code-format-primary icon-only-toolbar-button"
+        className={
+          keypadMode
+            ? "copy-primary code-format-primary icon-only-toolbar-button"
+            : "icon-button compact code-format-primary classic-bottom-format"
+        }
         aria-expanded={copyMenuOpen}
         aria-haspopup="menu"
         aria-controls="copy-format-menu"
@@ -1512,14 +1519,26 @@ function App() {
             ? `LaTeX format: ${latexProfileSummary}`
             : `LaTeX 格式：${latexProfileSummary}`
         }
-        onClick={() => {
+        onClick={(event) => {
           setMenuOpen(false);
+          setCopyMenuAnchor(event.currentTarget.getBoundingClientRect());
           setCopyMenuOpen((open) => !open);
         }}
       >
-        <Code2 size={17} />
+        {keypadMode ? <Code2 size={17} /> : <ChevronDown size={12} strokeWidth={2.2} />}
       </button>
-      {renderLatexProfileMenu()}
+      {keypadMode
+        ? renderLatexProfileMenu()
+        : copyMenuAnchor &&
+          createPortal(
+            renderLatexProfileMenu({
+              position: "fixed",
+              right: Math.max(8, window.innerWidth - copyMenuAnchor.right),
+              bottom: Math.max(8, window.innerHeight - copyMenuAnchor.top + 6),
+              top: "auto",
+            }),
+            document.body,
+          )}
     </div>
   );
 
@@ -1548,14 +1567,14 @@ function App() {
 
   const workspaceContent = useDocumentModeStore((state) => state.content);
   const setWorkspaceContent = useDocumentModeStore((state) => state.setContent);
-  const documentLibraryOpen = useDocumentLibraryStore((state) => state.open);
 
-  const desktopHeaderControls = (
+  // keypad mode's own header; the main window has these in the formula dock and 视图▾
+  const desktopHeaderControls = keypadMode ? (
     <>
-      {keypadMode ? codeFormatControl : null}
+      {codeFormatControl}
       {APP_FEATURES.keypadWindow ? keypadToggleControl : null}
     </>
-  );
+  ) : undefined;
 
   return (
     <div
@@ -1596,6 +1615,19 @@ function App() {
           >
             <Menu size={18} />
           </button>
+          {workspaceContent === "document" && !keypadMode ? (
+            <button
+              type="button"
+              className={"icon-button document-library-toggle " + (documentLibraryOpen ? "is-active" : "")}
+              aria-label={documentLibraryOpen ? (isEn ? "Hide documents" : "隐藏文档库") : isEn ? "Show documents" : "显示文档库"}
+              title={documentLibraryOpen ? (isEn ? "Hide documents" : "隐藏文档库") : isEn ? "Show documents" : "显示文档库"}
+              aria-pressed={documentLibraryOpen}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => setDocumentLibraryOpen(!documentLibraryOpen)}
+            >
+              <Library size={17} />
+            </button>
+          ) : null}
           {editorLayout !== "classic" ? (
             <button
               type="button"
@@ -1657,7 +1689,7 @@ function App() {
                 </span>
               </div>
               {workspaceContent === "document" ? (<>
-              <button type="button" role="menuitem" onClick={() => runMenuAction(() => useDocumentLibraryStore.getState().setOpen(!documentLibraryOpen))}>
+              <button type="button" role="menuitem" onClick={() => runMenuAction(() => setDocumentLibraryOpen(!documentLibraryOpen))}>
                 {documentLibraryOpen ? <PanelLeftClose size={16} /> : <PanelLeftOpen size={16} />}
                 <span>{documentLibraryOpen ? (isEn ? "Hide documents" : "隐藏文档库") : isEn ? "Show documents" : "显示文档库"}</span>
               </button>
@@ -1807,8 +1839,10 @@ function App() {
           )}
         </div>
 
+        {workspaceContent === "document" ? (
+          <div ref={setDocumentToolbarMount} className="document-toolbar-slot" data-document-toolbar-slot />
+        ) : (
         <div className="document-title-area">
-          {workspaceContent === "formula" && (<>
           <input
             value={title}
             onChange={(event) => handleTitleChange(event.target.value)}
@@ -1822,8 +1856,8 @@ function App() {
           >
             <Check size={13} />
           </span>
-          </>)}
         </div>
+        )}
 
         <div className="header-actions">
           {workspaceContent === "document" && (
@@ -1832,17 +1866,6 @@ function App() {
           </div>
           )}
           {workspaceContent === "formula" && (<>
-          <div className="action-group file-actions">
-            <button type="button" className="icon-button" onClick={() => void newFormula()} aria-label={isEn ? "New" : "新建"} title={isEn ? `New (${onPlatform("Ctrl+N", "⌘N")})` : `新建 (${onPlatform("Ctrl+N", "⌘N")})`}>
-              <FilePlus2 size={17} />
-            </button>
-            <button type="button" className="icon-button" onClick={() => fileInputRef.current?.click()} aria-label={isEn ? "Open" : "打开"} title={isEn ? `Open (${onPlatform("Ctrl+O", "⌘O")})` : `打开 (${onPlatform("Ctrl+O", "⌘O")})`}>
-              <FolderOpen size={17} />
-            </button>
-            <button type="button" className="icon-button" onClick={saveDocument} aria-label={isEn ? "Save" : "保存到本地"} title={isEn ? `Save (${onPlatform("Ctrl+S", "⌘S")})` : `保存 (${onPlatform("Ctrl+S", "⌘S")})`}>
-              <Save size={17} />
-            </button>
-          </div>
           <div className="action-group edit-actions">
             <button
               type="button"
@@ -1872,28 +1895,19 @@ function App() {
             </button>
           </div>
           </>)}
-          {workspaceContent === "formula" && (
-          <button type="button" className="icon-button workspace-action" onClick={() => setHistoryOpen(true)} aria-label={isEn ? "Formula history" : "公式历史"} title={isEn ? "Formula history" : "公式历史"}>
-            <History size={17} />
-          </button>
-          )}
-          <button type="button" className="icon-button workspace-action" onClick={() => setOcrOpen(true)} aria-label={isEn ? "Recognize formula image" : "图片公式识别"} title={isEn ? "Recognize formula image" : "图片公式识别"}>
-            <ScanLine size={17} />
-          </button>
-          <button type="button" className="icon-button settings-toggle" onClick={() => setSettingsOpen(true)} aria-label={isEn ? "Settings" : "设置"} title={isEn ? `Settings (${onPlatform("Ctrl+,", "⌘,")})` : `设置 (${onPlatform("Ctrl+,", "⌘,")})`}>
-            <Settings2 size={17} />
-          </button>
-          {workspaceContent === "formula" && codeFormatControl}
           <div
             ref={setDesktopTopToolsMount}
             className="desktop-top-tools-mount"
             data-desktop-top-tools-mount
           />
+          <button type="button" className="icon-button settings-toggle" onClick={() => setSettingsOpen(true)} aria-label={isEn ? "Settings" : "设置"} title={isEn ? `Settings (${onPlatform("Ctrl+,", "⌘,")})` : `设置 (${onPlatform("Ctrl+,", "⌘,")})`}>
+            <Settings2 size={17} />
+          </button>
         </div>
       </header>
       )}
 
-      {(menuOpen || (!keypadMode && copyMenuOpen)) && (
+      {menuOpen && (
         <button
           type="button"
           className="menu-dismiss-layer"
@@ -1907,14 +1921,17 @@ function App() {
 
       <EditorWorkspace
         mode="desktop"
-        showFileActions
         desktopHeaderControls={desktopHeaderControls}
+        latexFormatControl={keypadMode ? undefined : codeFormatControl}
         desktopTopToolsMount={desktopTopToolsMount}
+        documentToolbarMount={keypadMode ? null : documentToolbarMount}
         keypadMode={keypadMode}
         showUpdateActions={APP_FEATURES.updates}
         showOfficeActions={false}
         showOcrActions
-        onOpenExport={() => setExportOpen(true)}
+        onOpenImageOcr={() => setOcrOpen(true)}
+        onKeypadToggle={APP_FEATURES.keypadWindow ? () => void handleKeypadModeToggle() : undefined}
+        keypadShortcut={keypadShortcut}
         editorRef={editorRef}
         sidebarOpen={sidebarOpen}
         onSidebarOpenChange={setSidebarOpen}
@@ -1938,6 +1955,8 @@ function App() {
         silentOcrEnabled={silentOcrEnabled}
         silentOcrShortcut={silentOcrShortcut}
         onSilentOcrEnabledChange={handleSilentOcrEnabledChange}
+        keepEquationNumbers={keepEquationNumbers}
+        onKeepEquationNumbersChange={isTauriEnvironment() ? (keep) => void handleKeepEquationNumbersChange(keep) : undefined}
         ocrOverlay={
           inlineOcr ? (
             <div
@@ -1961,7 +1980,7 @@ function App() {
                 <strong>{inlineOcr.message}</strong>
                 <span>
                   {inlineOcr.sourceLabel ??
-                    (isEn ? inlineOcrModel.labelEn : inlineOcrModel.labelZh)}
+                    (isEn ? LOCAL_OCR_MODEL.labelEn : LOCAL_OCR_MODEL.labelZh)}
                   {" · "}
                   {inlineOcr.seconds}
                   {isEn ? "s" : " 秒"}
@@ -2054,11 +2073,16 @@ function App() {
       <OcrDialog
         open={ocrOpen}
         language={language}
-        model={ocrModel}
-        onModelChange={handleOcrModelChange}
         onClose={() => setOcrOpen(false)}
         onInsert={(value) => editorRef.current?.insertLatex(value, "ocr")}
         onAppend={(value) => editorRef.current?.appendLatex(value, "ocr")}
+        onInsertRows={editorRef.current?.insertRows ? (rows) => editorRef.current?.insertRows?.(rows, "ocr") : undefined}
+        onAppendRows={editorRef.current?.appendRows ? (rows) => editorRef.current?.appendRows?.(rows, "ocr") : undefined}
+        onInsertMarkdown={
+          workspaceContent === "document"
+            ? (markdown) => editorRef.current?.insertMarkdownAt?.(null, markdown) === true
+            : undefined
+        }
         onNotify={setToast}
         onProviderConfigurationChange={(configuration) =>
           setActiveOcrProviderId(configuration.activeProvider)

@@ -1,4 +1,4 @@
-use crate::ocr::{OcrImageRequest, OcrState, ALLOWED_MODELS, MAX_IMAGE_BYTES};
+use crate::ocr::{OcrImageRequest, OcrState, MAX_IMAGE_BYTES};
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use serde::Serialize;
 use serde_json::Value;
@@ -15,7 +15,6 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 const QUICK_OCR_HUD_LABEL: &str = "quick-ocr-hud";
 const QUICK_OCR_HUD_EVENT: &str = "quick-ocr-status";
-const DEFAULT_SILENT_OCR_MODEL: &str = "PP-FormulaNet_plus-M";
 const SYSTEM_SCREENSHOT_WAIT_TIMEOUT: Duration = Duration::from_secs(60);
 const DEFAULT_SILENT_OCR_COPY_FORMAT: &str = "display-dollar";
 const ALLOWED_SILENT_OCR_COPY_FORMATS: &[&str] = &[
@@ -43,7 +42,6 @@ const ALLOWED_SILENT_OCR_COPY_FORMATS: &[&str] = &[
 pub(crate) struct QuickOcrState {
     silent_enabled: Arc<AtomicBool>,
     silent_busy: Arc<AtomicBool>,
-    model: Arc<Mutex<String>>,
     copy_format: Arc<Mutex<String>>,
 }
 
@@ -52,7 +50,6 @@ impl Default for QuickOcrState {
         Self {
             silent_enabled: Arc::new(AtomicBool::new(false)),
             silent_busy: Arc::new(AtomicBool::new(false)),
-            model: Arc::new(Mutex::new(DEFAULT_SILENT_OCR_MODEL.to_string())),
             copy_format: Arc::new(Mutex::new(DEFAULT_SILENT_OCR_COPY_FORMAT.to_string())),
         }
     }
@@ -464,20 +461,15 @@ pub(crate) fn handle_ocr_progress(app: &AppHandle, response: &Value) {
         "api-queued" => 48,
         "api-inference" => 76,
         "api-result" => 92,
+        "model-wait" => 30,
         "preprocess" => 38,
-        "model" => 58,
-        "inference" => 76,
+        "detect" => 50,
+        "recognize-formulas" => 66,
+        "recognize-text" => 78,
+        "layout" => 88,
         _ => 48,
     };
     emit_hud(app, "running", message, progress);
-}
-
-fn current_model(state: &QuickOcrState) -> String {
-    state
-        .model
-        .lock()
-        .map(|model| model.clone())
-        .unwrap_or_else(|_| DEFAULT_SILENT_OCR_MODEL.to_string())
 }
 
 fn current_copy_format(state: &QuickOcrState) -> String {
@@ -820,36 +812,11 @@ async fn run_silent_ocr(app: AppHandle) {
             .inner()
             .clone();
         let active_provider = ocr.active_provider(&app)?;
-        let requested = current_model(&state);
-        let model = if active_provider == crate::ocr::provider::LOCAL_PROVIDER {
-            let runtime = ocr.runtime_status(app.clone(), false).await?;
-            if !runtime.installed {
-                return Err("请先在 VisualTeX 中安装 OCR 运行环境".to_string());
-            }
-            if runtime.installed_models.iter().any(|item| item == &requested) {
-                requested
-            } else if runtime
-                .installed_models
-                .iter()
-                .any(|item| item == &runtime.default_model)
-            {
-                runtime.default_model.clone()
-            } else {
-                runtime
-                    .installed_models
-                    .first()
-                    .cloned()
-                    .ok_or_else(|| "没有可用的 OCR 模型".to_string())?
-            }
-        } else {
-            requested
-        };
-
         emit_hud(
             &app,
             "running",
             if active_provider == crate::ocr::provider::LOCAL_PROVIDER {
-                "正在使用本地模型识别公式…"
+                "正在使用本地 OCR 识别…"
             } else {
                 "正在通过已配置的 OCR API 识别公式…"
             },
@@ -861,7 +828,7 @@ async fn run_silent_ocr(app: AppHandle) {
                 OcrImageRequest {
                     bytes,
                     extension: "png".to_string(),
-                    model,
+                    model: crate::ocr::local_ocr_model(),
                 },
             )
             .await?;
@@ -874,7 +841,14 @@ async fn run_silent_ocr(app: AppHandle) {
         if latex_lines.is_empty() {
             return Err("OCR 没有返回可用公式".to_string());
         }
-        let formatted_latex = format_silent_ocr_latex(&latex_lines, &current_copy_format(&state));
+        // a local result's rows have their kind: text lines are copied as text around their math
+        let copy_format = current_copy_format(&state);
+        let formatted_latex = match recognition.lines.as_deref() {
+            Some(lines) if !lines.is_empty() => {
+                crate::ocr::format_ocr_lines_for_copy(lines, &copy_format, format_silent_ocr_latex)
+            }
+            _ => format_silent_ocr_latex(&latex_lines, &copy_format),
+        };
         if formatted_latex.is_empty() {
             return Err("OCR 源码格式化结果为空".to_string());
         }
@@ -1178,17 +1152,8 @@ pub(crate) async fn configure_silent_ocr(
     app: AppHandle,
     state: tauri::State<'_, QuickOcrState>,
     enabled: bool,
-    model: String,
     copy_format: String,
 ) -> Result<(), String> {
-    let normalized_model = model.trim();
-    if !ALLOWED_MODELS.iter().any(|allowed| allowed == &normalized_model) {
-        return Err("Unsupported silent OCR model".to_string());
-    }
-    *state
-        .model
-        .lock()
-        .map_err(|_| "Silent OCR model state is unavailable".to_string())? = normalized_model.to_string();
     let normalized_copy_format = copy_format.trim();
     if !ALLOWED_SILENT_OCR_COPY_FORMATS
         .iter()

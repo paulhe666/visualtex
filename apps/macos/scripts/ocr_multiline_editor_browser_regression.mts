@@ -22,6 +22,10 @@ async function main() {
       return result.result.value;
     };
 
+    // the app's page, committed (before that the document is about:blank, without localStorage)
+    for (let tries = 0; tries < 300 && !String(await evaluate("location.href")).startsWith(baseUrl); tries += 1) {
+      await sleep(50);
+    }
     await evaluate(`(() => {
       localStorage.setItem('visualtex.onboarding.v3.completed', 'true');
       localStorage.setItem('visualtex.onboarding.macos.desktop.v1.2.0.completed', 'true');
@@ -123,7 +127,7 @@ async function main() {
                     id: 'remote-browser-test',
                     stage,
                     message,
-                    model: 'PP-FormulaNet_plus-M',
+                    model: 'PaddleOCR-VL-1.6',
                   },
                 });
                 if (entry?.once) callbacks.delete(id);
@@ -143,8 +147,6 @@ async function main() {
               elapsedMs: 19,
               processedWidth: 600,
               processedHeight: 220,
-              backgroundInverted: false,
-              backgroundLuminance: 0,
               formulas: [{ latex: '\\\\begin{align}x&=1&u&=v\\\\\\\\longvariable&=2&&\\\\text{note}\\\\\\\\z&=3&long&=t\\\\end{align}' }],
             };
           }

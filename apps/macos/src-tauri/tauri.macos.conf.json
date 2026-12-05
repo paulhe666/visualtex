@@ -2,7 +2,9 @@
   "bundle": {
     "macOS": {
       "infoPlist": "Info.macos.plist",
-      "minimumSystemVersion": "11.0"
+      "minimumSystemVersion": "11.0",
+      "frameworks": ["resources/onnxruntime/libonnxruntime.1.24.4.dylib"],
+      "entitlements": "Entitlements.plist"
     },
     "resources": {
       "../office/macos-offline/BUILD_ADDINS.md": "office/macos-offline/BUILD_ADDINS.md",

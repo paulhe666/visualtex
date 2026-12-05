@@ -55,7 +55,10 @@ export async function run({ evaluate, waitForEvaluation }) {
       })()`);
 
   const clickExportOption = async (label, expectedCount) => {
-    await evaluate(`document.querySelector(".workspace-export-trigger")?.click()`);
+    // export lives in the main menu (2026-11-27)
+    await evaluate(`document.querySelector(".menu-button")?.click()`);
+    await evaluate(`[...document.querySelectorAll("#app-main-menu [role=menuitem]")]
+      .find((item) => /导出…|Export…/.test(item.textContent ?? ""))?.click()`);
     await waitForEvaluation(`(() => ({
           ready: Boolean(document.querySelector(".export-dialog")),
         }))()`, `export dialog opened for ${label}`);

@@ -6,7 +6,6 @@ import {
   isTauriEnvironment,
   listenOcrProviderConfigurationChanged,
   saveOcrProviderConfiguration,
-  type OcrModelName,
   type OcrProviderConfiguration,
 } from "../../../shared/visualtex-app/src/ocr/ocrService";
 import {
@@ -18,20 +17,16 @@ import {
 } from "./ocrQuickSelection";
 
 interface UseOcrQuickSelectionOptions {
-  model: OcrModelName;
   busy: boolean;
   isEn: boolean;
   enabled?: boolean;
-  onModelChange: (model: OcrModelName) => void;
   onError: (message: string) => void;
 }
 
 export function useOcrQuickSelection({
-  model,
   busy,
   isEn,
   enabled = true,
-  onModelChange,
   onError,
 }: UseOcrQuickSelectionOptions) {
   const [configuration, setConfiguration] =
@@ -92,7 +87,7 @@ export function useOcrQuickSelection({
     () => buildOcrQuickSelectionOptions(configuration),
     [configuration],
   );
-  const selection = activeOcrQuickSelectionId(configuration, model);
+  const selection = activeOcrQuickSelectionId(configuration);
   const activeOption = options.find((option) => option.id === selection) ?? null;
 
   const handleSelectionChange = useCallback(
@@ -114,7 +109,6 @@ export function useOcrQuickSelection({
             );
             setConfiguration(saved);
           }
-          onModelChange(parsed.model);
           return;
         }
 
@@ -140,7 +134,6 @@ export function useOcrQuickSelection({
       configuration,
       configurationLoaded,
       loadConfiguration,
-      onModelChange,
       selection,
     ]);
 

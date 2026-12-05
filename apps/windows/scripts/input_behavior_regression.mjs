@@ -672,15 +672,22 @@ async function main() {
     );
     assert.notEqual(independentSubscript.position, independentSubscript.lastOffset);
 
-    const menu = await evaluate(`new Promise((resolve) => {
-      const trigger = document.querySelector(".canvas-input-behavior-trigger");
-      trigger?.click();
-      setTimeout(() => resolve({
-        triggerText: trigger?.textContent?.trim() ?? "",
-        optionCount: document.querySelectorAll(".input-behavior-option").length,
-      }), 50);
+    // Settings > 公式编辑 holds the input behaviour switches since 2026-11-27
+    const menu = await evaluate(`new Promise(async (resolve) => {
+      document.querySelector(".settings-toggle")?.click();
+      for (let tries = 0; tries < 40 && !document.querySelector('[data-settings-page="editor"]'); tries += 1) {
+        await new Promise((done) => setTimeout(done, 50));
+      }
+      document.querySelector('[data-settings-page="editor"]')?.click();
+      for (let tries = 0; tries < 40 && !document.querySelector("[data-input-behavior]"); tries += 1) {
+        await new Promise((done) => setTimeout(done, 50));
+      }
+      resolve({
+        triggerText: document.querySelector('[data-settings-page="editor"]')?.textContent?.trim() ?? "",
+        optionCount: document.querySelectorAll("[data-input-behavior]").length,
+      });
     })`);
-    assert.match(menu.triggerText, /操作逻辑|Input behavior/);
+    assert.match(menu.triggerText, /公式编辑|Formula editor/);
     // 6 options: automatic conversion and upright typography, four caret auto-exits
     // (the two command suggestion panel settings left on 2026-10-17).
     assert.equal(menu.optionCount, 6);

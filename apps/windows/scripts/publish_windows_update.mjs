@@ -81,6 +81,8 @@ for (const [target, asset] of Object.entries(manifest.platforms)) {
   if (size !== asset.size) fail(`${name}: ${size} bytes, the manifest says ${asset.size}`);
   if ((await digestFile(file)) !== asset.sha256.toLowerCase()) fail(`${name}: the SHA-256 is not the manifest's`);
   if (size > SINGLE_UPLOAD_LIMIT) fail(`${name} is larger than 300 MiB: upload it with a multipart upload (the 1.3.0 release's r2up Worker), then run this again`);
+  // one installer may be offered under several platform keys (windows-x86_64 and the old -noocr): uploaded once
+  if (uploads.some((upload) => upload.key === key)) continue;
   uploads.push({ target, key, file, name, url: asset.url, sha256: asset.sha256.toLowerCase(), size });
 }
 

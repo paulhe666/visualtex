@@ -33,19 +33,14 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
       - run: npm ci
       - run: npm run build:desktop
       - run: npm run test:platform-onboarding
       - run: npm run test:windows-office-architecture
       - run: npm run test:runtime-ownership
       - run: npm run build:office:windows-native
-      - run: python -m pip install "Pillow>=10.4,<12" "numpy>=1.26,<3"
-      - run: python -m unittest ocr.tests.test_worker_preprocess
       # A checkout has none of the native inputs a release stages (npm run build:bundle): the
-      # installers, the input method, the MCP launcher. Tauri's build script only needs them
+      # installers, ONNX Runtime, the input method, the MCP launcher. Tauri's build script only needs them
       # to exist, so the checks below get empty test-only stand-ins.
       - name: Prepare Tauri test-only bundle inputs
         shell: pwsh
@@ -62,6 +57,11 @@ jobs:
               testOnly = $true
             } | ConvertTo-Json -Compress
             Set-Content -NoNewline -Path (Join-Path $resourceDir "$([IO.Path]::GetFileNameWithoutExtension($name)).sha256.json") -Value $metadata
+          }
+          New-Item -ItemType Directory -Force "src-tauri/resources/onnxruntime" | Out-Null
+          foreach ($name in @("onnxruntime.dll", "onnxruntime_providers_shared.dll", "DirectML.dll")) {
+            $path = Join-Path "src-tauri/resources/onnxruntime" $name
+            if (-not (Test-Path $path)) { New-Item -ItemType File $path | Out-Null }
           }
           New-Item -ItemType Directory -Force "input-method/build/VisualTeX Input" | Out-Null
           New-Item -ItemType File -Force "input-method/build/VisualTeX Input/test-only.txt" | Out-Null

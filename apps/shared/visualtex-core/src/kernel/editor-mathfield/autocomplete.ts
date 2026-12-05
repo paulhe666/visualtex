@@ -1,6 +1,7 @@
 import { LatexAtom } from '../atoms/latex';
 import {
   suggest,
+  visualTexCompletionCatalog,
   visualTexCompletionInfo,
 } from '../latex-commands/definitions-utils';
 import { visualTexLateFunctions, visualTexUserLatex } from './visualtex-hooks';
@@ -115,6 +116,19 @@ export function acceptCommandSuggestion(model: _Model): boolean {
  * When in LaTeX mode, insert the LaTeX being edited and leave LaTeX mode
  *
  */
+/**
+ * An environment typed out by hand ("\begin{cases}", with or without its \end): the editable template the suggestion
+ * list inserts for it, with its slots. Inserted as typed it was an empty environment the caret could not enter: what
+ * was typed next went after it (\begin{cases}\end{cases}x, 2026-11-26).
+ */
+function visualTexEnvironmentTemplate(latex: string): string {
+  const typed = /^\s*\\begin\{([a-zA-Z]+\*?)\}\s*(?:\\end\{\1\})?\s*$/.exec(latex);
+  if (!typed) return latex;
+  const opening = `\\begin{${typed[1]}}`;
+  const record = visualTexCompletionCatalog.find((item: any) => item.exact && item.command === opening && item.latex.includes('\\placeholder'));
+  return record ? record.latex : `${opening}\\placeholder{}\\end{${typed[1]}}`;
+}
+
 export function complete(
   mathfield: _Mathfield,
   completion:
@@ -157,10 +171,14 @@ export function complete(
   );
 
   // what the user wrote, in the spelling the app reads it in (exam-zh's \cong is ≌, stored \backcong)
-  const latex = visualTexUserLatex(useSemanticCompletion ? selectedCompletion : body.map((x) => x.value).join(''));
+  const latex = visualTexEnvironmentTemplate(
+    visualTexUserLatex(useSemanticCompletion ? selectedCompletion : body.map((x) => x.value).join(''))
+  );
   mathfield.visualTexCompletion = null;
 
   const newPos = latexGroup.leftSibling;
+  const visualTexGroupParent = latexGroup.parent;
+  const visualTexGroupBranch = latexGroup.parentBranch;
   latexGroup.parent!.removeChild(latexGroup);
   mathfield.model.position = mathfield.model.offsetOf(newPos);
   mathfield.switchMode(options?.mode ?? 'math');
@@ -219,6 +237,13 @@ export function complete(
     }
   }
 
+  // \text and the other text commands: text from here, typed in (they take an argument; inserted bare, they were empty)
+  if (visualTexLateFunctions.visualTexHoldTextMode?.(mathfield, latex.trim())) {
+    mathfield.snapshot();
+    mathfield.model.announce('replacement');
+    return true;
+  }
+
   ModeEditor.insert(mathfield.model, latex, {
     selectionMode: (options?.selectItem ?? false) ? 'item' : 'placeholder',
     format: 'latex',
@@ -227,6 +252,19 @@ export function complete(
   });
 
   mathfield.snapshot();
+  // A command that put one symbol where it was typed (\alpha, \infty; not a structure with an empty slot, nor an
+  // operator such as \sum or \sin) is left as a typed character is: x^\alpha then 1 wrote x^{\alpha1} (2026-11-26).
+  const visualTexPlaced = mathfield.model.at(mathfield.model.position);
+  if (
+    mathfield.model.selectionIsCollapsed &&
+    visualTexPlaced?.parent === visualTexGroupParent &&
+    visualTexPlaced?.parentBranch === visualTexGroupBranch &&
+    visualTexPlaced.type !== 'operator' &&
+    visualTexPlaced.type !== 'mop' &&
+    visualTexPlaced.type !== 'extensible-symbol' &&
+    visualTexPlaced.type !== 'first'
+  )
+    visualTexLateFunctions.visualTexAutoExitAfterSymbol?.(mathfield, visualTexPlaced);
   if (useSemanticCompletion) {
     const info = visualTexAcceptedInfo!;
     setTimeout(() => {

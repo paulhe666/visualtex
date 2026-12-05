@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { formatFormulaLinesUniversal } from "../clipboard/LatexCopyService";
 import { MathEditor, type MathEditorHandle, type MathEditorInsertionTarget } from "../editor/MathEditor";
+import { hasRawLatexInput } from "../editor/rawLatexInput";
 import {
   editingModelOf,
   redrawOpenFormulas,
@@ -606,11 +607,6 @@ function hideSuggestions() {
   popover?.setAttribute("aria-hidden", "true");
 }
 
-/** A command is being typed in the LaTeX box: Enter completes it. */
-function hasRawLatexInput(field: HTMLElement) {
-  return Boolean(field.shadowRoot?.querySelector(".ML__raw-latex"));
-}
-
 /** Nothing typed yet, a half-typed command included (the editor's row only
  * hears of a command once it is complete). */
 function fieldIsEmpty(field: HTMLElement) {
@@ -802,16 +798,8 @@ export function AnywhereApp() {
   const recognizeIntoFormula = useCallback(
     async (image: File, target: MathEditorInsertionTarget, generation: number) => {
       ocrStatus("正在识别公式…");
-      const { fileToOcrRequest, recognizeFormulaImage, normalizeOcrFormulaLines, DEFAULT_OCR_MODEL, OCR_MODELS } =
-        await import("../ocr/ocrService");
-      let model = DEFAULT_OCR_MODEL;
-      try {
-        const stored = window.localStorage.getItem("visualtex.ocr.model");
-        if (OCR_MODELS.some((item) => item.id === stored)) model = stored as typeof model;
-      } catch {
-        // the default model
-      }
-      const result = await recognizeFormulaImage(await fileToOcrRequest(image, model));
+      const { fileToOcrRequest, recognizeFormulaImage, normalizeOcrFormulaLines } = await import("../ocr/ocrService");
+      const result = await recognizeFormulaImage(await fileToOcrRequest(image));
       if (generationRef.current !== generation) return;
       const latex = normalizeOcrFormulaLines(result.formulas).join("\n");
       if (!latex || !editorRef.current?.insertLatexAt(target, latex, "ocr")) {
@@ -1450,7 +1438,7 @@ export function AnywhereApp() {
       }
       // Enter takes the highlighted candidate.
       if (candidates) return;
-      // Enter completes a command being typed, and adds a row in cases.
+      // Enter completes a command being typed, and adds a row in a table (cases, a matrix).
       if (field && hasRawLatexInput(field)) return;
       const action = model ? visualTexEditingCore.enterAction(model, event, false) : "split-row";
       if (action !== "split-row") {

@@ -1,7 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { LatexCodeFormat } from "../../../shared/visualtex-app/src/types/formula";
-import type { OcrModelName } from "../../../shared/visualtex-app/src/ocr/ocrService";
 import { decodeQuickOcrCapture } from "../../../shared/visualtex-app/src/ocr/quickOcrPayloadValidation";
 import type { QuickOcrCaptureModeTexts } from "../../../shared/visualtex-app/src/ocr/quickOcrFile";
 export { quickOcrCaptureToFile, type QuickOcrCapture } from "../../../shared/visualtex-app/src/ocr/quickOcrFile";
@@ -76,10 +75,9 @@ export async function waitForQuickOcrSystemScreenshot() {
 
 export async function configureSilentOcr(
   enabled: boolean,
-  model: OcrModelName,
   copyFormat: LatexCodeFormat,
   _captureMode?: QuickOcrCaptureMode,
 ) {
-  await invoke("configure_silent_ocr", { enabled, model, copyFormat });
+  await invoke("configure_silent_ocr", { enabled, copyFormat });
   return enabled ? SILENT_OCR_SHORTCUT : "";
 }

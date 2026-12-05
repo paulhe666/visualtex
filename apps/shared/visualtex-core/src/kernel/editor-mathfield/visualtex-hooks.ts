@@ -31,6 +31,8 @@ export const visualTexLateFunctions: {
   visualTexCanonicalVariantInputCommand?: (command: string) => string;
   visualTexStartSourceWrapper?: (model: any, latex: string, structuralSlot: any) => boolean;
   visualTexSyncSourceWrapper?: (mathfield: any) => void;
+  visualTexAutoExitAfterSymbol?: (mathfield: any, atom: any) => boolean;
+  visualTexHoldTextMode?: (mathfield: any, command: string) => boolean;
   /** LaTeX the user typed or pasted as the formulas store it (the app's exam-zh spelling setting); identity if unset */
   visualTexUserLatexIn?: (latex: string) => string;
 } = {};

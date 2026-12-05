@@ -1,65 +1,40 @@
-// the header's file and edit actions, the export placement and the matrix size picker
+// the header's order (category buttons, no loose actions) and the matrix size picker
 
 export const names = ["layout"];
 
 export async function run({ client, evaluate, waitForEvaluation }) {
-  const toolbarOrder = await waitForEvaluation(`(() => {
-      const group = document.querySelector(".canvas-tool-group");
-      const exportMenu = group?.querySelector(".export-menu");
-      const behavior = group?.querySelector(".input-behavior-menu");
-      const children = [...(group?.children ?? [])];
-      const fileActions = document.querySelector(".header-actions .file-actions");
-      const editActions = document.querySelector(".header-actions .edit-actions");
-      const titleInput = document.querySelector(".document-title-area input");
-      const fileStyle = fileActions ? getComputedStyle(fileActions) : null;
-      const fileBounds = fileActions?.getBoundingClientRect();
-      const editBounds = editActions?.getBoundingClientRect();
-      const titleBounds = titleInput?.getBoundingClientRect();
-      return {
-        ready: Boolean(behavior && fileActions && editActions && titleInput),
-        exportIndex: children.indexOf(exportMenu),
-        behaviorIndex: children.indexOf(behavior),
-        fileBorderWidth: fileStyle?.borderTopWidth ?? "",
-        fileBackground: fileStyle?.backgroundColor ?? "",
-        fileLeftOffset: fileStyle?.left ?? "",
-        titleRight: titleBounds?.right ?? 0,
-        fileLeft: fileBounds?.left ?? 0,
-        fileRight: fileBounds?.right ?? 0,
-        editLeft: editBounds?.left ?? 0,
+  // 2026-11-27 header: [≡] [公式|文档] [title] … [↶][↷] [识别▾] [视图▾] [− % +] [⚙]; no loose file, export,
+  // history, OCR or preference buttons
+  const header = await waitForEvaluation(`(() => {
+      const actions = document.querySelector(".app-header .header-actions");
+      const seen = (selector) => {
+        const node = actions?.querySelector(selector);
+        const rect = node?.getBoundingClientRect();
+        return rect && rect.width > 0 ? Math.round(rect.left) : null;
       };
-    })()`, "unified export placement and shifted file actions");
-  if (
-    toolbarOrder.behaviorIndex < 0 ||
-    (toolbarOrder.exportIndex >= 0 &&
-      toolbarOrder.exportIndex >= toolbarOrder.behaviorIndex) ||
-    toolbarOrder.fileBorderWidth !== "0px" ||
-    (toolbarOrder.exportIndex >= 0 && toolbarOrder.fileLeftOffset !== "6px") ||
-    toolbarOrder.titleRight > toolbarOrder.fileLeft ||
-    toolbarOrder.editLeft - toolbarOrder.fileRight < 4
-  ) {
-    throw new Error(`Incorrect export/header placement: ${JSON.stringify(toolbarOrder)}`);
-  }
-
-  let exportMenuState = null;
-  if (toolbarOrder.exportIndex >= 0) {
-    await evaluate(`document.querySelector(".export-menu-trigger")?.click()`);
-    exportMenuState = await waitForEvaluation(`(() => {
-        const popover = document.querySelector(".export-menu-popover");
-        const labels = [...document.querySelectorAll(".export-format-options strong")]
-          .map((node) => node.textContent?.trim() ?? "");
-        const pathSection = document.querySelector(".export-path-section");
-        return {
-          ready:
-            Boolean(popover && pathSection) &&
-            labels.join(",") === "Markdown,SVG,PNG",
-          labels,
-          pathText: pathSection?.textContent?.replace(/\\s+/g, " ").trim() ?? "",
-        };
-      })()`, "unified export menu options and path selector");
-    await evaluate(`document.querySelector(".export-menu-trigger")?.click()`);
-    await waitForEvaluation(`(() => ({
-        ready: !document.querySelector(".export-menu-popover"),
-      }))()`, "export menu closed before matrix test");
+      const order = {
+        undo: seen(".edit-actions"),
+        recognize: seen('[data-header-menu="recognize"]'),
+        view: seen('[data-header-menu="view"]'),
+        zoom: seen(".canvas-controls"),
+        settings: seen(".settings-toggle"),
+      };
+      const loose = [
+        ".file-actions", ".workspace-action", ".workspace-export-trigger", ".input-behavior-menu",
+        "[data-quick-ocr-button]", "[data-silent-ocr-toggle]", ".canvas-ocr-model", ".code-format-control",
+        "[data-keypad-mode-toggle]",
+      ].filter((selector) => document.querySelector(".app-header " + selector));
+      const values = Object.values(order);
+      return {
+        ready: values.every((value) => value !== null),
+        order,
+        loose,
+        ordered: values.every((value, index) => index === 0 || value > values[index - 1]),
+        overflow: (actions?.scrollWidth ?? 0) - (actions?.clientWidth ?? 0),
+      };
+    })()`, "header category buttons");
+  if (!header.ordered || header.loose.length > 0 || header.overflow > 1) {
+    throw new Error(`Incorrect header layout: ${JSON.stringify(header)}`);
   }
 
   await evaluate(`document.querySelector('button[data-category="matrix"]').click()`);
@@ -149,8 +124,7 @@ export async function run({ client, evaluate, waitForEvaluation }) {
   console.log(
     JSON.stringify(
       {
-        toolbarOrder,
-        exportMenuState,
+        header,
         gridState,
         hoverState,
         selectedState,

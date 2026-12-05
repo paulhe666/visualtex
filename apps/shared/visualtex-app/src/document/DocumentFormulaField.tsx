@@ -29,6 +29,7 @@ import { useEditorStore } from "../stores/editorStore";
 import { useFormulaHotkeyStore } from "../stores/formulaHotkeyStore";
 import { matchFormulaHotkey, resolveFormulaHotkeyCommand } from "../shortcuts/formulaHotkeys";
 import { greekLetterHotkeyCommandFromEvent, isGreekLetterHotkeyPrefix } from "../shortcuts/greekLetterHotkeys";
+import { hasRawLatexInput, rawLatexInput, symbolShortcutAvailable } from "../editor/rawLatexInput";
 import type { LatexCommand } from "../types/command";
 import { insertCommandIntoFormula } from "./formulaInsert";
 import { setOpenDocumentFormula } from "./openDocumentFormula";
@@ -86,17 +87,6 @@ function captureSelection(field: MathfieldElement): FormulaSelection {
   };
 }
 
-function hasRawLatexInput(field: MathfieldElement) {
-  return Boolean(field.shadowRoot?.querySelector(".ML__raw-latex"));
-}
-
-/** The LaTeX command being typed (raw input, "\alpha" before Space takes it), as typed; "" when none. */
-function rawLatexInput(field: MathfieldElement) {
-  return Array.from(field.shadowRoot?.querySelectorAll<HTMLElement>(".ML__raw-latex") ?? [])
-    .filter((node) => !node.classList.contains("ML__suggestion"))
-    .map((node) => node.textContent ?? "")
-    .join("");
-}
 
 /** A command name is being typed: raw input with more than its backslash. */
 function typingCommand(field: MathfieldElement) {
@@ -104,18 +94,22 @@ function typingCommand(field: MathfieldElement) {
 }
 
 /**
- * The command being typed is finished as typed, as moving the caret out of it finishes it: the formula holds it from
- * then on (until then it is not part of the formula's LaTeX). A lone backslash is dropped. Returns whether there was one.
+ * The raw LaTeX being typed (a command, or what follows Esc) is finished as typed, as Enter or moving the caret out
+ * finishes it: the formula holds it from then on (until then it is not part of the formula's LaTeX). A lone backslash
+ * is dropped. Returns whether there was any. (Only commands were kept: what was typed after Esc was lost when a click
+ * closed the formula, 2026-11-26.)
  */
 function finishRawLatex(field: MathfieldElement): boolean {
   if (field.mode !== "latex") return false;
-  field.executeCommand(["complete", typingCommand(field) ? "accept" : "reject"]);
+  const raw = rawLatexInput(field).trim();
+  field.executeCommand(["complete", raw && raw !== "\\" ? "accept" : "reject"]);
   return true;
 }
 
-/** The field holds something: what is in its formula, or a command being typed (which the formula gets once finished). */
+/** The field holds something: what is in its formula, or raw LaTeX being typed (which the formula gets once finished). */
 function holdsInput(field: MathfieldElement) {
-  return !!field.getValue("latex-without-placeholders").trim() || typingCommand(field);
+  const raw = field.mode === "latex" ? rawLatexInput(field).trim() : "";
+  return !!field.getValue("latex-without-placeholders").trim() || (!!raw && raw !== "\\");
 }
 
 type KernelField = Parameters<typeof visualTexEditingCore.caretRect>[0];
@@ -472,7 +466,7 @@ export function DocumentFormulaField({ id, latex, display, entry, fontSize, call
           return;
         }
       }
-      if (!rawInput && isGreekLetterHotkeyPrefix(event)) {
+      if (symbolShortcutAvailable(field) && isGreekLetterHotkeyPrefix(event)) {
         stop();
         greekPrefixRef.current = true;
         return;
@@ -527,7 +521,7 @@ export function DocumentFormulaField({ id, latex, display, entry, fontSize, call
           // an empty display formula takes no empty line
           if (field.getValue("latex-without-placeholders").trim())
             mutate(field, () => insertMathLiveRowBreak(field, /^\s*\\begin\{gathered\}/.test(field.value) ? "gathered" : "aligned"));
-        } else if (action === "case-row") mutate(field, () => field.executeCommand("addRowAfter"));
+        } else if (action === "table-row") mutate(field, () => field.executeCommand("addRowAfter"));
         else splitAtCaret(field);
         return;
       }

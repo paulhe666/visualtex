@@ -357,8 +357,8 @@ fn begin_input_method(app: &AppHandle, display: bool) {
     let started = std::time::Instant::now();
     let field_window = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() }.0 as isize;
     if !ime::is_installed() {
-        log("shortcut: the input method is not installed: pasting strip");
-        begin_paste(app, display, field_window);
+        // (its shortcuts are not registered then: hotkey.rs register_saved)
+        log("shortcut: the input method is not installed");
         return;
     }
     let generation = {
@@ -1523,8 +1523,7 @@ pub(crate) async fn anywhere_capture_screenshot(app: AppHandle) -> Result<Option
     };
     ime::send(serde_json::json!({ "t": "hold", "on": true }));
     let capture = tauri::async_runtime::spawn_blocking(move || {
-        let mode = crate::windows_silent_ocr_hotkey::configured_capture_mode();
-        let capture = crate::windows_quick_ocr::capture_windows_quick_ocr_bytes(&mode, 60_000);
+        let capture = crate::windows_quick_ocr::capture_windows_quick_ocr_bytes();
         deliver::restore_foreground(back_to);
         capture
     })
@@ -1572,8 +1571,7 @@ pub(crate) async fn anywhere_read_clipboard() -> Result<AnywhereClipboard, Strin
 }
 
 /// Settings > Shortcuts: a global shortcut that opens and closes a formula (`action`:
-/// "anywhere-toggle", the default, or "anywhere-open-display"; a null chord removes the display
-/// one).
+/// "anywhere-toggle", the default, or "anywhere-open-display"; a null chord removes it).
 #[tauri::command]
 pub(crate) async fn anywhere_configure_hotkey(
     app: AppHandle,

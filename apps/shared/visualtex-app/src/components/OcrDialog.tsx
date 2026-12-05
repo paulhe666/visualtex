@@ -1,4 +1,3 @@
-import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
   AlertCircle,
@@ -9,8 +8,6 @@ import {
   Copy,
   Cpu,
   Download,
-  FolderOpen,
-  HardDrive,
   ImagePlus,
   KeyRound,
   LoaderCircle,
@@ -28,66 +25,45 @@ import {
   type DragEvent,
   useCallback,
   useEffect,
-  useMemo,
   useRef,
   useState,
 } from "react";
 import { MathPreview } from "./MathPreview";
 import { onPlatform } from "../runtime/platformConventions";
-import { OCR_BACKEND } from "@platform/ocrBackend";
 import {
-  beginOcrInstallGuard,
-  endOcrInstallGuard,
-  isOcrInstallActive,
-  ocrInstallStatusToProgress,
-  shouldDisplayRuntimeError,
-} from "../ocr/ocrInstallState";
-import {
-  DEFAULT_OCR_MODEL,
-  OCR_MODELS,
+  LOCAL_OCR_MODEL,
   PADDLE_OCR_API_MODELS,
   SIMPLETEX_API_MODELS,
-  cancelOcrInstall,
   cancelOcrModelDownload,
   cancelOcrRecognition,
-  configureOcrStorageLocation,
   downloadOcrModel,
-  getOcrInstallStatus,
-  getOcrModelCatalog,
   getOcrProviderConfiguration,
   getOcrModelDownloadStatus,
-  openOcrInstallLogs,
-  openOcrStorageLocation,
-  type OcrInstallProgress,
-  type OcrInstallStatus,
-  type OcrModelCatalog,
+  installOcrModelFromFile,
   type OcrModelDownloadSnapshot,
-  type OcrModelName,
   type OcrProviderConfiguration,
   type OcrProviderId,
   type PaddleOcrApiModel,
   type SimpleTexApiModel,
   type OcrRecognitionProgress,
+  type OcrLineResult,
   type OcrRecognitionResult,
   type OcrRuntimeStatus,
   fileToOcrRequest,
   formatOcrError,
   getOcrRuntimeStatus,
-  installOcrRuntime,
-  installOptionalOcrModel,
   isOfficeCompanionEnvironment,
   isTauriEnvironment,
-  listenOcrInstallProgress,
   listenOcrModelDownloadProgress,
   listenOcrRecognitionProgress,
   normalizeOcrFormulaLines,
   normalizeOcrFormulaText,
+  ocrResultLines,
+  ocrResultMarkdown,
   recognizeFormulaImage,
-  removeOptionalOcrModel,
+  removeOcrModel,
   saveOcrProviderConfiguration,
-  resolveAvailableOcrModel,
-  resetOcrRuntime,
-  restartOcrWorker,
+  setOcrDevice,
   warmupOcrModel,
   validateOcrImage,
 } from "../ocr/ocrService";
@@ -95,11 +71,15 @@ import {
 export interface OcrDialogProps {
   open: boolean;
   language: "cn" | "en";
-  model: OcrModelName;
-  onModelChange: (model: OcrModelName) => void;
   onClose: () => void;
   onInsert: (latex: string) => void;
   onAppend: (latex: string) => void;
+  /** Formula mode: a local result's rows with their kind, when the shown rows were not edited. */
+  onInsertRows?: (rows: OcrLineResult[]) => void;
+  onAppendRows?: (rows: OcrLineResult[]) => void;
+  /** Document mode: a local result goes in as its Markdown (text and formulas). False: the place takes formulas only
+   *  (an open formula), and the result's formula rows go in through onInsert. */
+  onInsertMarkdown?: (markdown: string) => boolean;
   onNotify: (message: string) => void;
   onProviderConfigurationChange?: (configuration: OcrProviderConfiguration) => void;
 }
@@ -128,8 +108,6 @@ function credentialStatusLabel(status: boolean | null, isEn: boolean, clearing: 
   if (status === true) return isEn ? " · saved" : " · 已保存";
   return isEn ? " · not checked" : " · 未确认";
 }
-
-const OCR_MODEL_PACKAGE_EXTENSION = ".vtxocrmodel";
 
 const FALLBACK_OCR_PROVIDER_CONFIGURATION: OcrProviderConfiguration = {
   activeProvider: "local",
@@ -162,29 +140,6 @@ const FALLBACK_OCR_PROVIDER_CONFIGURATION: OcrProviderConfiguration = {
   },
 };
 
-function isOcrModelPackagePath(path: string) {
-  return path.trim().toLowerCase().endsWith(OCR_MODEL_PACKAGE_EXTENSION);
-}
-
-function modelNameFromPackagePath(path: string): OcrModelName | null {
-  const normalized = path.replaceAll("\\", "/").toLowerCase();
-  return (
-    OCR_MODELS.find((candidate) => normalized.includes(candidate.id.toLowerCase()))?.id ?? null
-  );
-}
-
-function isDropPositionInsideElement(
-  position: { x: number; y: number },
-  element: HTMLElement | null,
-) {
-  if (!element) return false;
-  const scale = window.devicePixelRatio || 1;
-  const x = position.x / scale;
-  const y = position.y / scale;
-  const bounds = element.getBoundingClientRect();
-  return x >= bounds.left && x <= bounds.right && y >= bounds.top && y <= bounds.bottom;
-}
-
 function normalizeResultLatex(value: string) {
   return normalizeOcrFormulaText(value).join("\n");
 }
@@ -202,7 +157,7 @@ function providerLabel(provider: OcrProviderId, isEn: boolean) {
     case "simpletex":
       return "SimpleTex";
     default:
-      return isEn ? "Local PP-FormulaNet" : "本地 PP-FormulaNet";
+      return isEn ? LOCAL_OCR_MODEL.labelEn : LOCAL_OCR_MODEL.labelZh;
   }
 }
 
@@ -215,25 +170,31 @@ function hasTauriWebviewRuntime() {
   return Boolean(internals?.metadata);
 }
 
+function isModelDownloadActive(download: OcrModelDownloadSnapshot | null) {
+  return (
+    download?.state === "downloading" ||
+    download?.state === "verifying" ||
+    download?.state === "installing"
+  );
+}
+
 export function OcrDialog({
   open,
   language,
-  model,
-  onModelChange,
   onClose,
   onInsert,
   onAppend,
+  onInsertRows,
+  onAppendRows,
+  onInsertMarkdown,
   onNotify,
   onProviderConfigurationChange,
 }: OcrDialogProps) {
   const isEn = language === "en";
   const dialogRef = useRef<HTMLElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
-  const modelDropZoneRef = useRef<HTMLDivElement>(null);
-  const modelDragPathsRef = useRef<string[]>([]);
   const recognizingRef = useRef(false);
   const cancellingRef = useRef(false);
-  const installingRef = useRef(false);
   const modelCancelRequestedRef = useRef(false);
   const runtimeRequestGenerationRef = useRef(0);
   const providerRequestGenerationRef = useRef(0);
@@ -253,15 +214,10 @@ export function OcrDialog({
   const [clearPaddleOcrAccessToken, setClearPaddleOcrAccessToken] = useState(false);
   const [simpleTexAccessToken, setSimpleTexAccessToken] = useState("");
   const [clearSimpleTexAccessToken, setClearSimpleTexAccessToken] = useState(false);
-  const [modelCatalog, setModelCatalog] = useState<OcrModelCatalog | null>(null);
   const [modelDownload, setModelDownload] = useState<OcrModelDownloadSnapshot | null>(null);
   const [modelBusy, setModelBusy] = useState(false);
-  const [modelPackageDragging, setModelPackageDragging] = useState(false);
+  const [deviceBusy, setDeviceBusy] = useState(false);
   const [checkingRuntime, setCheckingRuntime] = useState(false);
-  const [changingStorage, setChangingStorage] = useState(false);
-  const [installing, setInstalling] = useState(false);
-  const [installProgress, setInstallProgress] = useState<OcrInstallProgress | null>(null);
-  const [installStatus, setInstallStatus] = useState<OcrInstallStatus | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState("");
   const [imageSize, setImageSize] = useState({ width: 0, height: 0 });
@@ -272,47 +228,27 @@ export function OcrDialog({
   const [recognitionProgress, setRecognitionProgress] =
     useState<OcrRecognitionProgress | null>(null);
   const [result, setResult] = useState<OcrRecognitionResult | null>(null);
+  // the result as it is edited: formula rows (LaTeX), or in document mode a local result's Markdown
   const [latex, setLatex] = useState("");
+  const [markdownResult, setMarkdownResult] = useState(false);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
 
-  const installFailed =
-    installStatus?.state === "installFailed" ||
-    installStatus?.state === "verificationFailed" ||
-    installStatus?.state === "cancelled";
-
-  const selectedModel = useMemo(
-    () =>
-      OCR_MODELS.find((item) => item.id === model) ??
-      OCR_MODELS.find((item) => item.id === DEFAULT_OCR_MODEL)!,
-    [model],
-  );
-  const installedModels = runtime?.installedModels ?? [];
-  const damagedModels = runtime?.damagedModels ?? [];
-  const selectedModelInstalled = installedModels.includes(model);
-  // the default model belongs to the runtime; only the optional models can be removed
-  const selectedModelRemovable =
-    selectedModelInstalled &&
-    model !== (runtime?.defaultModel ?? DEFAULT_OCR_MODEL) &&
-    isTauriEnvironment();
-  const selectedCatalogEntry = modelCatalog?.entries.find((entry) => entry.model === model);
-  const modelDownloadActive =
-    modelDownload?.state === "downloading" ||
-    modelDownload?.state === "verifying" ||
-    modelDownload?.state === "installing";
+  const desktop = isTauriEnvironment();
+  const modelInstalled = Boolean(runtime?.modelInstalled);
+  const modelProblems = runtime?.modelProblems ?? [];
+  const modelReady = modelInstalled && modelProblems.length === 0;
+  const modelDownloadActive = isModelDownloadActive(modelDownload);
+  const modelDownloadStopped =
+    modelDownload?.state === "failed" || modelDownload?.state === "cancelled";
+  const downloadSizeBytes = runtime?.downloadSizeBytes ?? 0;
   const activeProvider = providerConfiguration.activeProvider;
   const usingLocalProvider = activeProvider === "local";
   const activeProviderLabel = providerLabel(activeProvider, isEn);
-  const storageAvailableBytes = runtime?.storageAvailableBytes ?? null;
-  const storageLowForInitialInstall =
-    !runtime?.installed &&
-    storageAvailableBytes !== null &&
-    storageAvailableBytes < 2 * 1024 * 1024 * 1024;
+  const localLabel = isEn ? LOCAL_OCR_MODEL.labelEn : LOCAL_OCR_MODEL.labelZh;
 
   const applyRuntimeStatus = useCallback((nextRuntime: OcrRuntimeStatus) => {
-    // Invalidate any older status request that may still be resolving. Without
-    // this guard, an OCR dialog refresh started before a reset/path switch can
-    // arrive later and overwrite the new path or uninstalled state.
+    // Invalidate any older status request that may still be resolving: it must not overwrite this one.
     runtimeRequestGenerationRef.current += 1;
     setCheckingRuntime(false);
     setRuntime(nextRuntime);
@@ -325,49 +261,25 @@ export function OcrDialog({
     }
   }, []);
 
-  const applyInstallStatus = useCallback((status: OcrInstallStatus) => {
-    const active = isOcrInstallActive(status.state);
-    setInstallStatus(status);
-    setInstallProgress(ocrInstallStatusToProgress(status));
-    installingRef.current = active;
-    setInstalling(active);
-  }, []);
-
-  const refreshInstallStatus = useCallback(async () => {
-    if (!OCR_BACKEND.installRecovery) return;
-    if (!isTauriEnvironment() && !isOfficeCompanionEnvironment()) return;
-    try {
-      applyInstallStatus(await getOcrInstallStatus());
-    } catch (statusError) {
-      setError(readError(statusError));
-    }
-  }, [applyInstallStatus]);
-
   const refreshRuntime = useCallback(async (forceRefresh = false) => {
     const requestGeneration = ++runtimeRequestGenerationRef.current;
     if (!isTauriEnvironment() && !isOfficeCompanionEnvironment()) {
       if (requestGeneration === runtimeRequestGenerationRef.current) {
         setRuntime({
-          installed: false,
-          pythonPath: null,
-          pythonVersion: null,
-          paddleVersion: null,
-          paddleocrVersion: null,
-          runtimePath: "",
-          storageConfigPath: "",
-          storageSource: "default",
-          storageManaged: false,
-          storageAvailableBytes: null,
-          storagePersistentAcrossUninstall: false,
-          runtimeBundleAvailable: false,
-          offlineBundleAvailable: false,
-          installedModels: [],
-          damagedModels: [],
-          modelCatalogAvailable: false,
-          defaultModel: "PP-FormulaNet_plus-M",
-          message: isEn
-            ? "OCR is available in the VisualTeX desktop app, not in the browser preview."
-            : "OCR 仅在桌面应用中可用。",
+          engine: LOCAL_OCR_MODEL.id,
+          modelInstalled: false,
+          modelVersion: null,
+          modelPath: null,
+          modelProblems: [],
+          device: "cpu",
+          gpuAvailable: false,
+          gpuRequested: false,
+          gpuName: null,
+          gpuFallbackReason: null,
+          warm: false,
+          downloadUrl: "",
+          downloadSizeBytes: 0,
+          message: isEn ? "OCR is available in the desktop app." : "OCR 仅在桌面应用中可用。",
         });
       }
       return;
@@ -389,6 +301,15 @@ export function OcrDialog({
       }
     }
   }, [isEn]);
+
+  const refreshModelDownload = useCallback(async () => {
+    if (!isTauriEnvironment()) return;
+    try {
+      setModelDownload(await getOcrModelDownloadStatus());
+    } catch {
+      setModelDownload(null);
+    }
+  }, []);
 
   const refreshProviderConfiguration = useCallback(async () => {
     const requestGeneration = ++providerRequestGenerationRef.current;
@@ -518,62 +439,6 @@ export function OcrDialog({
     simpleTexAccessToken,
   ]);
 
-  const refreshModelCatalog = useCallback(async () => {
-    if (!OCR_BACKEND.modelDownloads || !isTauriEnvironment()) {
-      setModelCatalog(null);
-      return;
-    }
-    try {
-      const [catalog, downloadStatus] = await Promise.all([
-        getOcrModelCatalog(),
-        getOcrModelDownloadStatus(),
-      ]);
-      setModelCatalog(catalog);
-      setModelDownload(downloadStatus);
-    } catch {
-      setModelCatalog(null);
-    }
-  }, []);
-
-  const importModelPackage = useCallback(
-    async (packagePath: string) => {
-      if (!isTauriEnvironment() || modelBusy || modelDownloadActive) return;
-      if (!isOcrModelPackagePath(packagePath)) {
-        setError(
-          isEn
-            ? "Choose a .vtxocrmodel package."
-            : "请选择 .vtxocrmodel 模型包。",
-        );
-        return;
-      }
-
-      const previouslyInstalled = new Set(runtime?.installedModels ?? []);
-      const packageModel = modelNameFromPackagePath(packagePath);
-      setModelBusy(true);
-      setError("");
-      try {
-        const nextRuntime = await installOptionalOcrModel(packagePath);
-        applyRuntimeStatus(nextRuntime);
-        const newlyInstalled = nextRuntime.installedModels.find(
-          (candidate) => !previouslyInstalled.has(candidate),
-        ) as OcrModelName | undefined;
-        const imported =
-          newlyInstalled ??
-          (packageModel && nextRuntime.installedModels.includes(packageModel)
-            ? packageModel
-            : undefined) ??
-          (nextRuntime.installedModels.includes(model) ? model : undefined) ??
-          (nextRuntime.installedModels.at(-1) as OcrModelName | undefined);
-        if (imported) onModelChange(imported);
-        onNotify(isEn ? "Verified OCR model imported" : "OCR 模型已校验并导入");
-      } catch (importError) {
-        setError(readError(importError));
-      } finally {
-        setModelBusy(false);
-      }
-    },
-    [isEn, model, modelBusy, modelDownloadActive, onModelChange, onNotify, runtime?.installedModels],
-  );
 
   useEffect(() => {
     if (!open) {
@@ -585,10 +450,8 @@ export function OcrDialog({
     let cancelled = false;
     const frame = window.requestAnimationFrame(() => {
       if (cancelled) return;
-      // Provider configuration is the only state every OCR mode needs. Local
-      // Python/model checks are deferred to the local-provider effect below, so
-      // opening this dialog while an API provider is active does not scan the
-      // Paddle environment or model catalog at all.
+      // Provider configuration is the only state every OCR mode needs; the local engine is checked only while the
+      // local recognizer is active (the effect below).
       void refreshProviderConfiguration();
     });
     return () => {
@@ -602,105 +465,17 @@ export function OcrDialog({
   useEffect(() => {
     if (!open || !providerLoaded) return;
     if (!usingLocalProvider) {
-      // Ignore a slow local status response if the user switches to an API while
-      // that check is still resolving.
+      // Ignore a slow local status response if the user switches to an API while that check is still resolving.
       runtimeRequestGenerationRef.current += 1;
       setCheckingRuntime(false);
       return;
     }
     void refreshRuntime(false);
-    void refreshInstallStatus();
-    void refreshModelCatalog();
-  }, [
-    open,
-    providerLoaded,
-    refreshInstallStatus,
-    refreshModelCatalog,
-    refreshRuntime,
-    usingLocalProvider,
-  ]);
+    void refreshModelDownload();
+  }, [open, providerLoaded, refreshModelDownload, refreshRuntime, usingLocalProvider]);
 
   useEffect(() => {
     if (!open || !isTauriEnvironment() || !hasTauriWebviewRuntime()) return;
-    let unlisten: (() => void) | undefined;
-    let disposed = false;
-
-    const updateDropHighlight = (paths: string[], position: { x: number; y: number }) => {
-      const canImport = !modelBusy && !modelDownloadActive;
-      const containsModelPackage = paths.some(isOcrModelPackagePath);
-      setModelPackageDragging(
-        canImport &&
-          containsModelPackage &&
-          isDropPositionInsideElement(position, modelDropZoneRef.current),
-      );
-    };
-
-    void getCurrentWebview()
-      .onDragDropEvent((event) => {
-        if (disposed) return;
-        const payload = event.payload;
-        if (payload.type === "enter") {
-          modelDragPathsRef.current = payload.paths;
-          updateDropHighlight(payload.paths, payload.position);
-          return;
-        }
-        if (payload.type === "over") {
-          updateDropHighlight(modelDragPathsRef.current, payload.position);
-          return;
-        }
-        if (payload.type === "leave") {
-          modelDragPathsRef.current = [];
-          setModelPackageDragging(false);
-          return;
-        }
-
-        const droppedInsideModelArea = isDropPositionInsideElement(
-          payload.position,
-          modelDropZoneRef.current,
-        );
-        const packages = payload.paths.filter(isOcrModelPackagePath);
-        modelDragPathsRef.current = [];
-        setModelPackageDragging(false);
-        if (!droppedInsideModelArea) return;
-        if (packages.length !== 1) {
-          setError(
-            packages.length > 1
-              ? isEn
-                ? "Import one .vtxocrmodel package at a time."
-                : "每次只能导入一个 .vtxocrmodel 模型包。"
-              : isEn
-                ? "Only .vtxocrmodel packages can be imported."
-                : "仅支持 .vtxocrmodel 模型包。",
-          );
-          return;
-        }
-        void importModelPackage(packages[0]);
-      })
-      .then((dispose) => {
-        if (disposed) dispose();
-        else unlisten = dispose;
-      })
-      .catch((dragDropError) => {
-        if (!disposed) setError(readError(dragDropError));
-      });
-
-    return () => {
-      disposed = true;
-      modelDragPathsRef.current = [];
-      setModelPackageDragging(false);
-      unlisten?.();
-    };
-  }, [importModelPackage, isEn, modelBusy, modelDownloadActive, open]);
-
-  useEffect(() => {
-    if (
-      !OCR_BACKEND.modelDownloads ||
-      !open ||
-      !isTauriEnvironment() ||
-      !hasTauriWebviewRuntime()
-    ) {
-      return;
-    }
     let unlisten: (() => void) | undefined;
     let cancelled = false;
     void listenOcrModelDownloadProgress((progress) => {
@@ -731,53 +506,6 @@ export function OcrDialog({
       .catch((listenerError) => {
         if (!cancelled) {
           console.error("VisualTeX OCR model progress listener failed", listenerError);
-        }
-      });
-    return () => {
-      cancelled = true;
-      unlisten?.();
-    };
-  }, [open, refreshRuntime]);
-
-  useEffect(() => {
-    if (
-      !open ||
-      (!hasTauriWebviewRuntime() && !isOfficeCompanionEnvironment())
-    ) {
-      return;
-    }
-    let unlisten: (() => void) | undefined;
-    let cancelled = false;
-    void listenOcrInstallProgress((progress) => {
-      if (cancelled) return;
-      const active = isOcrInstallActive(progress.state);
-      setInstallProgress(progress);
-      installingRef.current = active;
-      setInstalling(active);
-      setInstallStatus((current) => ({
-        schemaVersion: current?.schemaVersion ?? 1,
-        state: progress.state,
-        currentStep: progress.stage,
-        completedSteps: current?.completedSteps ?? [],
-        percent: progress.percent,
-        message: progress.message,
-        detail: progress.detail,
-        error: progress.error,
-        logPath: progress.logPath ?? current?.logPath ?? "",
-        updatedAtMs: Date.now(),
-      }));
-      if (progress.state === "complete") {
-        setError("");
-        void refreshRuntime(false);
-      }
-    })
-      .then((dispose) => {
-        if (cancelled) dispose();
-        else unlisten = dispose;
-      })
-      .catch((listenerError) => {
-        if (!cancelled) {
-          console.error("VisualTeX OCR install progress listener failed", listenerError);
         }
       });
     return () => {
@@ -877,201 +605,30 @@ export function OcrDialog({
     else setError(isEn ? "Drop an image file here." : "请拖入图片文件。");
   };
 
-  const handleInstall = async () => {
-    if (!beginOcrInstallGuard(installingRef)) return;
-    setInstalling(true);
-    setError("");
-    const startingProgress: OcrInstallProgress = {
-      stage: installFailed ? installStatus?.currentStep ?? "resume" : "start",
-      state: "installing",
-      percent: installFailed ? installStatus?.percent ?? 1 : 1,
-      message: installFailed
-        ? isEn
-          ? "Resuming from the failed OCR installation step"
-          : "正在从失败步骤继续安装 OCR"
-        : isEn
-          ? "Starting OCR installation"
-          : "正在启动 OCR 安装",
-      detail: null,
-      error: null,
-      logPath: installStatus?.logPath ?? null,
-    };
-    setInstallProgress(startingProgress);
-
-    try {
-      const nextRuntime = await installOcrRuntime();
-      applyRuntimeStatus(nextRuntime);
-      setError("");
-      void warmupOcrModel(resolveAvailableOcrModel(nextRuntime, model)).catch(() => undefined);
-      await refreshInstallStatus();
-      onNotify(isEn ? "OCR runtime installed" : "OCR 运行环境安装完成");
-    } catch (installError) {
-      const message = readError(installError);
-      setError(message);
-      await refreshInstallStatus();
-    } finally {
-      endOcrInstallGuard(installingRef);
-      setInstalling(false);
-    }
-  };
-
-  const handleCancelInstall = async () => {
-    if (!installing) return;
-    try {
-      await cancelOcrInstall();
-      onNotify(isEn ? "OCR installation cancellation requested" : "已请求取消 OCR 安装");
-      await refreshInstallStatus();
-    } catch (cancelError) {
-      setError(readError(cancelError));
-    }
-  };
-
-  const handleOpenInstallLogs = async () => {
-    try {
-      await openOcrInstallLogs();
-    } catch (logError) {
-      setError(readError(logError));
-    }
-  };
-
-  const handleChangeStorage = async () => {
-    if (
-      !isTauriEnvironment() ||
-      changingStorage ||
-      installing ||
-      modelBusy ||
-      modelDownloadActive ||
-      recognizing
-    ) {
-      return;
-    }
-    let reinstallGuardHeld = false;
-    try {
-      const selected = await openDialog({
-        multiple: false,
-        directory: true,
-        title: isEn
-          ? "Choose a parent folder for VisualTeX OCR storage"
-          : "选择 VisualTeX OCR 存储位置的上级文件夹",
-      });
-      if (typeof selected !== "string") return;
-      const hasExistingData =
-        Boolean(runtime?.installed) ||
-        installedModels.length > 0 ||
-        Boolean(runtime?.pythonPath) ||
-        (installStatus?.percent ?? 0) > 1;
+  const handleDownloadModel = async () => {
+    if (!desktop || modelBusy || modelDownloadActive) return;
+    if (downloadSizeBytes > 0) {
       const confirmed = window.confirm(
         isEn
-          ? hasExistingData
-            ? `Move OCR data to:\n${selected}\n\nThe current runtime, models, downloads, caches and logs will be deleted; the runtime will be reinstalled there and models must be downloaded or imported again.`
-            : `Store OCR data in:\n${selected}`
-          : hasExistingData
-            ? `将 OCR 数据迁移到：\n${selected}\n\n当前运行环境、模型、下载、缓存和日志将被删除，并在新位置重新安装运行环境；模型需重新下载或导入。`
-            : `将 OCR 数据存储在：\n${selected}`,
+          ? `Download the OCR model (${readableBytes(downloadSizeBytes)})?`
+          : `下载 OCR 模型（${readableBytes(downloadSizeBytes)}）？`,
       );
       if (!confirmed) return;
-
-      setChangingStorage(true);
-      setError("");
-      let nextRuntime = await configureOcrStorageLocation(selected);
-      applyRuntimeStatus(nextRuntime);
-
-      if (hasExistingData) {
-        if (!beginOcrInstallGuard(installingRef)) {
-          throw new Error(
-            isEn ? "OCR installation is already running" : "OCR 环境正在安装中",
-          );
-        }
-        reinstallGuardHeld = true;
-        setInstalling(true);
-        setInstallProgress({
-          stage: "start",
-          state: "installing",
-          percent: 1,
-          message: isEn
-            ? "Reinstalling OCR at the new storage location"
-            : "正在新的存储位置重新安装 OCR 环境",
-          detail: isEn
-            ? "The previous environment was reset. Models are installed separately."
-            : "环境已重置，需重新安装模型。",
-          error: null,
-          logPath: null,
-        });
-        nextRuntime = await installOcrRuntime();
-        applyRuntimeStatus(nextRuntime);
-      }
-
-      const fallback = resolveAvailableOcrModel(nextRuntime, model);
-      if (fallback !== model) onModelChange(fallback);
-      await Promise.all([refreshInstallStatus(), refreshModelCatalog()]);
-      onNotify(
-        isEn
-          ? hasExistingData
-            ? "OCR storage changed and the runtime was reinstalled"
-            : "OCR storage location updated"
-          : hasExistingData
-            ? "OCR 存储位置已更改，运行环境已重新安装"
-            : "OCR 存储位置已更新",
-      );
-    } catch (storageError) {
-      setError(readError(storageError));
-      await refreshRuntime(true);
-      await refreshInstallStatus();
-    } finally {
-      if (reinstallGuardHeld) endOcrInstallGuard(installingRef);
-      setInstalling(false);
-      setChangingStorage(false);
     }
-  };
-
-  const handleOpenStorage = async () => {
-    try {
-      await openOcrStorageLocation();
-    } catch (storageError) {
-      setError(readError(storageError));
-    }
-  };
-
-  const handleImportModel = async () => {
-    if (!isTauriEnvironment() || modelBusy || modelDownloadActive) return;
-    try {
-      const selected = await openDialog({
-        multiple: false,
-        directory: false,
-        filters: [
-          {
-            name: "VisualTeX OCR model",
-            extensions: ["vtxocrmodel"],
-          },
-        ],
-      });
-      if (typeof selected === "string") await importModelPackage(selected);
-    } catch (importError) {
-      setError(readError(importError));
-    }
-  };
-
-  const handleDownloadModel = async () => {
-    if (!selectedCatalogEntry || modelBusy || modelDownloadActive) return;
-    const confirmed = window.confirm(
-      isEn
-        ? `Download ${selectedModel.labelEn} (${readableBytes(selectedCatalogEntry.size)})?`
-        : `下载${selectedModel.labelZh}（${readableBytes(selectedCatalogEntry.size)}）？`,
-    );
-    if (!confirmed) return;
     modelCancelRequestedRef.current = false;
     setModelBusy(true);
     setError("");
     try {
-      const nextRuntime = await downloadOcrModel(model);
-      applyRuntimeStatus(nextRuntime);
-      onNotify(isEn ? "OCR model downloaded and verified" : "OCR 模型已下载、校验并安装");
+      applyRuntimeStatus(await downloadOcrModel());
+      void warmupOcrModel().catch(() => undefined);
+      onNotify(isEn ? "OCR model installed" : "OCR 模型已安装");
     } catch (downloadError) {
       const message = readError(downloadError);
-      if (message.toLowerCase().includes("cancel")) setError("");
+      if (modelCancelRequestedRef.current || /cancel/i.test(message)) setError("");
       else setError(message);
     } finally {
       setModelBusy(false);
+      void refreshModelDownload();
     }
   };
 
@@ -1084,9 +641,7 @@ export function OcrDialog({
             state: "cancelled",
             speedBytesPerSecond: 0,
             etaSeconds: null,
-            message: isEn
-              ? "Download cancelled"
-              : "下载已取消",
+            message: isEn ? "Download cancelled" : "下载已取消",
             error: null,
           }
         : current,
@@ -1099,26 +654,56 @@ export function OcrDialog({
     }
   };
 
+  const handleInstallModelFromFile = async () => {
+    if (!desktop || modelBusy || modelDownloadActive) return;
+    try {
+      const selected = await openDialog({
+        multiple: false,
+        directory: false,
+        filters: [{ name: "VisualTeX OCR model", extensions: ["zip"] }],
+      });
+      if (typeof selected !== "string") return;
+      setModelBusy(true);
+      setError("");
+      applyRuntimeStatus(await installOcrModelFromFile(selected));
+      void warmupOcrModel().catch(() => undefined);
+      onNotify(isEn ? "OCR model installed" : "OCR 模型已安装");
+    } catch (installError) {
+      setError(readError(installError));
+    } finally {
+      setModelBusy(false);
+    }
+  };
+
   const handleRemoveModel = async () => {
-    if (!selectedModelRemovable || modelBusy || modelDownloadActive) return;
-    const confirmed = window.confirm(
-      isEn
-        ? `Remove ${selectedModel.labelEn}?`
-        : `删除${selectedModel.labelZh}？`,
-    );
-    if (!confirmed) return;
+    if (!desktop || modelBusy || modelDownloadActive || recognizing) return;
+    if (!window.confirm(isEn ? "Remove the OCR model?" : "删除 OCR 模型？")) return;
     setModelBusy(true);
     setError("");
     try {
-      const nextRuntime = await removeOptionalOcrModel(model);
-      applyRuntimeStatus(nextRuntime);
-      const fallback = resolveAvailableOcrModel(nextRuntime, DEFAULT_OCR_MODEL);
-      onModelChange(fallback);
-      onNotify(isEn ? "Optional OCR model removed" : "可选 OCR 模型已删除");
+      applyRuntimeStatus(await removeOcrModel());
+      setResult(null);
+      setLatex("");
+      onNotify(isEn ? "OCR model removed" : "OCR 模型已删除");
     } catch (removeError) {
       setError(readError(removeError));
     } finally {
       setModelBusy(false);
+    }
+  };
+
+  const handleGpuChange = async (useGpu: boolean) => {
+    if (!desktop || deviceBusy || recognizing) return;
+    setDeviceBusy(true);
+    setError("");
+    try {
+      const nextRuntime = await setOcrDevice(useGpu);
+      applyRuntimeStatus(nextRuntime);
+      if (nextRuntime.modelInstalled) void warmupOcrModel().catch(() => undefined);
+    } catch (deviceError) {
+      setError(readError(deviceError));
+    } finally {
+      setDeviceBusy(false);
     }
   };
 
@@ -1132,27 +717,11 @@ export function OcrDialog({
       return;
     }
     if (providerDirty) {
-      setError(
-        isEn
-          ? "Save the provider configuration first."
-          : "请先保存提供器配置。",
-      );
+      setError(isEn ? "Save the provider configuration first." : "请先保存提供器配置。");
       return;
     }
-    if (usingLocalProvider && !runtime?.installed) {
-      setError(isEn ? "Install the OCR runtime first." : "请先安装 OCR 运行环境。");
-      return;
-    }
-    if (usingLocalProvider && !selectedModelInstalled) {
-      setError(
-        isEn
-          ? OCR_BACKEND.modelDownloads
-            ? "Import or download the selected model first."
-            : "Import the selected model package first."
-          : OCR_BACKEND.modelDownloads
-            ? "请先导入或下载所选模型。"
-            : "请先导入所选模型包。",
-      );
+    if (usingLocalProvider && !modelReady) {
+      setError(isEn ? "Download or install the OCR model first." : "请先下载或安装 OCR 模型。");
       return;
     }
 
@@ -1163,28 +732,31 @@ export function OcrDialog({
       event: "progress",
       id: "pending",
       stage: "preprocess",
-      model,
+      model: LOCAL_OCR_MODEL.id,
       message: usingLocalProvider
         ? isEn
-          ? "Preparing the formula image"
-          : "正在准备公式图片"
+          ? "Preparing the image"
+          : "正在准备图片"
         : isEn
           ? `Preparing request for ${activeProviderLabel}`
           : `正在准备发送到${activeProviderLabel}`,
     });
     setResult(null);
     setLatex("");
+    setMarkdownResult(false);
     setError("");
 
     let unlisten: (() => void) | undefined;
     try {
       unlisten = await listenOcrRecognitionProgress((progress) => {
-        if (progress.model === model) setRecognitionProgress(progress);
+        setRecognitionProgress(progress);
       });
-      const request = await fileToOcrRequest(file, model);
+      const request = await fileToOcrRequest(file);
       const nextResult = await recognizeFormulaImage(request);
+      const markdown = onInsertMarkdown ? ocrResultMarkdown(nextResult) : null;
       setResult(nextResult);
-      setLatex(normalizeOcrFormulaLines(nextResult.formulas).join("\n"));
+      setMarkdownResult(markdown !== null);
+      setLatex(markdown ?? normalizeOcrFormulaLines(nextResult.formulas).join("\n"));
     } catch (recognitionError) {
       const message = readError(recognitionError);
       if (cancellingRef.current || message.includes("OCR_CANCELLED")) {
@@ -1209,7 +781,7 @@ export function OcrDialog({
       event: "progress",
       id: current?.id ?? "pending",
       stage: "cancelling",
-      model,
+      model: current?.model ?? LOCAL_OCR_MODEL.id,
       message: isEn ? "Stopping the OCR request…" : "正在停止 OCR 请求…",
     }));
     try {
@@ -1267,8 +839,18 @@ export function OcrDialog({
     };
   }, [open]);
 
+
+  // the text as it goes out: Markdown as edited, formula rows normalised
+  const resultValue = () => (markdownResult ? latex.trim() : normalizeResultLatex(latex));
+
+  /** The result's rows with their kind while the shown formula rows are as recognised (edited rows go in as text). */
+  const untouchedResultLines = (value: string) =>
+    result && value === normalizeResultLatex(normalizeOcrFormulaLines(result.formulas).join("\n"))
+      ? ocrResultLines(result)
+      : null;
+
   const handleCopy = async () => {
-    const value = normalizeResultLatex(latex);
+    const value = resultValue();
     if (!value) return;
     try {
       await navigator.clipboard.writeText(value);
@@ -1279,60 +861,38 @@ export function OcrDialog({
     }
   };
 
+  /** Document mode: the Markdown; where only a formula fits (an open formula), the result's formula rows. */
+  const insertMarkdownResult = (value: string) => {
+    if (onInsertMarkdown?.(value)) return true;
+    const rows = normalizeOcrFormulaLines(result?.formulas ?? []).join("\n");
+    if (!rows) return false;
+    onInsert(rows);
+    return true;
+  };
+
   const handleInsert = () => {
-    const value = normalizeResultLatex(latex);
+    const value = resultValue();
     if (!value) return;
-    onInsert(value);
-    onNotify(isEn ? "OCR formula inserted at the cursor" : "OCR 公式已插入当前光标");
+    if (markdownResult) {
+      if (!insertMarkdownResult(value)) return;
+      onNotify(isEn ? "OCR result inserted" : "OCR 结果已插入");
+    } else {
+      const rows = untouchedResultLines(value);
+      if (rows && onInsertRows) onInsertRows(rows);
+      else onInsert(value);
+      onNotify(isEn ? "OCR formula inserted at the cursor" : "OCR 公式已插入当前光标");
+    }
     onClose();
   };
 
   const handleAppend = () => {
-    const value = normalizeResultLatex(latex);
+    const value = resultValue();
     if (!value) return;
-    onAppend(value);
+    const rows = markdownResult ? null : untouchedResultLines(value);
+    if (rows && onAppendRows) onAppendRows(rows);
+    else onAppend(value);
     onNotify(isEn ? "OCR formula appended as a new line" : "OCR 公式已追加为新公式行");
     onClose();
-  };
-
-  const handleRestartWorker = async () => {
-    try {
-      await restartOcrWorker();
-      if (selectedModelInstalled) {
-        void warmupOcrModel(model).catch((warmupError) => {
-          setError(readError(warmupError));
-        });
-      }
-      setResult(null);
-      setLatex("");
-      setError("");
-      onNotify(isEn ? "OCR worker restarted" : "OCR 识别进程已重启");
-    } catch (restartError) {
-      setError(readError(restartError));
-    }
-  };
-
-  const handleResetRuntime = async () => {
-    const confirmed = window.confirm(
-      isEn
-        ? "Remove the OCR runtime?"
-        : "删除 OCR 运行环境？",
-    );
-    if (!confirmed) return;
-
-    setCheckingRuntime(true);
-    setError("");
-    try {
-      const nextRuntime = await resetOcrRuntime();
-      applyRuntimeStatus(nextRuntime);
-      await refreshInstallStatus();
-      setResult(null);
-      setLatex("");
-    } catch (resetError) {
-      setError(readError(resetError));
-    } finally {
-      setCheckingRuntime(false);
-    }
   };
 
   if (!open) return null;
@@ -1467,7 +1027,7 @@ export function OcrDialog({
                     }))
                   }
                 >
-                  <option value="local">{isEn ? "Local PP-FormulaNet" : "本地 PP-FormulaNet"}</option>
+                  <option value="local">{localLabel}</option>
                   <option value="openai-compatible">{isEn ? "OpenAI-compatible API" : "OpenAI 兼容 API"}</option>
                   <option value="ollama">Ollama</option>
                   <option value="mathpix">Mathpix</option>
@@ -1880,426 +1440,165 @@ export function OcrDialog({
             </section>
 
             {usingLocalProvider && (
-              <>
-            <label className="ocr-model-field">
-              <span>{isEn ? "Recognition model" : "识别模型"}</span>
-              <select
-                value={model}
-                disabled={recognizing || cancelling || modelBusy || modelDownloadActive}
-                onChange={(event) =>
-                  onModelChange(event.target.value as OcrModelName)
-                }
-              >
-                {OCR_MODELS.map((item) => {
-                  const available = installedModels.includes(item.id);
-                  return (
-                    <option value={item.id} key={item.id}>
-                      {isEn ? item.labelEn : item.labelZh}
-                      {available
-                        ? isEn
-                          ? " · installed"
-                          : " · 已安装"
-                        : isEn
-                          ? " · not installed"
-                          : " · 未安装"}
-                    </option>
-                  );
-                })}
-              </select>
-              <small>{isEn ? selectedModel.hintEn : selectedModel.hintZh}</small>
-            </label>
-
-            <div
-              ref={modelDropZoneRef}
-              className={
-                "ocr-model-warning ocr-model-drop-zone" +
-                (modelPackageDragging ? " is-dragging" : "")
-              }
-              role="status"
-            >
-              {selectedModelInstalled ? <CheckCircle2 size={15} /> : <AlertCircle size={15} />}
-              <div>
-                <strong>
-                  {selectedModelInstalled
-                    ? isEn
-                      ? `${selectedModel.labelEn} is installed`
-                      : `${selectedModel.labelZh}已安装`
-                    : damagedModels.includes(model)
+              <div className={"ocr-model-warning ocr-model-drop-zone" + (modelReady ? " is-ready" : "")} role="status">
+                {modelReady ? <CheckCircle2 size={15} /> : <AlertCircle size={15} />}
+                <div>
+                  <strong>
+                    {localLabel}
+                    {" · "}
+                    {modelReady
                       ? isEn
-                        ? `${selectedModel.labelEn} was damaged and has been quarantined`
-                        : `${selectedModel.labelZh}已损坏并被隔离`
-                      : isEn
-                        ? `${selectedModel.labelEn} is not installed`
-                        : `${selectedModel.labelZh}尚未安装`}
-                </strong>
-                <span>
-                  {selectedModelInstalled
-                    ? isEn
-                      ? ""
-                      : ""
-                    : isEn
-                      ? OCR_BACKEND.modelDownloads
-                        ? "Import or download a model."
-                        : "Import a model package."
-                      : OCR_BACKEND.modelDownloads
-                        ? "请导入或下载模型。"
-                        : "请导入模型包。"}
-                </span>
-                <small className="ocr-model-drop-hint">
-                  {modelPackageDragging
-                    ? isEn
-                      ? "Release to import"
-                      : "松开以导入"
-                    : isEn
-                      ? ""
-                      : ""}
-                </small>
-                {modelDownload?.model === model && (
-                  <>
-                    <div className="ocr-progress-label">
-                      <span>{modelDownload.message}</span>
-                      <strong>{modelDownload.percent}%</strong>
-                    </div>
-                    <div className="ocr-progress-track">
-                      <span style={{ width: modelDownload.percent + "%" }} />
-                    </div>
-                    <small>
-                      {readableBytes(modelDownload.downloadedBytes)} / {readableBytes(modelDownload.totalBytes)}
-                      {modelDownload.speedBytesPerSecond > 0
-                        ? ` · ${readableBytes(modelDownload.speedBytesPerSecond)}/s`
-                        : ""}
-                      {modelDownload.etaSeconds !== null
-                        ? ` · ${isEn ? "ETA" : "剩余"} ${readableEta(modelDownload.etaSeconds)}`
-                        : ""}
-                    </small>
-                    {modelDownload.error && <pre className="ocr-install-error">{modelDownload.error}</pre>}
-                  </>
-                )}
-                <div className="ocr-install-actions">
-                  {!selectedModelInstalled && (
-                    <button
-                      type="button"
-                      onClick={() => void handleImportModel()}
-                      disabled={!isTauriEnvironment() || modelBusy || modelDownloadActive}
-                    >
-                      <Upload size={14} />
-                      {isEn ? "Import package" : "导入模型包"}
-                    </button>
-                  )}
-                  {!selectedModelInstalled && selectedCatalogEntry && !modelDownloadActive && (
-                    <button
-                      type="button"
-                      className="primary-button"
-                      onClick={() => void handleDownloadModel()}
-                      disabled={!runtime?.installed || modelBusy}
-                    >
-                      <Download size={14} />
-                      {modelDownload?.state === "failed" || modelDownload?.state === "cancelled"
+                        ? "installed"
+                        : "已安装"
+                      : modelProblems.length > 0
                         ? isEn
-                          ? "Retry / resume"
-                          : "重试 / 续传"
+                          ? "damaged"
+                          : "已损坏"
                         : isEn
-                          ? `Download ${readableBytes(selectedCatalogEntry.size)}`
-                          : `下载 ${readableBytes(selectedCatalogEntry.size)}`}
-                    </button>
+                          ? "not installed"
+                          : "未安装"}
+                  </strong>
+                  {runtime?.modelVersion && (
+                    <span>{(isEn ? "Version " : "版本 ") + runtime.modelVersion}</span>
                   )}
-                  {modelDownloadActive && modelDownload?.model === model && (
-                    <button type="button" onClick={() => void handleCancelModelDownload()}>
-                      <X size={14} />
-                      {isEn ? "Cancel download" : "取消下载"}
-                    </button>
+                  {modelProblems.length > 0 && (
+                    <pre className="ocr-install-error">{modelProblems.join("\n")}</pre>
                   )}
-                  {selectedModelRemovable && (
-                    <button
-                      type="button"
-                      className="is-danger"
-                      onClick={() => void handleRemoveModel()}
-                      disabled={modelBusy || modelDownloadActive || recognizing}
-                    >
-                      <Trash2 size={14} />
-                      {isEn ? "Remove model" : "删除模型"}
-                    </button>
+                  {modelDownload && (modelDownloadActive || modelDownloadStopped) && (
+                    <>
+                      <div className="ocr-progress-label">
+                        <span>{modelDownload.message}</span>
+                        <strong>{Math.round(modelDownload.percent)}%</strong>
+                      </div>
+                      <div className="ocr-progress-track">
+                        <span style={{ width: modelDownload.percent + "%" }} />
+                      </div>
+                      <small>
+                        {readableBytes(modelDownload.downloadedBytes)} / {readableBytes(modelDownload.totalBytes)}
+                        {modelDownload.speedBytesPerSecond > 0
+                          ? ` · ${readableBytes(modelDownload.speedBytesPerSecond)}/s`
+                          : ""}
+                        {modelDownload.etaSeconds !== null
+                          ? ` · ${isEn ? "ETA" : "剩余"} ${readableEta(modelDownload.etaSeconds)}`
+                          : ""}
+                      </small>
+                      {modelDownload.error && <pre className="ocr-install-error">{modelDownload.error}</pre>}
+                    </>
+                  )}
+                  {desktop && (
+                    <div className="ocr-install-actions">
+                      {!modelReady && !modelDownloadActive && (
+                        <button
+                          type="button"
+                          className="primary-button"
+                          onClick={() => void handleDownloadModel()}
+                          disabled={modelBusy || checkingRuntime}
+                        >
+                          <Download size={14} />
+                          {(modelDownloadStopped
+                            ? isEn
+                              ? "Resume download"
+                              : "继续下载"
+                            : isEn
+                              ? "Download model"
+                              : "下载模型") +
+                            (downloadSizeBytes > 0
+                              ? isEn
+                                ? ` (${readableBytes(downloadSizeBytes)})`
+                                : `（${readableBytes(downloadSizeBytes)}）`
+                              : "")}
+                        </button>
+                      )}
+                      {modelDownloadActive && (
+                        <button type="button" onClick={() => void handleCancelModelDownload()}>
+                          <X size={14} />
+                          {isEn ? "Cancel download" : "取消下载"}
+                        </button>
+                      )}
+                      {!modelReady && (
+                        <button
+                          type="button"
+                          onClick={() => void handleInstallModelFromFile()}
+                          disabled={modelBusy || modelDownloadActive}
+                        >
+                          <Upload size={14} />
+                          {isEn ? "Install from file…" : "从文件安装…"}
+                        </button>
+                      )}
+                      {(modelInstalled || modelProblems.length > 0) && (
+                        <button
+                          type="button"
+                          className="is-danger"
+                          onClick={() => void handleRemoveModel()}
+                          disabled={modelBusy || modelDownloadActive || recognizing}
+                        >
+                          <Trash2 size={14} />
+                          {isEn ? "Remove model" : "删除模型"}
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
-                {OCR_BACKEND.modelDownloads &&
-                  !selectedCatalogEntry &&
-                  !selectedModelInstalled &&
-                  isTauriEnvironment() && (
-                  <small>
-                    {isEn
-                      ? "No download available for this model. Import it manually."
-                      : "此模型无法联网下载，请手动导入。"}
-                  </small>
-                )}
               </div>
-            </div>
-
-              </>
             )}
-
-
           </div>
 
           <div className="ocr-output-column">
             {usingLocalProvider ? (
-            <section className="ocr-runtime-card">
-              <div className="ocr-runtime-summary">
-                <span className={"ocr-runtime-icon " + (runtime?.installed && !checkingRuntime && !changingStorage ? "is-ready" : "")}>
-                  {checkingRuntime || changingStorage ? (
-                    <LoaderCircle size={17} className="is-spinning" />
-                  ) : runtime?.installed ? (
-                    <CheckCircle2 size={17} />
-                  ) : (
-                    <Cpu size={17} />
-                  )}
-                </span>
-                <div>
-                  <strong>
-                    {changingStorage
-                      ? isEn
-                        ? "Resetting and changing OCR storage"
-                        : "正在重置并更改 OCR 存储位置"
-                      : checkingRuntime
-                        ? isEn
-                          ? "Checking the actual OCR environment"
-                          : "正在核对实际 OCR 环境"
-                        : runtime?.installed
-                          ? isEn
-                            ? "Local OCR runtime ready"
-                            : "本地 OCR 环境已就绪"
-                          : installing
-                        ? isEn
-                          ? "OCR runtime is being installed"
-                          : "正在安装 OCR 运行环境"
-                        : installStatus?.state === "verificationFailed"
-                          ? isEn
-                            ? "OCR runtime verification failed"
-                            : "OCR 运行时验证失败"
-                          : installFailed
-                            ? isEn
-                              ? "OCR installation failed"
-                              : "OCR 安装失败"
-                            : isEn
-                              ? "OCR runtime is not installed"
-                              : "尚未安装 OCR 运行环境"}
-                  </strong>
-                  <span>
-                    {changingStorage
-                      ? isEn
-                        ? ""
-                        : ""
-                      : installing || installFailed
-                        ? installStatus?.message ?? installProgress?.message
-                        : runtime?.message ?? (isEn ? "Checking runtime…" : "正在检查运行环境…")}
+              <section className="ocr-runtime-card">
+                <div className="ocr-runtime-summary">
+                  <span className={"ocr-runtime-icon" + (modelReady && !checkingRuntime ? " is-ready" : "")}>
+                    {checkingRuntime ? (
+                      <LoaderCircle size={17} className="is-spinning" />
+                    ) : modelReady ? (
+                      <CheckCircle2 size={17} />
+                    ) : (
+                      <Cpu size={17} />
+                    )}
                   </span>
-                </div>
-              </div>
-
-              {runtime && OCR_BACKEND.storageLocation && (
-                <div
-                  className={
-                    "ocr-storage-location" +
-                    (storageLowForInitialInstall ? " is-low-space" : "")
-                  }
-                >
-                  <div className="ocr-storage-location-main">
-                    <HardDrive size={16} />
-                    <div>
-                      <span>{isEn ? "Independent OCR storage" : "独立 OCR 存储位置"}</span>
-                      <code title={runtime.runtimePath || undefined}>
-                        {runtime.runtimePath || (isEn ? "Unavailable" : "不可用")}
-                      </code>
-                    </div>
-                  </div>
-                  <div className="ocr-storage-location-meta">
-                    <span>
-                      {storageAvailableBytes === null
+                  <div>
+                    <strong>
+                      {checkingRuntime
                         ? isEn
-                          ? "Free space unavailable"
-                          : "无法读取可用空间"
-                        : isEn
-                          ? `${readableBytes(storageAvailableBytes)} free`
-                          : `可用 ${readableBytes(storageAvailableBytes)}`}
-                    </span>
-                    <span>
-                      {runtime.storageSource === "legacy" || runtime.storageSource === "discovered"
-                        ? isEn
-                          ? "Existing environment adopted"
-                          : "已接管原有环境"
-                        : runtime.storagePersistentAcrossUninstall
+                          ? "Checking local OCR"
+                          : "正在检查本地 OCR"
+                        : modelReady
                           ? isEn
-                            ? "Preserved after uninstall"
-                            : "卸载后保留并自动复用"
+                            ? "Local OCR ready"
+                            : "本地 OCR 已就绪"
                           : isEn
-                            ? "Application data location"
-                            : "应用数据位置"}
-                    </span>
+                            ? "OCR model not installed"
+                            : "OCR 模型未安装"}
+                    </strong>
+                    <span>{runtime?.message ?? ""}</span>
                   </div>
-                  {storageLowForInitialInstall && (
-                    <small className="ocr-storage-space-warning">
-                      {isEn
-                        ? "Less than 2 GB free."
-                        : "可用空间不足 2 GB。"}
-                    </small>
-                  )}
-                  {isTauriEnvironment() && (
-                    <div className="ocr-storage-location-actions">
-                      <button
-                        type="button"
-                        onClick={() => void handleChangeStorage()}
-                        disabled={
-                          changingStorage ||
-                          installing ||
-                          modelBusy ||
-                          modelDownloadActive ||
-                          recognizing
-                        }
-                      >
-                        {changingStorage ? (
-                          <LoaderCircle size={13} className="is-spinning" />
-                        ) : (
-                          <FolderOpen size={13} />
-                        )}
-                        {changingStorage
-                          ? isEn
-                            ? "Resetting and switching…"
-                            : "正在重置并切换…"
-                          : isEn
-                            ? "Change location"
-                            : "更改位置"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleOpenStorage()}
-                        disabled={changingStorage || !runtime.runtimePath}
-                      >
-                        <FolderOpen size={13} />
-                        {isEn ? "Open folder" : "打开文件夹"}
-                      </button>
-                    </div>
-                  )}
                 </div>
-              )}
-
-              {runtime?.installed ? (
-                <div className="ocr-runtime-details">
-                  <span>Python {runtime.pythonVersion}</span>
-                  <span>Paddle {runtime.paddleVersion}</span>
-                  <span>PaddleOCR {runtime.paddleocrVersion}</span>
-                  <span>
-                    {isEn ? "Models" : "模型"}: {installedModels.length > 0 ? installedModels.join(", ") : isEn ? "none" : "未安装"}
-                  </span>
-                  <button type="button" onClick={handleRestartWorker} disabled={!selectedModelInstalled}>
-                    <RefreshCw size={13} />
-                    {isEn ? "Restart" : "重启进程"}
-                  </button>
-                  <button type="button" className="is-danger" onClick={handleResetRuntime}>
-                    <Trash2 size={13} />
-                    {isEn ? "Reset" : "重置环境"}
-                  </button>
-                </div>
-              ) : (
-                <div className="ocr-install-panel">
-                  {installing && installProgress ? (
-                    <>
-                      <div className="ocr-progress-label">
-                        <span>{installProgress.message}</span>
-                        <strong>{installProgress.percent}%</strong>
-                      </div>
-                      <div className="ocr-progress-track">
-                        <span style={{ width: installProgress.percent + "%" }} />
-                      </div>
-                      {installProgress.detail && <small>{installProgress.detail}</small>}
-                      {OCR_BACKEND.installRecovery && (
-                        <div className="ocr-install-actions">
-                          <button type="button" onClick={() => void handleCancelInstall()}>
-                            <X size={14} />
-                            {isEn ? "Cancel installation" : "取消安装"}
-                          </button>
-                          <button type="button" onClick={() => void handleOpenInstallLogs()}>
-                            <ScanLine size={14} />
-                            {isEn ? "View log" : "查看日志"}
-                          </button>
-                        </div>
-                      )}
-                    </>
-                  ) : installFailed ? (
-                    <>
-                      <div className="ocr-progress-label is-failed">
-                        <span>{installStatus?.message ?? (isEn ? "Installation failed" : "安装失败")}</span>
-                        <strong>{installStatus?.percent ?? installProgress?.percent ?? 0}%</strong>
-                      </div>
-                      <div className="ocr-progress-track is-failed">
-                        <span
-                          style={{
-                            width:
-                              (installStatus?.percent ?? installProgress?.percent ?? 0) + "%",
-                          }}
+                {runtime && (
+                  <div className="ocr-runtime-details">
+                    <span>
+                      {runtime.device === "gpu"
+                        ? `GPU${runtime.gpuName ? ` · ${runtime.gpuName}` : ""}`
+                        : "CPU"}
+                    </span>
+                    {desktop && runtime.gpuAvailable && (
+                      <label className="ocr-gpu-switch">
+                        <input
+                          type="checkbox"
+                          checked={runtime.gpuRequested}
+                          disabled={deviceBusy || recognizing || checkingRuntime}
+                          onChange={(event) => void handleGpuChange(event.target.checked)}
                         />
-                      </div>
-                      {(installStatus?.detail ?? installProgress?.detail) && (
-                        <small>{installStatus?.detail ?? installProgress?.detail}</small>
-                      )}
-                      {(installStatus?.error ?? installProgress?.error) && (
-                        <pre className="ocr-install-error">
-                          {installStatus?.error ?? installProgress?.error}
-                        </pre>
-                      )}
-                      <div className="ocr-install-actions">
-                        <button
-                          type="button"
-                          className="primary-button"
-                          onClick={() => void handleInstall()}
-                          disabled={changingStorage || storageLowForInitialInstall}
-                        >
-                          <RefreshCw size={14} />
-                          {isEn ? "Retry current step" : "重试当前步骤"}
-                        </button>
-                        <button type="button" onClick={() => void handleOpenInstallLogs()}>
-                          <ScanLine size={14} />
-                          {isEn ? "View log" : "查看日志"}
-                        </button>
-                        <button
-                          type="button"
-                          className="is-danger"
-                          onClick={() => void handleResetRuntime()}
-                        >
-                          <Trash2 size={14} />
-                          {isEn ? "Reset environment" : "重置环境"}
-                        </button>
-                      </div>
-                    </>
-                  ) : (
-                    <>
-                      <div className="ocr-install-actions">
-                        <button
-                          type="button"
-                          className="primary-button"
-                          onClick={() => void handleInstall()}
-                          disabled={
-                            (!isTauriEnvironment() &&
-                              !isOfficeCompanionEnvironment()) ||
-                            checkingRuntime ||
-                            installing ||
-                            changingStorage ||
-                            storageLowForInitialInstall
-                          }
-                        >
-                          <Download size={15} />
-                          {isEn ? "Install OCR runtime" : "安装 OCR 运行环境"}
-                        </button>
-                        {OCR_BACKEND.installRecovery && (
-                          <button type="button" onClick={() => void handleOpenInstallLogs()}>
-                            <ScanLine size={14} />
-                            {isEn ? "View log" : "查看日志"}
-                          </button>
-                        )}
-                      </div>
-                    </>
-                  )}
-                </div>
-              )}
-            </section>
+                        <span>{isEn ? "Use GPU acceleration" : "使用 GPU 加速"}</span>
+                      </label>
+                    )}
+                  </div>
+                )}
+                {runtime?.gpuRequested && runtime.device === "cpu" && runtime.gpuFallbackReason && (
+                  <pre className="ocr-install-error">
+                    {(isEn ? "GPU unavailable: " : "GPU 不可用：") + runtime.gpuFallbackReason}
+                  </pre>
+                )}
+              </section>
             ) : (
               <section className="ocr-runtime-card ocr-api-runtime-card">
                 <div className="ocr-runtime-summary">
@@ -2388,16 +1687,11 @@ export function OcrDialog({
             <section className="ocr-result-card">
               <div className="ocr-result-heading">
                 <div>
-                  <span className="eyebrow">LATEX RESULT</span>
+                  <span className="eyebrow">{markdownResult ? "MARKDOWN RESULT" : "LATEX RESULT"}</span>
                   <strong>{isEn ? "Recognition result" : "识别结果"}</strong>
                 </div>
                 {result && (
                   <span>
-                    {result.backgroundInverted
-                      ? isEn
-                        ? "Background inverted · "
-                        : "已反色 · "
-                      : ""}
                     {providerLabel(result.provider as OcrProviderId, isEn)} · {result.elapsedMs} ms
                     {result.processedWidth > 0 && result.processedHeight > 0
                       ? ` · ${result.processedWidth}×${result.processedHeight}`
@@ -2411,13 +1705,13 @@ export function OcrDialog({
                   <LoaderCircle size={24} className="is-spinning" />
                   <strong>
                     {recognitionProgress?.message ??
-                      (isEn ? "Recognizing formula…" : "正在识别公式…")}
+                      (isEn ? "Recognizing…" : "正在识别…")}
                   </strong>
                   <span>
                     {usingLocalProvider
                       ? isEn
-                        ? `${selectedModel.labelEn} · ${recognitionSeconds}s elapsed`
-                        : `${selectedModel.labelZh} · 已等待 ${recognitionSeconds} 秒`
+                        ? `${localLabel} · ${recognitionSeconds}s elapsed`
+                        : `${localLabel} · 已等待 ${recognitionSeconds} 秒`
                       : isEn
                         ? `${activeProviderLabel} · ${recognitionSeconds}s elapsed`
                         : `${activeProviderLabel} · 已等待 ${recognitionSeconds} 秒`}
@@ -2425,27 +1719,32 @@ export function OcrDialog({
                 </div>
               ) : latex ? (
                 <>
-                  <div className="ocr-formula-preview">
-                    <MathPreview latex={latex.split("\n")[0]} />
-                  </div>
+                  {!markdownResult && (
+                    <div className="ocr-formula-preview">
+                      <MathPreview latex={latex.split("\n")[0]} />
+                    </div>
+                  )}
                   <label className="ocr-latex-editor">
-                    <span>{isEn ? "Editable LaTeX" : "可编辑 LaTeX"}</span>
+                    <span>
+                      {markdownResult
+                        ? isEn
+                          ? "Editable Markdown"
+                          : "可编辑 Markdown"
+                        : isEn
+                          ? "Editable LaTeX"
+                          : "可编辑 LaTeX"}
+                    </span>
                     <textarea value={latex} onChange={(event) => setLatex(event.target.value)} spellCheck={false} />
                   </label>
                 </>
               ) : (
                 <div className="ocr-empty-result">
                   <ScanLine size={24} />
-                  <span>
-                    {isEn
-                      ? ""
-                      : ""}
-                  </span>
                 </div>
               )}
             </section>
 
-            {shouldDisplayRuntimeError(error, installStatus?.state) && (
+            {error && (
               <div className="ocr-error-box" role="alert">
                 <AlertCircle size={16} />
                 <pre>{error}</pre>
@@ -2485,12 +1784,7 @@ export function OcrDialog({
                 !providerLoaded ||
                 providerDirty ||
                 savingProvider ||
-                (usingLocalProvider &&
-                  (!runtime?.installed ||
-                    !selectedModelInstalled ||
-                    installing ||
-                    modelBusy ||
-                    modelDownloadActive))
+                (usingLocalProvider && (!modelReady || modelBusy || modelDownloadActive))
               }
             >
               <ScanLine size={15} />
@@ -2500,12 +1794,24 @@ export function OcrDialog({
           <div className="ocr-result-actions">
             <button type="button" className="secondary-button" onClick={handleCopy} disabled={!latex.trim()}>
               {copied ? <Check size={15} /> : <Copy size={15} />}
-              {copied ? (isEn ? "Copied" : "已复制") : isEn ? "Copy LaTeX" : "复制 LaTeX"}
+              {copied
+                ? isEn
+                  ? "Copied"
+                  : "已复制"
+                : markdownResult
+                  ? isEn
+                    ? "Copy Markdown"
+                    : "复制 Markdown"
+                  : isEn
+                    ? "Copy LaTeX"
+                    : "复制 LaTeX"}
             </button>
-            <button type="button" className="secondary-button" onClick={handleAppend} disabled={!latex.trim()}>
-              <Plus size={15} />
-              {isEn ? "Append line" : "追加为新行"}
-            </button>
+            {!markdownResult && (
+              <button type="button" className="secondary-button" onClick={handleAppend} disabled={!latex.trim()}>
+                <Plus size={15} />
+                {isEn ? "Append line" : "追加为新行"}
+              </button>
+            )}
             <button type="button" className="primary-button" onClick={handleInsert} disabled={!latex.trim()}>
               <ScanLine size={15} />
               {isEn ? "Insert at cursor" : "插入当前光标"}

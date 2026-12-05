@@ -2,7 +2,9 @@
 //! Formula input method): Ctrl+Alt+M starts it as an inline row, Ctrl+Alt+Shift+M as a display
 //! row (by default). Windows hotkeys on a thread of their own, kept in app data
 //! (anywhere-hotkey.json, anywhere-display-hotkey.json) so they are registered before the page
-//! loads.
+//! loads. Either can be removed. Nothing is registered while VisualTeX's input method is not
+//! installed (the installer's choice): the keys stay with other programs, and inside VisualTeX
+//! the page handles the same keys itself (document/documentFormulaShortcut.ts).
 //!
 //! The shortcuts that act while a formula is open (output format, row form, OCR) are registered
 //! with Windows too, but only while one is: some applications keep modifier chords from the input
@@ -222,13 +224,13 @@ fn config_path(app: &AppHandle, slot: Slot) -> Option<std::path::PathBuf> {
 }
 
 /// The slot's saved chord: the default when none was saved (or it is unreadable), none when the
-/// user cleared it ("null"; not the inline one).
+/// user cleared it ("null").
 fn saved_chord(app: &AppHandle, slot: Slot) -> Option<Chord> {
     let Some(bytes) = config_path(app, slot).and_then(|path| std::fs::read(path).ok()) else {
         return Some(slot.default_chord());
     };
     match serde_json::from_slice::<Option<Chord>>(&bytes) {
-        Ok(None) if slot != Slot::Toggle => None,
+        Ok(None) => None,
         Ok(Some(chord)) if virtual_key(&chord.code).is_some() => Some(chord),
         _ => Some(slot.default_chord()),
     }
@@ -271,9 +273,14 @@ fn set_chord(slot: Slot, chord: Option<Chord>) -> Result<String, String> {
     }
 }
 
-/// Registers the saved shortcuts on their own thread, which then waits for them.
+/// Registers the saved shortcuts on their own thread, which then waits for them; none while the
+/// input method is not installed (the thread still runs for Settings).
 pub(super) fn register_saved(app: &AppHandle) -> Result<(), String> {
-    let chords = Slot::ALL.map(|slot| saved_chord(app, slot));
+    let installed = super::ime::is_installed();
+    let chords = Slot::ALL.map(|slot| if installed { saved_chord(app, slot) } else { None });
+    if !installed {
+        super::log("input method not installed: no system-wide shortcut");
+    }
     let app = app.clone();
     let (ready_sender, ready) = mpsc::channel();
     std::thread::Builder::new()
@@ -284,15 +291,9 @@ pub(super) fn register_saved(app: &AppHandle) -> Result<(), String> {
             }
             let mut toggle = Ok(String::new());
             for (slot, chord) in Slot::ALL.into_iter().zip(chords) {
+                // (a saved chord Windows refuses stays unregistered: never a key the user did not choose)
                 let Some(chord) = chord else { continue };
-                let fallback = slot.default_chord();
-                let mut result = set_chord(slot, Some(chord.clone()));
-                if let (Err(error), true) = (&result, chord != fallback) {
-                    // A saved chord Windows no longer accepts: the default instead.
-                    super::log(&format!("{error}; using {}", fallback.label()));
-                    result = set_chord(slot, Some(fallback));
-                }
-                match (slot, result) {
+                match (slot, set_chord(slot, Some(chord))) {
                     (Slot::Toggle, result) => toggle = result,
                     (_, Ok(label)) => super::log(&format!("display shortcut {label}")),
                     (_, Err(error)) => super::log(&error),
@@ -346,10 +347,9 @@ pub(super) fn register_saved(app: &AppHandle) -> Result<(), String> {
 }
 
 /// Settings > Shortcuts: registers the slot's `chord` (now, on the hotkey thread), or removes it
-/// (None, not the inline one), and keeps it.
+/// (None), and keeps it. Without the input method it is only kept.
 pub(super) fn configure(app: &AppHandle, slot: Slot, chord: Option<Chord>) -> Result<String, String> {
     match &chord {
-        None if slot == Slot::Toggle => return Err("The shortcut that opens formulas cannot be removed".to_string()),
         None => {}
         Some(chord) => {
             if virtual_key(&chord.code).is_none() {
@@ -360,23 +360,11 @@ pub(super) fn configure(app: &AppHandle, slot: Slot, chord: Option<Chord>) -> Re
             }
         }
     }
-    let (reply, answer) = mpsc::channel();
-    let thread = {
-        let mut state = state().lock().map_err(|_| "The formula shortcut is unavailable".to_string())?;
-        if state.current[slot.index()] == chord {
-            return Ok(chord.as_ref().map(Chord::label).unwrap_or_default());
-        }
-        state.request = Some((slot, chord.clone(), reply));
-        state.thread
+    let label = if super::ime::is_installed() {
+        register_now(slot, chord.clone())?
+    } else {
+        chord.as_ref().map(Chord::label).unwrap_or_default()
     };
-    if thread == 0 {
-        return Err("The formula shortcut is unavailable".to_string());
-    }
-    unsafe { PostThreadMessageW(thread, WM_RECONFIGURE, Default::default(), Default::default()) }
-        .map_err(|error| format!("The formula shortcut is unavailable: {error}"))?;
-    let label = answer
-        .recv_timeout(Duration::from_secs(2))
-        .map_err(|_| "The formula shortcut did not answer".to_string())??;
     if let Some(path) = config_path(app, slot) {
         if let Ok(bytes) = serde_json::to_vec(&chord) {
             let _ = std::fs::write(path, bytes);
@@ -384,6 +372,25 @@ pub(super) fn configure(app: &AppHandle, slot: Slot, chord: Option<Chord>) -> Re
     }
     super::log(&format!("shortcut {slot:?} set to {}", if label.is_empty() { "none" } else { &label }));
     Ok(label)
+}
+
+/// Has the hotkey thread register the slot's `chord` (None: remove it); its label.
+fn register_now(slot: Slot, chord: Option<Chord>) -> Result<String, String> {
+    let (reply, answer) = mpsc::channel();
+    let thread = {
+        let mut state = state().lock().map_err(|_| "The formula shortcut is unavailable".to_string())?;
+        if state.current[slot.index()] == chord {
+            return Ok(chord.as_ref().map(Chord::label).unwrap_or_default());
+        }
+        state.request = Some((slot, chord, reply));
+        state.thread
+    };
+    if thread == 0 {
+        return Err("The formula shortcut is unavailable".to_string());
+    }
+    unsafe { PostThreadMessageW(thread, WM_RECONFIGURE, Default::default(), Default::default()) }
+        .map_err(|error| format!("The formula shortcut is unavailable: {error}"))?;
+    answer.recv_timeout(Duration::from_secs(2)).map_err(|_| "The formula shortcut did not answer".to_string())?
 }
 
 /// On the hotkey thread: gives back the formula's shortcuts and, `on`, registers them again (as the

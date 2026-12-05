@@ -88,12 +88,18 @@ await withBrowserTest(async ({ baseUrl, send, evaluate }) => {
     "subscript", "ArrowRight from the base enters the lower script first");
 
   await reset(String.raw`\frac{}{b}`);
-  assert.ok(await field(`f.shadowRoot.querySelectorAll('.visualtex-empty-slot').length`) >= 1, "an empty slot draws its placeholder box");
+  assert.ok(await field(`f.shadowRoot.querySelectorAll('.ML__vtx-marker').length`) >= 1, "an empty slot draws its placeholder box (the layout engine's marker, painter.ts)");
   await reset(String.raw`\frac{abc}{d}`);
   await field(`(f.position = 2, true)`);
   await sleep(150);
-  assert.match(await field(`f.shadowRoot.querySelector('.ML__caret')?.style.getPropertyValue('--visualtex-caret-height') ?? ''`),
-    /px$/, "a caret in a numerator spans the numerator");
+  // the layout engine's caret (painter.ts) spans its slot's band: in a numerator, not the whole fraction
+  const numeratorCaret = await field(`(() => {
+    const caret = f.shadowRoot.querySelector('.ML__caret')?.getBoundingClientRect();
+    const formula = f.shadowRoot.querySelector('.ML__vtx')?.getBoundingClientRect();
+    return { caret: caret?.height ?? 0, formula: formula?.height ?? 0 };
+  })()`);
+  assert.ok(numeratorCaret.caret > 0 && numeratorCaret.caret < numeratorCaret.formula * 0.75,
+    `a caret in a numerator spans the numerator: ${JSON.stringify(numeratorCaret)}`);
 
   await reset(String.raw`\bm{x}+\bm{\mathbb{R}}`);
   const bold = await field(`f.value`);

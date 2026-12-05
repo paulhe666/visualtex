@@ -1,6 +1,5 @@
 import {
-  OCR_MODELS,
-  type OcrModelName,
+  LOCAL_OCR_MODEL,
   type OcrProviderConfiguration,
   type OcrProviderConfigurationUpdate,
   type OcrProviderId,
@@ -17,7 +16,7 @@ export interface OcrQuickSelectionOption {
 }
 
 export type ParsedOcrQuickSelection =
-  | { kind: "local"; model: OcrModelName }
+  | { kind: "local" }
   | {
       kind: "provider";
       provider: Exclude<OcrProviderId, "local">;
@@ -61,9 +60,7 @@ export const LOCAL_OCR_QUICK_CONFIGURATION: OcrProviderConfiguration = {
   },
 };
 
-export function localOcrSelectionId(model: OcrModelName) {
-  return `local:${model}`;
-}
+export const LOCAL_OCR_QUICK_SELECTION_ID = `local:${LOCAL_OCR_MODEL.id}`;
 
 export function providerOcrSelectionId(
   provider: Exclude<OcrProviderId, "local">,
@@ -80,8 +77,7 @@ export function parseOcrQuickSelection(
   const [kind, identifier, detail, ...extra] = value.split(":");
   if (extra.length > 0) return null;
   if (kind === "local") {
-    const model = OCR_MODELS.find((item) => item.id === identifier)?.id;
-    return model ? { kind: "local", model } : null;
+    return identifier === LOCAL_OCR_MODEL.id && detail === undefined ? { kind: "local" } : null;
   }
   if (
     kind !== "provider" ||
@@ -97,12 +93,9 @@ export function parseOcrQuickSelection(
   return detail === undefined ? { kind: "provider", provider } : null;
 }
 
-export function activeOcrQuickSelectionId(
-  configuration: OcrProviderConfiguration,
-  localModel: OcrModelName,
-) {
+export function activeOcrQuickSelectionId(configuration: OcrProviderConfiguration) {
   if (configuration.activeProvider === "local") {
-    return localOcrSelectionId(localModel);
+    return LOCAL_OCR_QUICK_SELECTION_ID;
   }
   if (configuration.activeProvider === "simpletex") {
     return providerOcrSelectionId(
@@ -121,12 +114,14 @@ function configuredModelLabel(model: string, isEn: boolean) {
 export function buildOcrQuickSelectionOptions(
   configuration: OcrProviderConfiguration,
 ): OcrQuickSelectionOption[] {
-  const localOptions = OCR_MODELS.map((item) => ({
-    id: localOcrSelectionId(item.id),
-    group: "local" as const,
-    labelZh: item.labelZh,
-    labelEn: item.labelEn,
-  }));
+  const localOptions: OcrQuickSelectionOption[] = [
+    {
+      id: LOCAL_OCR_QUICK_SELECTION_ID,
+      group: "local",
+      labelZh: LOCAL_OCR_MODEL.labelZh,
+      labelEn: LOCAL_OCR_MODEL.labelEn,
+    },
+  ];
   const openAiModelZh = configuredModelLabel(
     configuration.openAiCompatible.model,
     false,

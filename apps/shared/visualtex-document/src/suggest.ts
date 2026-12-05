@@ -16,13 +16,12 @@ import { insertDisplayLatex, insertInlineFormula, insertInlineLatex } from "./co
 import { insertCodeBlock } from "./codeBlocks.ts";
 import { requestLink } from "./links.ts";
 import { openFormulaId } from "./formulas.ts";
-import { MARKDOWN_HIGHLIGHT } from "./markdown.ts";
 import type { InputMode, MarkdownRuleSwitches } from "./markdownInput.ts";
 import { FONT_SIZES } from "./schema.ts";
 import { emojiOf, searchEmoji } from "./emoji.ts";
 import { insertAbstract, nextAuthor } from "./titleBlock.ts";
 import { addReferenceEntry, bibliographyEntries, insertCitation, insertFootnote, requestCitation } from "./notes.ts";
-import { inSourceCode } from "./sourceMarkdown.ts";
+import { headingSyntax, inSourceCode, toggleSourceFormat } from "./sourceMarkdown.ts";
 
 /** The command being typed. */
 export interface CommandToken {
@@ -184,15 +183,63 @@ function titleBlockLine(kind: "author" | "date"): CommandEntry["run"] {
   };
 }
 
-/** Markdown's "{-}": a section's number off or on again; on body text, an unnumbered section. */
-const unnumberedSection: CommandEntry["run"] = (view, how) => {
-  const { $from } = view.state.selection;
-  if ($from.parent.type.name === "heading") {
-    view.dispatch(view.state.tr.setNodeAttribute($from.before(), "unnumbered", !$from.parent.attrs.unnumbered).scrollIntoView());
+/** "# …" in a Markdown document: the line's "#" prefix written, since a line is a heading exactly while its text starts
+ *  with "#" (sourceMarkdown.ts; a heading set without its "#" turns back into body text at once). `unnumbered`: Pandoc's
+ *  " {-}" after the text, added (or taken off again on a heading that has it), the line's level kept. */
+function markdownSection(level: 1 | 2 | 3, unnumbered = false): CommandEntry["run"] {
+  return (view, how) => {
+    ownLine(view);
+    const { $from } = view.state.selection;
+    const node = $from.parent;
+    if (node.type.name !== "paragraph" && node.type.name !== "heading") return false;
+    const start = $from.start();
+    const text = node.textContent;
+    const syntax = headingSyntax(text);
+    const target = unnumbered && syntax ? syntax.level : level;
+    let tr = view.state.tr.insertText("#".repeat(target) + " ", start, start + (syntax?.prefixEnd ?? 0));
+    let caret = tr.mapping.map($from.pos, 1);
+    if (unnumbered) {
+      const end = tr.mapping.map(start + node.content.size, 1);
+      if (syntax?.unnumbered && syntax.attributes) {
+        const [from, to] = syntax.attributes.map((offset) => tr.mapping.map(start + offset, -1));
+        tr = tr.delete(from, to);
+        caret = Math.min(tr.mapping.map(caret, -1), from);
+      } else {
+        tr = tr.insertText(" {-}", end);
+      }
+    }
+    if (how.argument) {
+      tr = tr.insertText(how.argument, caret);
+      caret += how.argument.length;
+    }
+    view.dispatch(tr.setSelection(TextSelection.create(tr.doc, caret)).scrollIntoView());
     return true;
-  }
-  return section(1, true)(view, how);
-};
+  };
+}
+
+/** "**…**" and its kin in a Markdown document: the markers written into the text, as Ctrl+B writes them (a style
+ *  set as a mark alone is not in the document's Markdown: a highlight was gone after a reload, 2026-11-26). With text
+ *  typed after the command, that text between the markers. */
+function markdownStyle(kind: Parameters<typeof toggleSourceFormat>[0]): CommandEntry["run"] {
+  return (view, how) => {
+    if (how.argument) {
+      const { from } = view.state.selection;
+      const tr = view.state.tr.insertText(how.argument, from);
+      view.dispatch(tr.setSelection(TextSelection.create(tr.doc, from, from + how.argument.length)));
+      if (!toggleSourceFormat(kind)(view.state, view.dispatch, view)) return false;
+      const end = view.state.selection.to;
+      const after = view.state.doc.resolve(end);
+      // the caret after the closing marker
+      const block = after.parent;
+      const rest = block.textBetween(after.parentOffset, block.content.size);
+      const close = kind === "underline" ? "</u>" : ({ strong: "**", em: "*", strike: "~~", highlight: "==", code: "`" } as const)[kind];
+      const past = rest.startsWith(close) ? end + close.length : end;
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, past)).scrollIntoView());
+      return true;
+    }
+    return toggleSourceFormat(kind)(view.state, view.dispatch, view);
+  };
+}
 
 function textStyle(mark: (view: EditorView) => MarkType, attrs: Record<string, unknown> | null = null): CommandEntry["run"] {
   return (view, how) => {
@@ -330,7 +377,7 @@ export const DOCUMENT_COMMANDS: CommandEntry[] = [
   { id: "align*", label: "\\begin{align*}", names: ["align*"], environment: "align*", description: t("Aligned lines", "多行对齐"), preview: { kind: "display", latex: "\\begin{aligned}a&=b\\\\&=c\\end{aligned}", numbered: false }, run: asRun(insertDisplayLatex(ALIGNED)) },
   { id: "gather", label: "\\begin{gather}", names: ["gather"], environment: "gather", description: t("Centred lines (numbered)", "多行居中（编号）"), preview: { kind: "display", latex: "\\begin{gathered}a=b\\\\c=d\\end{gathered}", numbered: true }, run: asRun(insertDisplayLatex(GATHERED, true)) },
   { id: "gather*", label: "\\begin{gather*}", names: ["gather*"], environment: "gather*", description: t("Centred lines", "多行居中"), preview: { kind: "display", latex: "\\begin{gathered}a=b\\\\c=d\\end{gathered}", numbered: false }, run: asRun(insertDisplayLatex(GATHERED)) },
-  { id: "textbf", label: "\\textbf{…}", names: ["textbf"], argument: true, featured: true, description: t("Bold", "粗体"), preview: { kind: "text", text: "Bold", style: "bold" }, run: textStyle((v) => v.state.schema.marks.strong) },
+  { id: "textbf", label: "\\textbf{…}", names: ["textbf"], argument: true, featured: true, description: t("Bold", "粗体"), preview: { kind: "text", text: "Bold", style: "bold" }, run: markdownStyle("strong") },
   { id: "textit", label: "\\textit{…}", names: ["textit"], argument: true, featured: true, description: t("Italic", "斜体"), preview: { kind: "text", text: "Italic", style: "italic" }, run: textStyle((v) => v.state.schema.marks.em) },
   { id: "emph", label: "\\emph{…}", names: ["emph"], argument: true, description: t("Emphasis", "强调"), preview: { kind: "text", text: "Emph", style: "italic" }, run: textStyle((v) => v.state.schema.marks.em) },
   { id: "underline", label: "\\underline{…}", names: ["underline", "uline"], argument: true, description: t("Underline", "下划线"), preview: { kind: "text", text: "Under", style: "underline" }, run: textStyle((v) => v.state.schema.marks.underline) },
@@ -374,10 +421,10 @@ export const MARKDOWN_COMMANDS: CommandEntry[] = [
   { id: "md-author", label: '<p align="center" class="author">', names: ["author", "zuozhe", "zz"], description: t("Author", "作者"), preview: { kind: "text", text: "Author" }, run: titleBlockLine("author") },
   { id: "md-date", label: '<p align="center" class="date">', names: ["date", "riqi", "rq"], description: t("Date", "日期"), preview: { kind: "text", text: "2026" }, run: titleBlockLine("date") },
   { id: "md-abstract", label: '<div class="abstract">', names: ["abstract", "zhaiyao", "zy"], description: t("Abstract", "摘要"), preview: { kind: "block", block: "quote" }, run: asRun(insertAbstract) },
-  { id: "md-h1", label: "# …", names: ["h1", "heading", "biaoti", "bt", "yjbt"], featured: true, description: t("Heading 1", "一级标题"), preview: { kind: "section", level: 1 }, run: section(1) },
-  { id: "md-h2", label: "## …", names: ["h2", "heading", "subtitle", "biaoti", "bt", "ejbt"], featured: true, description: t("Heading 2", "二级标题"), preview: { kind: "section", level: 2 }, run: section(2) },
-  { id: "md-h3", label: "### …", names: ["h3", "heading", "biaoti", "bt", "sjbt"], featured: true, description: t("Heading 3", "三级标题"), preview: { kind: "section", level: 3 }, run: section(3) },
-  { id: "md-unnumbered", label: "# … {-}", names: ["unnumbered", "nonumber", "heading", "wubianhao", "wbh"], description: t("Heading, unnumbered", "标题（无编号）"), preview: { kind: "section", level: 1, unnumbered: true }, run: unnumberedSection },
+  { id: "md-h1", label: "# …", names: ["h1", "heading", "biaoti", "bt", "yjbt"], featured: true, description: t("Heading 1", "一级标题"), preview: { kind: "section", level: 1 }, run: markdownSection(1) },
+  { id: "md-h2", label: "## …", names: ["h2", "heading", "subtitle", "biaoti", "bt", "ejbt"], featured: true, description: t("Heading 2", "二级标题"), preview: { kind: "section", level: 2 }, run: markdownSection(2) },
+  { id: "md-h3", label: "### …", names: ["h3", "heading", "biaoti", "bt", "sjbt"], featured: true, description: t("Heading 3", "三级标题"), preview: { kind: "section", level: 3 }, run: markdownSection(3) },
+  { id: "md-unnumbered", label: "# … {-}", names: ["unnumbered", "nonumber", "heading", "wubianhao", "wbh"], description: t("Heading, unnumbered", "标题（无编号）"), preview: { kind: "section", level: 1, unnumbered: true }, run: markdownSection(1, true) },
   { id: "md-bullet", label: "- …", names: ["ul", "bullet", "list", "liebiao", "wuxu", "lb", "wxlb"], featured: true, description: t("Bulleted list", "无序列表"), preview: { kind: "list", ordered: false }, run: list("bullet_list") },
   { id: "md-ordered", label: "1. …", names: ["ol", "numbered", "ordered", "list", "liebiao", "youxu", "lb", "yxlb"], featured: true, description: t("Numbered list", "有序列表"), preview: { kind: "list", ordered: true }, run: list("ordered_list") },
   { id: "md-math-block", label: "$$ … $$", names: ["math", "formula", "equation", "display", "gongshi", "gs", "hjgs", "sxgs"], featured: true, description: t("Display formula", "行间公式"), preview: { kind: "display", latex: "E=mc^2", numbered: false }, run: asRun(insertDisplayLatex("")) },
@@ -391,13 +438,13 @@ export const MARKDOWN_COMMANDS: CommandEntry[] = [
   { id: "md-references", label: "[1] …", names: ["references", "bibliography", "cankaowenxian", "wenxian", "ckwx"], description: t("Reference entry", "参考文献条目"), preview: { kind: "text", text: "[1] …" }, run: asRun(addReferenceEntry) },
   { id: "md-image", label: "![…](…)", names: ["image", "img", "picture", "figure", "tupian", "tp", "charutupian", "crtp"], featured: true, description: t("Image", "图片"), preview: { kind: "block", block: "image" }, run: (view) => requestImage(view) },
   { id: "md-rule", label: "---", names: ["hr", "divider", "rule", "line", "fengexian", "fgx"], featured: true, description: t("Horizontal line", "分割线"), preview: { kind: "block", block: "rule" }, run: asRun(insertDivider) },
-  { id: "md-bold", label: "**…**", names: ["bold", "strong", "cuti", "jiacu", "ct", "jc"], description: t("Bold", "粗体"), preview: { kind: "text", text: "Bold", style: "bold" }, run: textStyle((v) => v.state.schema.marks.strong) },
-  { id: "md-italic", label: "*…*", names: ["italic", "em", "emphasis", "xieti", "xt"], description: t("Italic", "斜体"), preview: { kind: "text", text: "Italic", style: "italic" }, run: textStyle((v) => v.state.schema.marks.em) },
-  { id: "md-strike", label: "~~…~~", names: ["strike", "strikethrough", "del", "shanchuxian", "scx"], description: t("Strikethrough", "删除线"), preview: { kind: "text", text: "Strike", style: "strike" }, run: textStyle((v) => v.state.schema.marks.strike) },
-  { id: "md-highlight", label: "==…==", names: ["highlight", "mark", "gaoliang", "gl"], description: t("Highlight", "高亮"), preview: { kind: "text", text: "Mark" }, run: textStyle((v) => v.state.schema.marks.highlight, { color: MARKDOWN_HIGHLIGHT }) },
-  { id: "md-inline-code", label: "`…`", names: ["code", "inline", "mono", "daima", "dm", "hndm"], description: t("Inline code", "行内代码"), preview: { kind: "text", text: "code", style: "mono" }, run: textStyle((v) => v.state.schema.marks.code) },
+  { id: "md-bold", label: "**…**", names: ["bold", "strong", "cuti", "jiacu", "ct", "jc"], description: t("Bold", "粗体"), preview: { kind: "text", text: "Bold", style: "bold" }, run: markdownStyle("strong") },
+  { id: "md-italic", label: "*…*", names: ["italic", "em", "emphasis", "xieti", "xt"], description: t("Italic", "斜体"), preview: { kind: "text", text: "Italic", style: "italic" }, run: markdownStyle("em") },
+  { id: "md-strike", label: "~~…~~", names: ["strike", "strikethrough", "del", "shanchuxian", "scx"], description: t("Strikethrough", "删除线"), preview: { kind: "text", text: "Strike", style: "strike" }, run: markdownStyle("strike") },
+  { id: "md-highlight", label: "==…==", names: ["highlight", "mark", "gaoliang", "gl"], description: t("Highlight", "高亮"), preview: { kind: "text", text: "Mark" }, run: markdownStyle("highlight") },
+  { id: "md-inline-code", label: "`…`", names: ["code", "inline", "mono", "daima", "dm", "hndm"], description: t("Inline code", "行内代码"), preview: { kind: "text", text: "code", style: "mono" }, run: markdownStyle("code") },
   { id: "md-link", label: "[…](…)", names: ["link", "url", "href", "lianjie", "lj"], description: t("Link (Ctrl+K)", "链接（Ctrl+K）"), preview: { kind: "text", text: "link", style: "underline" }, run: asRun(requestLink) },
-  { id: "md-underline", label: "<u>…</u>", names: ["underline", "xiahuaxian", "xhx"], description: t("Underline", "下划线"), preview: { kind: "text", text: "Under", style: "underline" }, run: textStyle((v) => v.state.schema.marks.underline) },
+  { id: "md-underline", label: "<u>…</u>", names: ["underline", "xiahuaxian", "xhx"], description: t("Underline", "下划线"), preview: { kind: "text", text: "Under", style: "underline" }, run: markdownStyle("underline") },
   { id: "md-break", label: "\\", names: ["br", "break", "newline", "huanhang", "hh"], description: t("Line break (Shift+Enter)", "换行（Shift+Enter）"), preview: { kind: "block", block: "break" }, run: lineBreak },
 ];
 

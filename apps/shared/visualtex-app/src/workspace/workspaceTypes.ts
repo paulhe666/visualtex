@@ -25,7 +25,6 @@ export interface WorkspaceOcrRecognizerOption {
 export interface EditorWorkspaceProps {
   mode: WorkspaceMode;
 
-  showFileActions: boolean;
   showUpdateActions: boolean;
   showOfficeActions: boolean;
   showOcrActions: boolean;
@@ -35,11 +34,19 @@ export interface EditorWorkspaceProps {
   officeHeaderTrailingActions?: ReactNode;
   desktopHeaderControls?: ReactNode;
   desktopTopToolsMount?: HTMLElement | null;
+  /** Document mode: where the document's toolbar goes (the app header); none = above the document. */
+  documentToolbarMount?: HTMLElement | null;
   keypadMode?: boolean;
 
   onPrimaryAction?: () => Promise<void>;
   onCancel?: () => Promise<void>;
-  onOpenExport?: () => void;
+  /** 识别▾ > image file: the app's OCR dialog */
+  onOpenImageOcr?: () => void;
+  /** 视图▾ > keypad: switch the main window to the keypad */
+  onKeypadToggle?: () => void;
+  keypadShortcut?: string;
+  /** the LaTeX format button: in the formula dock beside copy (main window) */
+  latexFormatControl?: ReactNode;
 
   editorRef: RefObject<MathEditorHandle | null>;
   editorInstanceKey?: string;
@@ -70,5 +77,8 @@ export interface EditorWorkspaceProps {
   silentOcrEnabled?: boolean;
   silentOcrShortcut?: string;
   onSilentOcrEnabledChange?: (enabled: boolean) => void;
+  /** 保留编号: OCR results keep their equation numbers (\\tag). */
+  keepEquationNumbers?: boolean;
+  onKeepEquationNumbersChange?: (keep: boolean) => void;
   ocrOverlay?: ReactNode;
 }

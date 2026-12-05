@@ -7,7 +7,7 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
 fi
 
 PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-DMG_PATH="${1:-$PROJECT_ROOT/src-tauri/target/release/bundle/dmg/VisualTeX_1.3.1_aarch64.dmg}"
+DMG_PATH="${1:-$PROJECT_ROOT/src-tauri/target/release/bundle/dmg/VisualTeX_1.3.2_aarch64.dmg}"
 APP_PATH="/Applications/VisualTeX.app"
 EXECUTABLE="$APP_PATH/Contents/MacOS/visualtex"
 OFFICE_RESOURCES="$APP_PATH/Contents/Resources/office/macos-offline/resources"
@@ -116,7 +116,7 @@ rm -f \
 
 rm -rf "$APP_PATH" "$HOME/Applications/VisualTeX.app"
 
-# Preserve the large offline OCR runtime, but remove retired Office.js state,
+# Preserve the downloaded OCR models (ocr-models), but remove retired Office.js state,
 # old Office sessions, certificates, recovery data, and packaged add-in copies.
 rm -rf \
   "$APP_SUPPORT/office" \

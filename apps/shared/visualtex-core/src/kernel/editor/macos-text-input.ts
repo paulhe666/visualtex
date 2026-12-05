@@ -8,8 +8,9 @@
  *   command mode before the input method owns the character, so the key waits
  *   until the sink shows the committed text: a literal "\\" still starts a
  *   command, remapped punctuation stays normal input.
- * - macOS Pinyin can send the Space that confirmed a candidate twice: in the
- *   IME transaction and once more as plain input after compositionend.
+ * - macOS Pinyin can send the Space that confirmed a candidate (Chinese or Latin
+ *   letters) twice: in the IME transaction and once more as plain input after
+ *   compositionend.
  * - A finished or cancelled composition may be followed by a stray literal
  *   backslash input without a new physical keydown.
  *
@@ -82,7 +83,7 @@ export class MacTextInputGuard {
     return expectsTextInput;
   }
 
-  /** The Space a Chinese candidate replays after compositionend */
+  /** The Space a candidate (Chinese, or Latin letters) replays after compositionend */
   isReplayedCandidateSpace(event: KeyboardEvent, composing: boolean): boolean {
     return (
       !composing &&
@@ -195,7 +196,10 @@ export class MacTextInputGuard {
 
   compositionEnd(data: string): void {
     this.suppressOrphanBackslash = true;
-    this.candidateMayReplaySpace = CHINESE_COMMIT.test(data) && /[^\s]/.test(data);
+    // also a Latin candidate (Pinyin's "H" picked with Space in \mathcal{}: the replayed Space wrote "\ " after it,
+    // 2026-11-26); letters committed with Enter replay Enter, which keyboard.ts takes
+    this.candidateMayReplaySpace =
+      /[^\s]/.test(data) && (CHINESE_COMMIT.test(data) || /^[A-Za-z]+\s*$/.test(data));
     if (this.candidateReplayTimer) clearTimeout(this.candidateReplayTimer);
     this.candidateReplayTimer = this.candidateMayReplaySpace
       ? setTimeout(() => {

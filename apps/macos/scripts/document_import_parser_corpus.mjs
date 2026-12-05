@@ -1079,8 +1079,9 @@ for (const fixture of fixtures) {
         /(?:fill|stroke)=["']#000000["']/i,
         `${label} explicit Word black paint`,
       );
-      assert.ok(artifacts.omml?.ommlBase64, `${label} OMML artifact`);
-      assert.ok(artifacts.omml?.ommlDocxBase64, `${label} OMML DOCX artifact`);
+      // Word's equation is written from this MathML by the app's shared writer (src-tauri office/omml_write); the
+      // page no longer makes Word OMML itself (only PowerPoint's fallback), so the old omml check failed for every case
+      assert.match(artifacts.wordMathMl ?? "", /^<math[\s>]/, `${label} Word MathML artifact`);
       if (expected.artifactCodeFormat) {
         assert.equal(
           artifacts.codeFormat,
@@ -1113,7 +1114,16 @@ for (const fixture of fixtures) {
           `${label} SVG height ${artifacts.svg.height} must be at most ${expected.maxSvgHeight}`,
         );
       }
-      const omml = artifacts.omml?.omml ?? "";
+      // The structure checks below read the page's own OMML writer (PowerPoint's); Word's comes from the app's Rust
+      // writer, which has its own fixtures (src-tauri/src/office/omml_write).
+      const pageOmml = await renderOfficeFormulaArtifacts({
+        lines: document.lines,
+        codeFormat: document.codeFormat,
+        displayMode: formula.displayMode,
+        host: "powerpoint",
+      });
+      const omml = pageOmml.omml?.omml ?? "";
+      assert.ok(omml, `${label} OMML artifact`);
       if (
         [
           "align",

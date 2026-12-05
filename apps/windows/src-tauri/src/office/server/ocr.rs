@@ -1,4 +1,4 @@
-//! OCR for the Office editor: the local runtime and the remote providers through the shared OCR state.
+//! OCR for the Office editor: the local engine and the remote providers through the shared OCR state.
 
 use super::*;
 
@@ -17,7 +17,10 @@ pub(super) struct OcrEventsQuery {
 pub(super) fn ocr_error_response(error: String) -> Response {
     let status = if error.contains("OCR_CANCELLED") {
         StatusCode::CONFLICT
-    } else if error.contains("not installed") || error.contains("Python executable is missing") {
+    } else if error.contains("OCR_MODEL_MISSING")
+        || error.contains("OCR_ENGINE_UNAVAILABLE")
+        || error.contains("not installed")
+    {
         StatusCode::SERVICE_UNAVAILABLE
     } else {
         StatusCode::BAD_REQUEST
@@ -89,46 +92,6 @@ pub(super) async fn put_ocr_provider_configuration(
     }
 }
 
-pub(super) async fn install_ocr(State(context): State<ServerContext>) -> Response {
-    let app = match ocr_app(&context) {
-        Ok(app) => app,
-        Err(response) => return *response,
-    };
-    match context.companion.ocr.install_runtime(app).await {
-        Ok(status) => Json(status).into_response(),
-        Err(error) => ocr_error_response(error),
-    }
-}
-
-pub(super) async fn get_ocr_install_status(State(context): State<ServerContext>) -> Response {
-    let app = match ocr_app(&context) {
-        Ok(app) => app,
-        Err(response) => return *response,
-    };
-    match context.companion.ocr.install_status(app).await {
-        Ok(status) => Json(status).into_response(),
-        Err(error) => ocr_error_response(error),
-    }
-}
-
-pub(super) async fn cancel_ocr_install(State(context): State<ServerContext>) -> Response {
-    match context.companion.ocr.cancel_install() {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(error) => ocr_error_response(error),
-    }
-}
-
-pub(super) async fn open_ocr_install_logs(State(context): State<ServerContext>) -> Response {
-    let app = match ocr_app(&context) {
-        Ok(app) => app,
-        Err(response) => return *response,
-    };
-    match crate::ocr::open_ocr_install_logs(app) {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(error) => ocr_error_response(error),
-    }
-}
-
 pub(super) fn ocr_header(headers: &HeaderMap, name: &'static str) -> Option<String> {
     headers
         .get(name)
@@ -176,8 +139,9 @@ pub(super) async fn recognize_ocr(
             .into_response();
     }
 
+    // the editor names the local model ("mathcraft-int8"); the active provider decides where it goes
     let model = ocr_header(&headers, "x-visualtex-ocr-model")
-        .unwrap_or_else(|| "PP-FormulaNet_plus-M".to_string());
+        .unwrap_or_else(crate::ocr::local_ocr_model);
     let extension =
         ocr_header(&headers, "x-visualtex-ocr-extension").unwrap_or_else(|| "png".to_string());
     if model.len() > 80 || extension.len() > 12 {
@@ -192,60 +156,47 @@ pub(super) async fn recognize_ocr(
         Ok(app) => app,
         Err(response) => return *response,
     };
-    let request = crate::ocr::OcrImageRequest {
-        bytes: body.to_vec(),
-        extension,
-        model,
-    };
+    let request = crate::ocr::OcrImageRequest { bytes: body.to_vec(), extension, model };
     match context.companion.ocr.recognize(app, request).await {
         Ok(result) => Json(result).into_response(),
         Err(error) => ocr_error_response(error),
     }
 }
 
+/// The capture request body (older editors send a `captureMode`, which is ignored).
 #[derive(Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct OcrCaptureRequest {
-    #[serde(default)]
-    pub(super) capture_mode: Option<String>,
-}
+pub(super) struct OcrCaptureRequest {}
 
 /// Quick OCR from the Office editor: the editor window steps aside while the
-/// user takes a screenshot (with the main app's chosen screenshot source),
+/// user takes a screenshot (VisualTeX's own region screenshot),
 /// then comes back to the front. 204 when the screenshot was cancelled.
 #[cfg(target_os = "windows")]
 pub(super) async fn capture_ocr_screenshot(
     State(context): State<ServerContext>,
-    Json(request): Json<OcrCaptureRequest>,
+    Json(_request): Json<OcrCaptureRequest>,
 ) -> Response {
     let app = match ocr_app(&context) {
         Ok(app) => app,
         Err(response) => return *response,
     };
-    let requested = request
-        .capture_mode
-        .filter(|mode| !mode.trim().is_empty())
-        .unwrap_or_else(crate::windows_silent_ocr_hotkey::configured_capture_mode);
-    let capture_mode = match crate::windows_quick_ocr::normalize_capture_mode(&requested) {
-        Ok(mode) => mode.to_string(),
-        Err(error) => return ocr_error_response(error),
-    };
     let editor = app.get_webview_window(OFFICE_EDITOR_WINDOW_LABEL);
-    if let Some(window) = editor.as_ref() {
-        let _ = window.minimize();
-        // let WebView2/DWM leave the capture surface first (as the main app's quick OCR)
-        tokio::time::sleep(std::time::Duration::from_millis(180)).await;
-    }
-    let capture = tauri::async_runtime::spawn_blocking(move || {
-        crate::windows_quick_ocr::capture_windows_clipboard_image(&capture_mode, 60_000)
+    // the screenshot freezes the screen at once: the editor must already be gone (as the main app's)
+    let capture = tauri::async_runtime::spawn_blocking({
+        let editor = editor.clone();
+        move || {
+            if let Some(window) = editor.as_ref() {
+                let _ = crate::windows_quick_ocr::hide_for_capture(window);
+            }
+            crate::windows_quick_ocr::capture_windows_quick_ocr_image()
+        }
     })
     .await;
-    tokio::time::sleep(std::time::Duration::from_millis(140)).await;
     if let Some(window) = editor.as_ref() {
+        crate::windows_quick_ocr::restore_after_capture(window);
         let _ = bring_session_window_to_front(window, None);
     }
     match capture {
-        Err(error) => ocr_error_response(format!("Windows screenshot bridge task failed: {error}")),
+        Err(error) => ocr_error_response(format!("Screenshot task failed: {error}")),
         Ok(Err(error)) => ocr_error_response(error),
         Ok(Ok(None)) => StatusCode::NO_CONTENT.into_response(),
         Ok(Ok(Some(capture))) => Json(capture).into_response(),
@@ -275,24 +226,12 @@ pub(super) async fn cancel_ocr(State(context): State<ServerContext>) -> Response
     }
 }
 
-pub(super) async fn restart_ocr(State(context): State<ServerContext>) -> Response {
-    let app = match ocr_app(&context) {
-        Ok(app) => app,
-        Err(response) => return *response,
-    };
-    match context.companion.ocr.restart(app).await {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(error) => ocr_error_response(error),
-    }
-}
-
 pub(super) async fn warmup_ocr(
     State(context): State<ServerContext>,
     headers: HeaderMap,
 ) -> Response {
-    let model = ocr_header(&headers, "x-visualtex-ocr-model")
-        .unwrap_or_else(|| "PP-FormulaNet_plus-M".to_string());
-    if model.len() > 80 {
+    // X-VisualTeX-Ocr-Model ("mathcraft-int8") is accepted and ignored: there is one local model
+    if ocr_header(&headers, "x-visualtex-ocr-model").is_some_and(|model| model.len() > 80) {
         return (
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({ "error": "Invalid OCR model" })),
@@ -303,19 +242,8 @@ pub(super) async fn warmup_ocr(
         Ok(app) => app,
         Err(response) => return *response,
     };
-    match context.companion.ocr.warmup_model(app, model).await {
+    match context.companion.ocr.warmup(app).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(error) => ocr_error_response(error),
-    }
-}
-
-pub(super) async fn reset_ocr(State(context): State<ServerContext>) -> Response {
-    let app = match ocr_app(&context) {
-        Ok(app) => app,
-        Err(response) => return *response,
-    };
-    match context.companion.ocr.reset_runtime(app).await {
-        Ok(status) => Json(status).into_response(),
         Err(error) => ocr_error_response(error),
     }
 }

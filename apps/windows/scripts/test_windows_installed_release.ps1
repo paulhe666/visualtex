@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [string]$InstallerPath,
-    [string]$ExpectedAppVersion = "1.3.1",
+    [string]$ExpectedAppVersion = "1.3.2",
     [switch]$VerifyOfficeRuntime,
     [switch]$VerifyOfficeReadonly,
     [switch]$ForceCloseOffice,
@@ -222,7 +222,8 @@ $report = [ordered]@{
     secondLaunchRecreatedMainWindow = $false
     desktopCloseExited = $false
     ocrWarmupScheduled = $false
-    ocrResourcesOmitted = $false
+    onnxRuntimeInstalled = $false
+    onnxRuntimeLoaded = $false
     officeEditorCreatedBeforeRequest = $false
     officeRuntimeVerified = $false
     officePayloadHashesVerified = $false
@@ -240,7 +241,6 @@ try {
         "/NS",
         "/VISUALTEXACCEPTANCE",
         "/VISUALTEXOFFICE=skip",
-        "/VISUALTEXOCR=none",
         "/D=$installRoot"
     )
     $installer = Start-Process -FilePath $InstallerPath -ArgumentList $arguments -PassThru
@@ -263,16 +263,33 @@ try {
     }
     $script:installedExe = (Resolve-Path -LiteralPath $installedExe).Path
 
-    foreach ($optionalOcrPath in @(
+    # ONNX Runtime for the local OCR engine sits next to the program (DirectML.dll beside onnxruntime.dll),
+    # byte for byte the files this build bundled; the old Python OCR payload is gone.
+    $sourceOnnxRuntimeRoot = Join-Path $root "src-tauri\resources\onnxruntime"
+    foreach ($onnxRuntimeFile in @("onnxruntime.dll", "onnxruntime_providers_shared.dll", "DirectML.dll")) {
+        $sourcePath = Join-Path $sourceOnnxRuntimeRoot $onnxRuntimeFile
+        $installedPath = Join-Path $installRoot $onnxRuntimeFile
+        foreach ($requiredPath in @($sourcePath, $installedPath)) {
+            if (-not (Test-Path -LiteralPath $requiredPath -PathType Leaf)) {
+                throw "ONNX Runtime file is missing: $requiredPath"
+            }
+        }
+        $sourceHash = (Get-FileHash -LiteralPath $sourcePath -Algorithm SHA256).Hash
+        $installedHash = (Get-FileHash -LiteralPath $installedPath -Algorithm SHA256).Hash
+        if ($sourceHash -ne $installedHash) {
+            throw "Installed $onnxRuntimeFile differs from the bundled resource. Source=$sourceHash; Installed=$installedHash."
+        }
+    }
+    foreach ($legacyOcrPath in @(
         (Join-Path $installRoot "ocr-python"),
         (Join-Path $installRoot "ocr-models"),
         (Join-Path $installRoot "ocr")
     )) {
-        if (Test-Path -LiteralPath $optionalOcrPath) {
-            throw "Installer /VISUALTEXOCR=none unexpectedly extracted optional OCR resources: $optionalOcrPath"
+        if (Test-Path -LiteralPath $legacyOcrPath) {
+            throw "The installer still extracted the old Python OCR payload: $legacyOcrPath"
         }
     }
-    $report.ocrResourcesOmitted = $true
+    $report.onnxRuntimeInstalled = $true
 
     # Acceptance mode intentionally skips machine-wide Office registration, but it
     # still extracts the exact Office payload embedded in this NSIS. Verify that
@@ -400,6 +417,8 @@ try {
     $report.ocrWarmupScheduled = $finalLog.Contains("OCR startup warmup scheduled")
     $report.officeEditorCreatedBeforeRequest = $finalLog.Contains("creating Office editor WebView on demand")
     if (-not $report.ocrWarmupScheduled) { throw "OCR startup warmup was not scheduled" }
+    $report.onnxRuntimeLoaded = $finalLog.Contains("ONNX Runtime loaded from")
+    if (-not $report.onnxRuntimeLoaded) { throw "The installed VisualTeX did not load ONNX Runtime (no 'ONNX Runtime loaded from' lifecycle line)" }
     if ($report.officeEditorCreatedBeforeRequest) { throw "Office editor WebView was created before an actual Office edit request" }
     if ($finalLog.Contains("asset not found: index.html")) { throw "Installed lifecycle log contains asset not found: index.html" }
 

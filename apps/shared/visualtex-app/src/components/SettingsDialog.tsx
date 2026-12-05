@@ -84,6 +84,7 @@ import {
 import { publishSynchronizedTheme } from "../themeSync";
 import { writeExportFile } from "@platform/exportFile";
 import { APP_FEATURES } from "@platform/appInfo";
+import { InputBehaviorSettings } from "./InputBehaviorSettings";
 
 const THEME_CORE_COLOR_FIELDS: readonly [keyof ThemePaletteColors, string, string][] = [
   ["accent", "Accent", "强调色"],
@@ -1070,6 +1071,7 @@ export function SettingsDialog({
                 </label>
                 )}
               </div>
+              <InputBehaviorSettings />
               <div className="settings-group">
                 <h4>{isEn ? "Formula area" : "公式区"}</h4>
 

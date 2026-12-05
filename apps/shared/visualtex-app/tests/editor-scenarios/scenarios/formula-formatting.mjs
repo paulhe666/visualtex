@@ -1,14 +1,20 @@
-// bold, italic and colour on selected formula content
+// The formula formatting buttons (2026-11-27: eight became four): bold and italic on the selection, Ctrl+click
+// (Command+click on macOS) for bold / italic mode (what is typed next); the format brush (a click paints the next
+// mouse selection once, Ctrl+click keeps painting until Escape); the font color (on the selection when there is one,
+// else on what is typed next; "Automatic" removes it).
 
 export const names = ["formula-formatting"];
 
-export async function run({ clearField, clickSelectorWithPointer, evaluate, key, sleep, typeText, waitForEvaluation }) {
+// the app's primary modifier (Command in the macOS app, run from apps/macos; Ctrl in the Windows app)
+const PRIMARY = /[\\/]macos$/.test(process.cwd()) ? 4 : 2;
+
+export async function run({ clearField, client, clickSelectorWithPointer, evaluate, key, sleep, typeText, waitForEvaluation }) {
   await waitForEvaluation(`(() => ({
         ready: [
-          '[data-formula-selection-bold]',
-          '[data-formula-selection-italic]',
-          '[data-formula-selection-color]',
-          '[data-formula-selection-background]',
+          '[data-formula-bold]',
+          '[data-formula-italic]',
+          '[data-formula-format-brush]',
+          '[data-formula-font-color]',
         ].every((selector) => {
           const button = document.querySelector(selector);
           if (!(button instanceof HTMLElement)) return false;
@@ -55,39 +61,83 @@ export async function run({ clearField, clickSelectorWithPointer, evaluate, key,
         return field?.value?.replace(/\\s+/g, '') ?? '';
       })()`);
 
+  const selectAll = () => evaluate(`(() => {
+        const field = document.querySelector('math-field');
+        field.focus();
+        field.selection = { ranges: [[0, field.lastOffset]], direction: 'forward' };
+        return true;
+      })()`);
+  const focusEnd = async () => {
+    await evaluate(`(() => {
+          const field = document.querySelector('math-field');
+          field.focus();
+          field.position = field.lastOffset;
+          field.shadowRoot?.querySelector('[part="keyboard-sink"]')?.focus({ preventScroll: true });
+          return true;
+        })()`);
+    await sleep(60);
+  };
+  const clickWithModifier = async (selector, modifiers) => {
+    const at = await evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+    for (const type of ["mousePressed", "mouseReleased"]) {
+      await client.send("Input.dispatchMouseEvent", { type, x: at.x, y: at.y, button: "left", buttons: type === "mousePressed" ? 1 : 0, clickCount: 1, modifiers });
+    }
+    await sleep(120);
+  };
+  // a mouse selection over one glyph of the formula
+  const dragOverGlyph = async (latex) => {
+    const box = await evaluate(`(() => {
+          const field = document.querySelector('math-field');
+          for (let i = 1; i <= field.lastOffset; i += 1) {
+            const info = field.getElementInfo(i);
+            if (info?.latex === ${JSON.stringify(latex)} && info.bounds) {
+              const b = info.bounds;
+              return { left: b.left + 1, right: b.right - 1, y: (b.top + b.bottom) / 2 };
+            }
+          }
+          return null;
+        })()`);
+    if (!box) throw new Error('no glyph ' + latex);
+    await sleep(600);
+    await client.send("Input.dispatchMouseEvent", { type: "mousePressed", x: box.left, y: box.y, button: "left", buttons: 1, clickCount: 1 });
+    await client.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: box.right, y: box.y, button: "left", buttons: 1 });
+    await client.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: box.right, y: box.y, button: "left", buttons: 0, clickCount: 1 });
+    await sleep(120);
+  };
+
   await setFormattingValue('abc');
-  await dispatchFormattingToggle('[data-formula-selection-bold]');
+  await dispatchFormattingToggle('[data-formula-bold]');
   const boldApplied = await readFormattingValue();
   // bold keeps the letters' own (default italic) slant: symbol-wide \bm (editing core, 2026-11-01)
   if (boldApplied !== String.raw`\bm{abc}`) {
     throw new Error(`Bold toggle must keep default math italic as \\bm; received ${boldApplied}`);
   }
-  await dispatchFormattingToggle('[data-formula-selection-bold]');
+  await dispatchFormattingToggle('[data-formula-bold]');
   const boldRemoved = await readFormattingValue();
   if (boldRemoved !== 'abc') {
     throw new Error(`Second bold toggle must restore ordinary math; received ${boldRemoved}`);
   }
 
   await setFormattingValue('xyz');
-  await dispatchFormattingToggle('[data-formula-selection-italic]');
+  await dispatchFormattingToggle('[data-formula-italic]');
   const uprightApplied = await readFormattingValue();
   if (uprightApplied !== String.raw`\mathrm{xyz}`) {
     throw new Error(`Italic toggle must switch default math italic to \\mathrm; received ${uprightApplied}`);
   }
-  await dispatchFormattingToggle('[data-formula-selection-italic]');
+  await dispatchFormattingToggle('[data-formula-italic]');
   const italicRestored = await readFormattingValue();
   if (italicRestored !== 'xyz') {
     throw new Error(`Second italic toggle must restore default math italic; received ${italicRestored}`);
   }
 
   await setFormattingValue(String.raw`\mathbf{q}`);
-  await dispatchFormattingToggle('[data-formula-selection-italic]');
+  await dispatchFormattingToggle('[data-formula-italic]');
   const boldItalicApplied = await readFormattingValue();
   // bold italic on a letter whose own slant is italic is the symbol-wide \bm
   if (boldItalicApplied !== String.raw`\bm{q}`) {
     throw new Error(`Italic toggle must keep bold, written \\bm; received ${boldItalicApplied}`);
   }
-  await dispatchFormattingToggle('[data-formula-selection-italic]');
+  await dispatchFormattingToggle('[data-formula-italic]');
   const boldUprightRestored = await readFormattingValue();
   if (boldUprightRestored !== String.raw`\mathbf{q}`) {
     throw new Error(`Second italic toggle must restore \\mathbf; received ${boldUprightRestored}`);
@@ -105,23 +155,23 @@ export async function run({ clearField, clickSelectorWithPointer, evaluate, key,
   };
 
   await setFormattingValue(String.raw`\Delta`);
-  await dispatchFormattingToggle('[data-formula-selection-bold]');
+  await dispatchFormattingToggle('[data-formula-bold]');
   const uppercaseGreekBold = await readFormattingValue();
   // \bm keeps the symbol's own upright shape
   if (uppercaseGreekBold !== String.raw`\bm{\Delta}`) {
     throw new Error(`Uppercase Greek bold must stay upright: ${uppercaseGreekBold}`);
   }
-  await dispatchFormattingToggle('[data-formula-selection-bold]');
+  await dispatchFormattingToggle('[data-formula-bold]');
   const uppercaseGreekBoldRestored = await readFormattingValue();
   if (uppercaseGreekBoldRestored !== String.raw`\Delta`) {
     throw new Error(`Uppercase Greek bold toggle did not restore default upright form: ${uppercaseGreekBoldRestored}`);
   }
-  await dispatchFormattingToggle('[data-formula-selection-italic]');
+  await dispatchFormattingToggle('[data-formula-italic]');
   const uppercaseGreekItalic = await readFormattingValue();
   if (uppercaseGreekItalic !== String.raw`\mathit{\Delta}`) {
     throw new Error(`Uppercase Greek italic toggle must visibly italicize: ${uppercaseGreekItalic}`);
   }
-  await dispatchFormattingToggle('[data-formula-selection-italic]');
+  await dispatchFormattingToggle('[data-formula-italic]');
   const uppercaseGreekItalicRestored = await readFormattingValue();
   if (uppercaseGreekItalicRestored !== String.raw`\Delta`) {
     throw new Error(`Uppercase Greek italic toggle did not restore default upright form: ${uppercaseGreekItalicRestored}`);
@@ -150,7 +200,7 @@ export async function run({ clearField, clickSelectorWithPointer, evaluate, key,
   if (scriptSelected !== '^2') {
     throw new Error(`Superscript selection setup changed: ${scriptSelected}`);
   }
-  await clickSelectorWithPointer('[data-formula-selection-color]');
+  await clickSelectorWithPointer('[data-formula-font-color]');
   await clickSelectorWithPointer('[data-formula-color="#111827"]');
   await sleep(100);
   const scriptColored = await readFormattingValue();
@@ -184,7 +234,7 @@ export async function run({ clearField, clickSelectorWithPointer, evaluate, key,
         field.selection = { ranges: [[0, field.lastOffset]], direction: 'forward' };
         return true;
       })()`);
-  await clickSelectorWithPointer('[data-formula-selection-color]');
+  await clickSelectorWithPointer('[data-formula-font-color]');
   const compactColorPopover = await waitForEvaluation(`(() => {
         const popover = document.querySelector('[data-formula-color-popover="color"]');
         const presets = popover?.querySelector('.formula-color-presets');
@@ -212,66 +262,82 @@ export async function run({ clearField, clickSelectorWithPointer, evaluate, key,
     throw new Error(`Formula text color was not applied to the selected content: ${textColorApplied}`);
   }
 
-  await setFormattingValue('xyz');
-  await evaluate(`(() => {
-        const field = document.querySelector('math-field');
-        if (!field) return false;
-        field.focus();
-        field.selection = { ranges: [[0, field.lastOffset]], direction: 'forward' };
-        return true;
-      })()`);
-  await clickSelectorWithPointer('[data-formula-selection-background]');
-  await clickSelectorWithPointer('[data-formula-color="#fef3c7"]');
+  // "Automatic" removes the color from the selection
+  await setFormattingValue(String.raw`\textcolor{#dc2626}{xyz}`);
+  await selectAll();
+  await clickSelectorWithPointer('[data-formula-font-color]');
+  await clickSelectorWithPointer('[data-formula-color-automatic]');
   await sleep(100);
-  const backgroundColorApplied = await readFormattingValue();
-  if (!backgroundColorApplied.toLowerCase().includes('fef3c7') || !backgroundColorApplied.includes('xyz')) {
-    throw new Error(`Formula background color was not applied to the selected content: ${backgroundColorApplied}`);
-  }
+  const colorRemoved = await readFormattingValue();
+  if (colorRemoved !== 'xyz') throw new Error(`Automatic must remove the selection's color: ${colorRemoved}`);
 
-  await evaluate(`(() => {
-        const field = document.querySelector('math-field');
-        if (!field) return false;
-        field.focus();
-        field.selection = { ranges: [[0, field.lastOffset]], direction: 'forward' };
-        return true;
-      })()`);
-  await clickSelectorWithPointer('[data-formula-selection-background]');
-  const noBackgroundAction = await evaluate(`(() => {
-        const button = document.querySelector('[data-formula-background-none]');
-        return {
-          exists: Boolean(button),
-          text: button?.textContent?.trim() ?? '',
-          label: button?.getAttribute('aria-label') ?? '',
-        };
-      })()`);
-  if (!noBackgroundAction.exists || (!noBackgroundAction.text.includes('None') && !noBackgroundAction.text.includes('无背景'))) {
-    throw new Error(`No-background action is missing or unclear: ${JSON.stringify(noBackgroundAction)}`);
-  }
-  await clickSelectorWithPointer('[data-formula-background-none]');
+  // with nothing selected the color is the one of what is typed next; Automatic ends it
+  await setFormattingValue('a');
+  await clickSelectorWithPointer('[data-formula-font-color]');
+  await clickSelectorWithPointer('[data-formula-color="#dc2626"]');
   await sleep(100);
-  const backgroundColorCleared = await readFormattingValue();
-  if (
-    backgroundColorCleared.toLowerCase().includes('fef3c7') ||
-    backgroundColorCleared.toLowerCase().includes('background-color') ||
-    !backgroundColorCleared.includes('xyz')
-  ) {
-    throw new Error(`Formula background color was not cleared cleanly: ${backgroundColorCleared}`);
+  const typingColorOn = await evaluate(`document.querySelector('[data-formula-font-color]').dataset.formulaFontColor`);
+  await focusEnd();
+  await typeText('b');
+  await clickSelectorWithPointer('[data-formula-font-color]');
+  await clickSelectorWithPointer('[data-formula-color-automatic]');
+  await sleep(100);
+  await focusEnd();
+  await typeText('c');
+  const typingColor = await readFormattingValue();
+  if (typingColorOn !== 'typing' || !/^a\\textcolor\{#dc2626\}\{b\}c$/.test(typingColor)) {
+    throw new Error(`Font color without a selection must color what is typed next until Automatic: ${typingColorOn} ${typingColor}`);
   }
 
   const selectionColors = {
     text: textColorApplied,
-    background: backgroundColorApplied,
-    clearedBackground: backgroundColorCleared,
+    removed: colorRemoved,
+    typing: typingColor,
     popover: compactColorPopover,
   };
 
-  const removedPersistentControls = await evaluate(`(() => ({
-        typingBold: Boolean(document.querySelector('[data-formula-typing-bold]')),
-        typingItalic: Boolean(document.querySelector('[data-formula-typing-italic]')),
-      }))()`);
-  if (removedPersistentControls.typingBold || removedPersistentControls.typingItalic) {
-    throw new Error(`Persistent typing controls must stay removed: ${JSON.stringify(removedPersistentControls)}`);
+  // bold mode: Ctrl+click (Command+click) on Bold; a plain click with nothing selected ends it
+  await setFormattingValue('a');
+  await focusEnd();
+  await clickWithModifier('[data-formula-bold]', PRIMARY);
+  const boldModeOn = await evaluate(`document.querySelector('[data-formula-bold]').getAttribute('aria-pressed')`);
+  await focusEnd();
+  await typeText('b');
+  await clickSelectorWithPointer('[data-formula-bold]');
+  const boldModeOff = await evaluate(`document.querySelector('[data-formula-bold]').getAttribute('aria-pressed')`);
+  await focusEnd();
+  await typeText('c');
+  const boldMode = await readFormattingValue();
+  if (boldModeOn !== 'true' || boldModeOff !== 'false' || boldMode !== String.raw`a\bm{b}c`) {
+    throw new Error(`Bold mode must make only what is typed while it is on bold: ${boldModeOn} ${boldModeOff} ${boldMode}`);
   }
+
+  // the format brush: a click takes the selection's format and paints the next mouse selection once
+  await setFormattingValue(String.raw`\textcolor{#dc2626}{\bm{a}}bc`);
+  await evaluate(`(() => { const f = document.querySelector('math-field'); f.focus(); f.selection = { ranges: [[0, 1]], direction: 'forward' }; return true; })()`);
+  await clickSelectorWithPointer('[data-formula-format-brush]');
+  const brushArmed = await evaluate(`document.querySelector('[data-formula-format-brush]').dataset.formulaFormatBrush`);
+  await dragOverGlyph('b');
+  await sleep(150);
+  const brushOnce = await readFormattingValue();
+  const brushAfterOnce = await evaluate(`document.querySelector('[data-formula-format-brush]').dataset.formulaFormatBrush`);
+  if (brushArmed !== 'once' || brushAfterOnce !== '' || !/\\textcolor\{#dc2626\}\{\\bm\{a\}\}\\textcolor\{#dc2626\}\{\\bm\{b\}\}c|\\textcolor\{#dc2626\}\{\\bm\{ab\}\}c/.test(brushOnce)) {
+    throw new Error(`The brush must paint bold and color on the next selection once: ${brushArmed} ${brushAfterOnce} ${brushOnce}`);
+  }
+  // brush mode keeps painting until Escape
+  await evaluate(`(() => { const f = document.querySelector('math-field'); f.focus(); f.selection = { ranges: [[0, 1]], direction: 'forward' }; return true; })()`);
+  await clickWithModifier('[data-formula-format-brush]', PRIMARY);
+  await dragOverGlyph('c');
+  await sleep(150);
+  const brushSticky = await evaluate(`document.querySelector('[data-formula-format-brush]').dataset.formulaFormatBrush`);
+  await key('Escape', 'Escape', 27);
+  await sleep(80);
+  const brushDown = await evaluate(`document.querySelector('[data-formula-format-brush]').dataset.formulaFormatBrush`);
+  const brushMode = await readFormattingValue();
+  if (brushSticky !== 'sticky' || brushDown !== '' || !/\\bm\{[abc]*c\}/.test(brushMode)) {
+    throw new Error(`Brush mode must stay on after painting and go down on Escape: ${brushSticky} ${brushDown} ${brushMode}`);
+  }
+  const formatBrush = { once: brushOnce, mode: brushMode };
 
   await clearField();
   await typeText("abc");
@@ -292,7 +358,7 @@ export async function run({ clearField, clickSelectorWithPointer, evaluate, key,
         return true;
       })()`);
   await sleep(80);
-  await clickSelectorWithPointer('[data-formula-selection-bold]');
+  await clickSelectorWithPointer('[data-formula-bold]');
   const staleSelectionIsolation = await waitForEvaluation(`(() => {
         const fields = [...document.querySelectorAll("math-field")];
         const values = fields.map((field) => field.value.replace(/\s+/g, ""));
@@ -326,7 +392,8 @@ export async function run({ clearField, clickSelectorWithPointer, evaluate, key,
     uppercaseGreekFormatting,
     scriptColor,
     selectionColors,
-    removedPersistentControls,
+    boldMode,
+    formatBrush,
     staleSelectionIsolation,
     staleSelectionUndo,
     staleSelectionRedo,

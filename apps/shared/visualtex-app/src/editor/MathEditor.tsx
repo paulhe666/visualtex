@@ -76,6 +76,7 @@ import {
   greekLetterHotkeyCommandFromEvent,
   isGreekLetterHotkeyPrefix,
 } from "../shortcuts/greekLetterHotkeys";
+import { hasRawLatexInput, rawLatexInput, symbolShortcutAvailable } from "./rawLatexInput";
 import {
   addKeptWords,
   keepPresentWords,
@@ -146,6 +147,12 @@ import { editingModelOf, placeCaretAtPoint, visualTexEditingCore } from "./visua
 import { rowIndexAt, stopAtPoint, topLevelStop } from "./rowPointer";
 import type { SelectionDragHost } from "../../../visualtex-core/src/index.ts";
 
+/** A row to insert with its kind (OCR's rows). */
+export interface FormulaRowInput {
+  latex: string;
+  mode: FormulaLineMode;
+}
+
 export interface MathEditorInsertionTarget {
   lineId: string;
   ranges: Array<[number, number]>;
@@ -163,6 +170,14 @@ export type MathEditorSelectionStyle =
   | { kind: "italic" }
   | { kind: "color"; value: string }
   | { kind: "backgroundColor"; value: string };
+
+/** A selection's format, as the format brush copies and paints it (null colors: none set). */
+export interface MathEditorSelectionFormat {
+  bold: boolean;
+  italic: boolean;
+  color: string | null;
+  backgroundColor: string | null;
+}
 
 export interface MathEditorFocusOptions {
   target?: "active" | "first" | "last";
@@ -288,6 +303,18 @@ export interface MathEditorHandle {
     source?: FormulaEditSource,
   ) => boolean;
   appendLatex: (latex: string, source?: FormulaEditSource) => void;
+  /** OCR rows with their kind at a captured place: a row the insertion fills alone takes the row's kind (a
+   *  multi-line formula is always a display row); a row that keeps text of its own keeps its kind. Absent in
+   *  document mode. */
+  insertRowsAt?: (target: MathEditorInsertionTarget, rows: readonly FormulaRowInput[], source?: FormulaEditSource) => boolean;
+  /** insertRowsAt at the caret's place (the OCR window). */
+  insertRows?: (rows: readonly FormulaRowInput[], source?: FormulaEditSource) => boolean;
+  /** OCR rows with their kind appended as new rows (the OCR window). */
+  appendRows?: (rows: readonly FormulaRowInput[], source?: FormulaEditSource) => void;
+  /** Document mode: a recognised page's Markdown (text with $…$ / $$…$$) at a captured place (null: the caret's),
+   *  as pasted Markdown. Null: the place holds only a formula (an open formula), it takes the formula rows
+   *  (insertLatexAt); false: nothing inserted. Absent in formula mode. */
+  insertMarkdownAt?: (target: MathEditorInsertionTarget | null, markdown: string) => boolean | null;
   focus: (options?: MathEditorFocusOptions) => void;
   addLine: () => void;
   commitPendingTransaction: () => void;
@@ -301,6 +328,13 @@ export interface MathEditorHandle {
   captureInsertionTarget: () => MathEditorInsertionTarget | null;
   applySelectionStyle: (
     style: MathEditorSelectionStyle,
+    target?: MathEditorSelectionTarget | null,
+  ) => boolean;
+  /** The format of the selection (else of the glyph before the caret) in the active row; null: no glyph there. */
+  captureSelectionFormat: () => MathEditorSelectionFormat | null;
+  /** Sets a format on a selection, as one edit: bold and italic as given, the colors set or removed. */
+  applySelectionFormat: (
+    format: MathEditorSelectionFormat,
     target?: MathEditorSelectionTarget | null,
   ) => boolean;
   refreshLayout: () => void;
@@ -435,19 +469,6 @@ function joinLatex(left: string, right: string) {
 }
 
 const trailingCommand = /\\([\p{L}]+|[|])$/u;
-
-function hasRawLatexInput(field: MathfieldElement) {
-  return Boolean(field.shadowRoot?.querySelector(".ML__raw-latex"));
-}
-
-function rawLatexInput(field: MathfieldElement) {
-  return Array.from(
-    field.shadowRoot?.querySelectorAll<HTMLElement>(".ML__raw-latex") ?? [],
-  )
-    .filter((node) => !node.classList.contains("ML__suggestion"))
-    .map((node) => node.textContent ?? "")
-    .join("");
-}
 
 const FOCUSABLE_CONTROL_SELECTOR = [
   "a[href]",
@@ -740,6 +761,17 @@ function captureSelection(field: MathfieldElement): MathSelectionSnapshot {
 /** A row broken into lines inside the formula (Shift+Enter) is always displayed. */
 function isMultilineFormulaLatex(latex: string) {
   return /^\\begin\{(?:aligned|gathered)\}/.test(latex.trim());
+}
+
+/** OCR rows as the editor stores them: the LaTeX normalised, empty rows dropped, a multi-line formula always a
+ *  display row. */
+function editorRows(rows: readonly FormulaRowInput[]): FormulaRowInput[] {
+  return rows
+    .map((row): FormulaRowInput => {
+      const latex = normalizeChineseLatex(row.latex.replace(/\r\n?/g, "\n").trim());
+      return { latex, mode: row.mode === "inline" && !isMultilineFormulaLatex(latex) ? "inline" : "display" };
+    })
+    .filter((row) => row.latex);
 }
 
 function selectionHasContent(selection: MathSelectionSnapshot) {
@@ -1973,8 +2005,10 @@ export function FormulaField(props: FormulaFieldProps) {
         });
         const restored = clampSelection(before.selection, field.lastOffset);
         field.selection = restored;
+        // (setting the position collapses a selection: only a caret is placed that way. The selection the
+        // composition replaced was lost, the caret left at its end, 2026-11-26)
         const restoredRange = restored.ranges.at(-1);
-        if (restoredRange) field.position = restoredRange[1];
+        if (restoredRange && restoredRange[0] === restoredRange[1]) field.position = restoredRange[1];
         field.resetUndo();
         lastSnapshotRef.current = captureFieldSnapshot(field);
         compositionStartRef.current = null;
@@ -2230,8 +2264,10 @@ export function FormulaField(props: FormulaFieldProps) {
 
       event.preventDefault();
       event.stopPropagation();
+      // (Shift extends the selection the field already has)
+      const extend = event.shiftKey && field.hasFocus();
       field.focus();
-      placeCaretAtPoint(field, event.clientX, event.clientY);
+      placeCaretAtPoint(field, event.clientX, event.clientY, extend);
       field.shadowRoot
         ?.querySelector<HTMLElement>('[part="keyboard-sink"]')
         ?.focus({ preventScroll: true });
@@ -4846,7 +4882,7 @@ export const MathEditor = forwardRef<MathEditorHandle, Props>(
       }
 
       const rawLatexInputActive = hasRawLatexInput(field);
-      if (!rawLatexInputActive && isGreekLetterHotkeyPrefix(event)) {
+      if (symbolShortcutAvailable(field) && isGreekLetterHotkeyPrefix(event)) {
         event.preventDefault();
         event.stopImmediatePropagation();
         greekLetterHotkeyLineIdRef.current = lineId;
@@ -5294,7 +5330,7 @@ export const MathEditor = forwardRef<MathEditorHandle, Props>(
       if (interactionReadOnly || !target?.selections.length) return false;
       if (
         (style.kind === "color" || style.kind === "backgroundColor") &&
-        !(style.kind === "backgroundColor" && style.value === "none") &&
+        style.value !== "none" &&
         !isSafeFormulaStyleColor(style.value)
       ) {
         return false;
@@ -5402,6 +5438,67 @@ export const MathEditor = forwardRef<MathEditorHandle, Props>(
       return true;
     };
 
+    const captureSelectionFormat = (): MathEditorSelectionFormat | null => {
+      const activeLineId = activeLineIdRef.current ?? useEditorStore.getState().activeLineId;
+      const field = activeLineId ? fieldRefs.current.get(activeLineId) : undefined;
+      if (!field?.isConnected) return null;
+      const selection = captureSelection(field);
+      let range = selection.ranges.find(([start, end]) => start !== end);
+      // no selection: the glyph before the caret (Word's brush takes the format at the caret)
+      if (!range) {
+        const caret = selection.ranges[0]?.[1] ?? field.position;
+        if (caret <= 0) return null;
+        range = [caret - 1, caret];
+      }
+      const lo = Math.min(range[0], range[1]);
+      const hi = Math.max(range[0], range[1]);
+      const font = field.visualTexRangeFont([lo, hi]);
+      const colors = field.visualTexRangeColors([lo, hi]);
+      if (!font || !colors) return null;
+      return { bold: font.bold, italic: font.italic, color: colors.color, backgroundColor: colors.backgroundColor };
+    };
+
+    const applySelectionFormat = (
+      format: MathEditorSelectionFormat,
+      target: MathEditorSelectionTarget | null = captureSelectionTarget(),
+    ) => {
+      if (interactionReadOnly || !target?.selections.length) return false;
+      if (format.color && !isSafeFormulaStyleColor(format.color)) return false;
+      if (format.backgroundColor && !isSafeFormulaStyleColor(format.backgroundColor)) return false;
+      historyManager.commitPendingTransaction();
+      let changed = false;
+      for (const selectionTarget of target.selections) {
+        const field = fieldRefs.current.get(selectionTarget.lineId);
+        if (!field?.isConnected) continue;
+        const selection = clampSelection(
+          { ranges: selectionTarget.ranges, direction: selectionTarget.direction },
+          field.lastOffset,
+        );
+        if (!selectionHasContent(selection)) continue;
+        const done = applyDiscreteFormulaMutation(selectionTarget.lineId, field, "toolbar", () => {
+          for (const [start, end] of selection.ranges) {
+            const range: [number, number] = [Math.min(start, end), Math.max(start, end)];
+            if (range[0] === range[1]) continue;
+            const part = { ranges: [range], direction: "forward" as const };
+            // bold and italic are toggles: toggled only where the range differs from the format
+            for (const kind of ["bold", "italic"] as const) {
+              const font = field.visualTexRangeFont(range);
+              if (font && font[kind] !== format[kind]) toggleMathLiveSelectionStyle(field, kind, part);
+            }
+            field.applyStyle({ color: format.color ?? "none" }, { range, operation: "set" });
+            field.applyStyle({ backgroundColor: format.backgroundColor ?? "none" }, { range, operation: "set" });
+          }
+          paintMathLiveDetachedScripts(field, selection);
+          field.selection = selection;
+          return true;
+        }, false, true);
+        changed = changed || done;
+      }
+      historyManager.commitPendingTransaction();
+      lastSelectionTargetRef.current = null;
+      return changed;
+    };
+
     /**
      * After undo/redo: the row focused with the history's selection. Resolves at once: the history replay ends
      * here, so a key pressed right after undo/redo is a new edit (the focus repairs only an untouched row).
@@ -5439,6 +5536,7 @@ export const MathEditor = forwardRef<MathEditorHandle, Props>(
       target: MathEditorInsertionTarget,
       values: readonly string[],
       source: FormulaEditSource,
+      modes?: readonly FormulaLineMode[],
     ): boolean => {
       if (interactionReadOnly || values.length < 2) return false;
       const field = fieldRefs.current.get(target.lineId);
@@ -5472,11 +5570,15 @@ export const MathEditor = forwardRef<MathEditorHandle, Props>(
       field.visualTexInsertDocumentEdges(prefix, "");
       const firstLatex = normalizeFieldLatex(field);
       const template = before.lines[start.lineIndex];
+      // with the rows' kinds (OCR): the first and the last row take theirs unless they keep text of their own
+      const modeAt = (index: number, kept: string) => (modes && !kept.trim() ? modes[index] : template.mode);
       const inserted = [
-        { ...template, id: target.lineId, latex: firstLatex },
+        { ...template, id: target.lineId, latex: firstLatex, mode: modeAt(0, prefix) },
         ...values.slice(1).map((latex, index) => createFormulaLine(
           index === values.length - 2 ? lastLatex : normalizeChineseLatex(latex),
-          undefined, template.mode, template.displayStyle,
+          undefined,
+          !modes ? template.mode : index === values.length - 2 ? modeAt(values.length - 1, suffix) : modes[index + 1],
+          template.displayStyle,
         )),
       ];
       const lastLine = inserted[inserted.length - 1];
@@ -5562,8 +5664,36 @@ export const MathEditor = forwardRef<MathEditorHandle, Props>(
       target: MathEditorInsertionTarget,
       latex: string,
       source: FormulaEditSource = "ocr",
+    ): boolean => insertLatexValuesAt(target, normalizeInsertedFormulaLines(latex), source);
+
+    /** OCR rows with their kind (see MathEditorHandle.insertRowsAt). */
+    const insertRowsAt = (
+      target: MathEditorInsertionTarget,
+      rows: readonly FormulaRowInput[],
+      source: FormulaEditSource = "ocr",
     ): boolean => {
-      const values = normalizeInsertedFormulaLines(latex);
+      const typed = editorRows(rows);
+      if (!typed.length) return false;
+      // one row: it takes its kind when the insertion fills the row alone
+      const field = fieldRefs.current.get(target.lineId);
+      let fillsRow = false;
+      if (typed.length === 1 && !target.documentSelection && field?.isConnected) {
+        const range = target.ranges[0] ?? [field.lastOffset, field.lastOffset];
+        const from = Math.min(range[0], range[1]);
+        const to = Math.max(range[0], range[1]);
+        fillsRow = !field.getValue(0, from, "latex").trim() && !field.getValue(to, field.lastOffset, "latex").trim();
+      }
+      const inserted = insertLatexValuesAt(target, typed.map((row) => row.latex), source, typed.map((row) => row.mode));
+      if (inserted && fillsRow) setFormulaLineMode(target.lineId, typed[0].mode);
+      return inserted;
+    };
+
+    const insertLatexValuesAt = (
+      target: MathEditorInsertionTarget,
+      values: readonly string[],
+      source: FormulaEditSource,
+      modes?: readonly FormulaLineMode[],
+    ): boolean => {
       if (!values.length) return false;
       // An insertion belongs to the captured target, even if other rows were selected while it ran (OCR).
       if (target.documentSelection) {
@@ -5573,7 +5703,7 @@ export const MathEditor = forwardRef<MathEditorHandle, Props>(
       }
       prepareOcrAlignmentFormat(values, source);
       if (values.length > 1) {
-        return insertMultipleLatexRowsAt(target, values, source);
+        return insertMultipleLatexRowsAt(target, values, source, modes);
       }
       const value = values[0];
       if (!linesRef.current.some((line) => line.id === target.lineId)) {
@@ -5622,11 +5752,27 @@ export const MathEditor = forwardRef<MathEditorHandle, Props>(
       latex: string,
       source: FormulaEditSource = "ocr",
     ) => {
-      const values = latex
-        .replace(/\r\n?/g, "\n")
-        .split("\n")
-        .map((line) => normalizeChineseLatex(line.trim()))
-        .filter(Boolean);
+      appendValues(
+        latex
+          .replace(/\r\n?/g, "\n")
+          .split("\n")
+          .map((line) => normalizeChineseLatex(line.trim()))
+          .filter(Boolean),
+        source,
+      );
+    };
+
+    /** OCR rows with their kind appended as new rows (a multi-line formula is always a display row). */
+    const appendRows = (rows: readonly FormulaRowInput[], source: FormulaEditSource = "ocr") => {
+      const typed = editorRows(rows);
+      appendValues(typed.map((row) => row.latex), source, typed.map((row) => row.mode));
+    };
+
+    const appendValues = (
+      values: readonly string[],
+      source: FormulaEditSource,
+      modes?: readonly FormulaLineMode[],
+    ) => {
       if (!values.length) return;
       prepareOcrAlignmentFormat(values, source);
 
@@ -5638,10 +5784,10 @@ export const MathEditor = forwardRef<MathEditorHandle, Props>(
       const nextLines = replacesOnlyBlankLine
         ? values.map((value, index) =>
             index === 0
-              ? { ...currentLines[0], latex: value }
-              : createFormulaLine(value),
+              ? { ...currentLines[0], latex: value, ...(modes ? { mode: modes[0] } : {}) }
+              : createFormulaLine(value, undefined, modes?.[index]),
           )
-        : [...currentLines, ...values.map((value) => createFormulaLine(value))];
+        : [...currentLines, ...values.map((value, index) => createFormulaLine(value, undefined, modes?.[index]))];
       const lastLine = nextLines[nextLines.length - 1];
       const afterSelection: MathSelectionSnapshot = {
         ranges: [[Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER]],
@@ -5680,6 +5826,18 @@ export const MathEditor = forwardRef<MathEditorHandle, Props>(
       insertLatex,
       insertLatexAt,
       appendLatex,
+      insertRowsAt,
+      insertRows: (rows, source = "ocr") => {
+        const target = resolveTargetField();
+        if (!target) return false;
+        const selection = captureSelection(target.field);
+        return insertRowsAt(
+          { lineId: target.lineId, ranges: selection.ranges, direction: selection.direction },
+          rows,
+          source,
+        );
+      },
+      appendRows,
       focus: (options = {}) => {
         const target = options.target ?? "active";
         const lineId =
@@ -5703,6 +5861,8 @@ export const MathEditor = forwardRef<MathEditorHandle, Props>(
       captureSelectionTarget,
       captureInsertionTarget,
       applySelectionStyle,
+      captureSelectionFormat,
+      applySelectionFormat,
       setActiveLineMode: (mode) => {
         const state = useEditorStore.getState();
         const line = state.lines.find((item) => item.id === state.activeLineId) ?? state.lines[0];

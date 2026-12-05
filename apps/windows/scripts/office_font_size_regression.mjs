@@ -1034,12 +1034,10 @@ async function main() {
     const formattingControls = await waitForEvaluation(
       client,
       `(() => {
-        const selectionBold = document.querySelector('[data-formula-selection-bold]');
-        const selectionItalic = document.querySelector('[data-formula-selection-italic]');
-        const color = document.querySelector('[data-formula-selection-color]');
-        const background = document.querySelector(
-          '[data-formula-selection-background]',
-        );
+        const selectionBold = document.querySelector('[data-formula-bold]');
+        const selectionItalic = document.querySelector('[data-formula-italic]');
+        const color = document.querySelector('[data-formula-font-color]');
+        const brush = document.querySelector('[data-formula-format-brush]');
         const formattingMount = document.querySelector('.classic-bottom-formatting-slot');
         const bottomTabs = document.querySelector('.classic-bottom-tab-group');
         const formattingBounds = formattingMount?.getBoundingClientRect();
@@ -1054,7 +1052,7 @@ async function main() {
             selectionBold &&
             selectionItalic &&
             color &&
-            background &&
+            brush &&
             formattingMount &&
             bottomTabs &&
             formattingAtFarLeft
@@ -1093,7 +1091,7 @@ async function main() {
       field.selection = { ranges: [[0, field.lastOffset]], direction: 'forward' };
       return true;
     })()`);
-    await clickSelectorWithPointer(client, '[data-formula-selection-color]');
+    await clickSelectorWithPointer(client, '[data-formula-font-color]');
     await waitForEvaluation(
       client,
       `(() => ({ ready: Boolean(document.querySelector('[data-formula-color-popover="color"]')) }))()`,
@@ -1163,34 +1161,11 @@ async function main() {
     assert.ok(compactToolbarLayout.tabHeight <= 26);
     assert.ok(compactToolbarLayout.tabFontSize <= 11.5);
 
-    await clickSelectorWithPointer(client, '.canvas-input-behavior-trigger');
-    const inputBehaviorLayout = await waitForEvaluation(
-      client,
-      `(() => {
-        const popover = document.querySelector('.input-behavior-popover');
-        const tabs = document.querySelector('.classic-bottom-tabs');
-        if (!(popover instanceof HTMLElement) || !(tabs instanceof HTMLElement)) {
-          return { ready: false };
-        }
-        const popoverRect = popover.getBoundingClientRect();
-        const tabsRect = tabs.getBoundingClientRect();
-        const noDockOverlap = popoverRect.bottom <= tabsRect.top - 4;
-        return {
-          ready: noDockOverlap,
-          noDockOverlap,
-          popoverBottom: popoverRect.bottom,
-          tabsTop: tabsRect.top,
-          popoverClientHeight: popover.clientHeight,
-          popoverScrollHeight: popover.scrollHeight,
-        };
-      })()`,
-      'input behavior popover avoids the Office bottom toolbar',
-    );
-    assert.equal(inputBehaviorLayout.noDockOverlap, true);
-    await client.evaluate(`(() => {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-      return true;
-    })()`);
+    // input behaviour moved into the main app's Settings on 2026-11-27 (the Office editor reads it from there)
+    const inputBehaviorLayout = await client.evaluate(`({
+      headerButton: Boolean(document.querySelector('.canvas-input-behavior-trigger, .input-behavior-menu')),
+    })`);
+    assert.equal(inputBehaviorLayout.headerButton, false);
     await client.send('Emulation.clearDeviceMetricsOverride');
     if (process.argv.includes('--layout-only')) {
       console.log(JSON.stringify({
@@ -1217,10 +1192,9 @@ async function main() {
       };
       field.position = field.lastOffset;
       const before = field.value;
-      document.querySelector('[data-formula-selection-bold]')?.click();
-      document.querySelector('[data-formula-selection-italic]')?.click();
-      document.querySelector('[data-formula-selection-color]')?.click();
-      document.querySelector('[data-formula-selection-background]')?.click();
+      // (with nothing selected the font color opens its palette for what is typed next: not clicked here)
+      document.querySelector('[data-formula-bold]')?.click();
+      document.querySelector('[data-formula-italic]')?.click();
       return {
         before,
         after: field.value,
@@ -1243,7 +1217,7 @@ async function main() {
       field.selection = { ranges: [[0, 3]], direction: 'forward' };
       return true;
     })()`);
-    await clickSelectorWithPointer(client, '[data-formula-selection-bold]');
+    await clickSelectorWithPointer(client, '[data-formula-bold]');
     const selectedBold = await waitForEvaluation(
       client,
       `(() => {
@@ -1306,7 +1280,7 @@ async function main() {
       field.selection = { ranges: [[0, field.lastOffset]], direction: 'forward' };
       return true;
     })()`);
-    await clickSelectorWithPointer(client, '[data-formula-selection-italic]');
+    await clickSelectorWithPointer(client, '[data-formula-italic]');
     const selectedUpright = await client.evaluate(`(() => {
       const field = document.querySelector('math-field');
       return field?.value?.replace(/\s+/g, '') ?? '';
@@ -1318,7 +1292,7 @@ async function main() {
       field.selection = { ranges: [[0, field.lastOffset]], direction: 'forward' };
       return true;
     })()`);
-    await clickSelectorWithPointer(client, '[data-formula-selection-italic]');
+    await clickSelectorWithPointer(client, '[data-formula-italic]');
     const selectedItalic = await client.evaluate(`(() => {
       const field = document.querySelector('math-field');
       return field?.value?.replace(/\s+/g, '') ?? '';
@@ -1329,7 +1303,7 @@ async function main() {
       const field = document.querySelector('math-field');
       if (!field) return false;
       field.selection = { ranges: [[0, 2]], direction: 'forward' };
-      document.querySelector('[data-formula-selection-color]')?.click();
+      document.querySelector('[data-formula-font-color]')?.click();
       return true;
     })()`);
     await waitForEvaluation(
@@ -1361,41 +1335,6 @@ async function main() {
     assert.equal(selectedColor.color, "all");
     assert.equal(selectedColor.popoverOpen, false);
 
-    await client.evaluate(`(() => {
-      const field = document.querySelector('math-field');
-      if (!field) return false;
-      field.selection = { ranges: [[2, 4]], direction: 'forward' };
-      document.querySelector('[data-formula-selection-background]')?.click();
-      return true;
-    })()`);
-    await waitForEvaluation(
-      client,
-      `(() => ({
-        ready: Boolean(
-          document.querySelector(
-            '[data-formula-color-popover="backgroundColor"] [data-formula-color="#fef3c7"]',
-          ),
-        ),
-      }))()`,
-      "formula background color popover",
-    );
-    await client.evaluate(`(() => {
-      document.querySelector(
-        '[data-formula-color-popover="backgroundColor"] [data-formula-color="#fef3c7"]',
-      )?.click();
-      return true;
-    })()`);
-    const selectedBackground = await client.evaluate(`(() => {
-      const field = document.querySelector('math-field');
-      if (!field) return { background: 'none' };
-      field.selection = { ranges: [[2, 4]], direction: 'forward' };
-      return {
-        background: field.queryStyle({ backgroundColor: '#fef3c7' }),
-        popoverOpen: Boolean(document.querySelector('[data-formula-color-popover]')),
-      };
-    })()`);
-    assert.equal(selectedBackground.background, "all");
-    assert.equal(selectedBackground.popoverOpen, false);
     const laterColorState = await client.evaluate(`(() => {
       const field = document.querySelector('math-field');
       if (!field) return null;
@@ -1415,7 +1354,6 @@ async function main() {
       field.selection = { ranges: [[end - 1, end]], direction: 'forward' };
       return {
         color: field.queryStyle({ color: '#dc2626' }),
-        background: field.queryStyle({ backgroundColor: '#fef3c7' }),
       };
     })()`);
     assert.notEqual(
@@ -1423,11 +1361,7 @@ async function main() {
       "all",
       "Selection text color must not affect later input",
     );
-    assert.notEqual(
-      laterColorState?.background,
-      "all",
-      "Selection background color must not affect later input",
-    );
+
 
     await client.evaluate(`(() => {
       const field = document.querySelector('math-field');

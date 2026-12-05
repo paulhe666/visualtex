@@ -3,12 +3,12 @@
 // export) and an editor handle so that formula commands from the rest of the app (tools, tiles, OCR) go into the
 // document.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import type { Node } from "prosemirror-model";
 import { NodeSelection, Selection, TextSelection } from "prosemirror-state";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { EditorView } from "prosemirror-view";
 import { strToU8, unzipSync, zipSync } from "fflate";
-import { GraduationCap } from "lucide-react";
 import {
   decodeText,
   documentSchema,
@@ -33,7 +33,7 @@ import { useEditorStore } from "../stores/editorStore";
 import type { LatexCommand } from "../types/command";
 import { DocumentTextToolbar } from "./DocumentControls";
 import { DocumentEditor, portableFormulaLatex, type DocumentEditorHandle } from "./DocumentEditor";
-import { DocumentLibrary, DocumentLibraryToggle, type DocumentExportFormat, type DocumentLibraryActions } from "./DocumentLibrary";
+import { DocumentLibrary, type DocumentExportFormat, type DocumentLibraryActions } from "./DocumentLibrary";
 import {
   chooseDocumentFile,
   chooseExportPath,
@@ -217,10 +217,41 @@ function createDocumentEditorAdapter(document: () => DocumentEditorHandle | null
     view.focus();
     return done;
   };
+  // A recognised page (local OCR): its Markdown pasted at the place, text and formulas as pasted Markdown is. An open
+  // formula at the place takes only a formula: null, the rows go in through insertLatexAt (the place kept for it).
+  // An open formula at the place (the caret's when no place is given) takes only a formula.
+  const placeIsInFormula = (target: MathEditorInsertionTarget | null) => {
+    const place = target ? places.get(target.lineId) : undefined;
+    const open = openDocumentFormula();
+    return target
+      ? Boolean(place?.formula && open && open.field === place.formula.field && open.field.isConnected)
+      : Boolean(open);
+  };
+  const insertMarkdownAt = (target: MathEditorInsertionTarget | null, markdown: string): boolean | null => {
+    const view = document()?.view();
+    if (!view) return false;
+    const place = target ? places.get(target.lineId) : undefined;
+    if (placeIsInFormula(target)) return null;
+    if (target) places.delete(target.lineId);
+    const text = markdown.trim();
+    if (!text) return false;
+    if (place && place.doc === view.state.doc) {
+      const max = view.state.doc.content.size;
+      try {
+        view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, Math.min(place.from, max), Math.min(place.to, max))));
+      } catch {
+        // The place is gone: the caret's place now.
+      }
+    }
+    view.pasteText(text);
+    view.focus();
+    return true;
+  };
   return {
     insertCommand,
     insertLatex,
     insertLatexAt,
+    insertMarkdownAt,
     appendLatex: insertLatex,
     focus: () => document()?.focus(),
     addLine: () => undefined,
@@ -230,6 +261,8 @@ function createDocumentEditorAdapter(document: () => DocumentEditorHandle | null
     captureSelectionTarget: () => null,
     captureInsertionTarget,
     applySelectionStyle: () => false,
+    captureSelectionFormat: () => null,
+    applySelectionFormat: () => false,
     refreshLayout: () => undefined,
     setActiveLineMode: () => false,
     // the formula rows' history snapshots: the document keeps its own history
@@ -243,6 +276,9 @@ interface Props {
   editorRef: RefObject<MathEditorHandle | null>;
   /** An image pasted or dropped into the document: the app's OCR, the formula going in at `target`. */
   onPasteImage?: (file: File, target: MathEditorInsertionTarget) => void;
+  /** The app header's place for the document's toolbar (the main window); none: the toolbar is a row above the
+   *  document (the keypad window, other hosts). */
+  toolbarMount?: HTMLElement | null;
 }
 
 /**
@@ -296,7 +332,7 @@ function restorePlace(id: string, view: EditorView | null | undefined) {
   window.setTimeout(stop, 2100);
 }
 
-export function DocumentWorkspace({ editorRef, onPasteImage }: Props) {
+export function DocumentWorkspace({ editorRef, onPasteImage, toolbarMount }: Props) {
   const documentRef = useRef<DocumentEditorHandle>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const language = useEditorStore((state) => state.language);
@@ -344,18 +380,22 @@ export function DocumentWorkspace({ editorRef, onPasteImage }: Props) {
   // The formula input method's shortcut, pressed while this window has the keyboard (documentFormulaShortcut.ts): an
   // inline or a display formula at the caret, opened for typing (in English while it is open, when the setting says
   // so). An open formula keeps the keyboard, and so does another text field of the window that has it (the source
-  // panel, a search box).
+  // panel, a search box); keys the window saw itself count only in the document (not in a dialog, such as the
+  // shortcut recorder of Settings).
   useEffect(
     () =>
-      watchFormulaShortcut((display) => {
+      watchFormulaShortcut((display, keyPress) => {
         const editor = documentRef.current;
-        if (!editor || !window.document.hasFocus() || useDocumentModeStore.getState().content !== "document") return;
-        if (openDocumentFormula() || typingOutside(editor.view()?.dom)) return;
-        if (!editor.run(display ? insertDisplayFormula : insertInlineFormula)) return;
+        if (!editor || !window.document.hasFocus() || useDocumentModeStore.getState().content !== "document") return false;
+        const root = editor.view()?.dom;
+        if (keyPress && !(keyPress.target === window.document.body || (root && keyPress.target instanceof window.Node && root.contains(keyPress.target)))) return false;
+        if (openDocumentFormula() || typingOutside(root)) return false;
+        if (!editor.run(display ? insertDisplayFormula : insertInlineFormula)) return false;
         englishWhileFormulaOpen(() => {
           const view = documentRef.current?.view();
           return !!view && !!openFormulaId(view.state);
         });
+        return true;
       }),
     [],
   );
@@ -977,21 +1017,9 @@ export function DocumentWorkspace({ editorRef, onPasteImage }: Props) {
     <section className={"vtx-document-workspace" + (libraryOpen ? " has-library" : "")} aria-label={t("Document", "文档")}>
       {libraryOpen && <DocumentLibrary isEn={isEn} library={library} currentId={currentId} actions={libraryActions} />}
       <div className="vtx-document-main">
-        {/* the document's own buttons above it; the formula tools stay in the bottom dock */}
-        <DocumentTextToolbar
-          leading={libraryOpen ? null : <DocumentLibraryToggle isEn={isEn} />}
-          trailing={
-            <button
-              type="button"
-              className="icon-button compact formula-formatting-button vtx-tutorial-button"
-              title={t("Tutorials", "教程")}
-              aria-label={t("Tutorials", "教程")}
-              onClick={() => setTutorialOpen(true)}
-            >
-              <GraduationCap size={16} />
-            </button>
-          }
-        />
+        {/* the document's own buttons: in the header row when the app has one (more room for the page), else above
+            the document; the formula tools stay in the bottom dock */}
+        {toolbarMount ? createPortal(<DocumentTextToolbar />, toolbarMount) : <DocumentTextToolbar />}
         <DocumentEditor
           ref={documentRef}
           onChange={onChange}

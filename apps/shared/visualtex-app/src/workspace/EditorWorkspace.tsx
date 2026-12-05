@@ -19,31 +19,36 @@ import {
   Code2,
   Copy,
   EyeOff,
-  FileDown,
-  Highlighter,
+  ImageUp,
   Italic,
+  Keyboard,
+  LayoutGrid,
+  Library,
   Minus,
   MoveHorizontal,
-  Palette,
   PanelBottomClose,
   PanelBottomOpen,
   PanelRightOpen,
+  PanelsTopLeft,
+  Paintbrush,
   Plus,
-  ScanLine,
-  Type,
+  ScanText,
   X,
+  Hash,
 } from "lucide-react";
 import {
   MathEditor,
+  type MathEditorSelectionFormat,
   type MathEditorSelectionTarget,
 } from "../editor/MathEditor";
 import { DocumentWorkspace } from "../document/DocumentWorkspace";
 import { DocumentControls } from "../document/DocumentControls";
 import { DocumentSourceView } from "../document/DocumentSourceView";
-import { DOCUMENT_COPY_MARKDOWN_EVENT } from "../document/documentEvents";
 import { useDocumentModeStore } from "../stores/documentModeStore";
-import { documentCounts, stepDocumentZoom, useDocumentEditorStore, DOCUMENT_ZOOMS } from "../stores/documentEditorStore";
-import { InputBehaviorMenu } from "../components/InputBehaviorMenu";
+import { stepDocumentZoom, useDocumentEditorStore, DOCUMENT_ZOOMS } from "../stores/documentEditorStore";
+import { useDocumentLibraryStore } from "../document/documentLibraryApi";
+import { HeaderMenu, type HeaderMenuItem } from "../components/HeaderMenu";
+import { FontColorIcon } from "../components/FontColorIcon";
 import { trackHorizontalOverflow } from "../runtime/horizontalOverflowState";
 import { trackPriorityCollapse } from "../runtime/priorityCollapse";
 import { readLocalStorage, writeLocalStorage } from "../runtime/safeStorage";
@@ -60,7 +65,6 @@ import {
   MIN_CLASSIC_DOCK_HEIGHT,
   MIN_CLASSIC_TILE_WIDTH,
   MIN_EDITOR_ZOOM,
-  joinFormulaLines,
   useEditorStore,
 } from "../stores/editorStore";
 import { onButtonShortcut } from "../shortcuts/buttonShortcuts";
@@ -94,19 +98,6 @@ const formulaTextColorPresets = [
   "#db2777",
 ] as const;
 
-const formulaBackgroundColorPresets = [
-  "#fef3c7",
-  "#fed7aa",
-  "#fecaca",
-  "#fbcfe8",
-  "#ddd6fe",
-  "#bfdbfe",
-  "#a5f3fc",
-  "#bbf7d0",
-  "#e5e7eb",
-] as const;
-
-type FormulaColorMenu = "color" | "backgroundColor";
 type ClassicResizeTarget = "tiles" | "dock";
 
 const compactOfficeTileBreakpoint = 760;
@@ -196,10 +187,16 @@ function officeHeaderFits(header: HTMLElement) {
 }
 
 const customFormulaTextColorsStorageKey = "visualtex-custom-formula-text-colors";
-const customFormulaBackgroundColorsStorageKey =
-  "visualtex-custom-formula-background-colors";
 const maximumCustomFormulaColors = 8;
 
+/** A formatting button's tooltip: its name, then what Ctrl+click (Command+click on macOS) turns on. */
+function formulaModeTitle(isEn: boolean, name: string, mode: string) {
+  return isEn
+    ? `${name}\n${onPlatform("Ctrl", "⌘")}+click: ${mode}`
+    : `${name}\n${onPlatform("Ctrl", "⌘")}+左键：${mode}`;
+}
+
+/** "A" over a bar in the chosen font color (the bar's color: --formula-format-color). */
 function PortalOrInline({
   target,
   children,
@@ -236,15 +233,18 @@ function persistCustomFormulaColors(storageKey: string, colors: string[]) {
 
 export function EditorWorkspace({
   mode,
-  showFileActions,
   showOfficeActions,
   showOcrActions,
   officeHeaderLeadingControls,
   officeHeaderTrailingActions,
   desktopHeaderControls,
   desktopTopToolsMount,
+  documentToolbarMount,
   keypadMode = false,
-  onOpenExport,
+  onOpenImageOcr,
+  onKeypadToggle,
+  keypadShortcut,
+  latexFormatControl,
   editorRef,
   editorInstanceKey,
   sourceDocumentRevision = 0,
@@ -266,10 +266,12 @@ export function EditorWorkspace({
   silentOcrEnabled = false,
   silentOcrShortcut = SILENT_OCR_SHORTCUT,
   onSilentOcrEnabledChange,
+  keepEquationNumbers = true,
+  onKeepEquationNumbersChange,
   ocrOverlay,
 }: EditorWorkspaceProps) {
-  const [quickOcrModeMenuOpen, setQuickOcrModeMenuOpen] = useState(false);
-  const quickOcrModeMenuRef = useRef<HTMLDivElement>(null);
+  const documentLibraryOpen = useDocumentLibraryStore((state) => state.open);
+  const setDocumentLibraryOpen = useDocumentLibraryStore((state) => state.setOpen);
   const [classicDockOpen, setClassicDockOpenState] = useState(() =>
     readWorkspacePanelOpen(mode, "toolbar"),
   );
@@ -291,29 +293,30 @@ export function EditorWorkspace({
   const [standardPanelWidth, setStandardPanelWidth] = useState(() =>
     readStandardPanelWidth(mode),
   );
-  const [formulaColorMenu, setFormulaColorMenu] =
-    useState<FormulaColorMenu | null>(null);
+  const [formulaColorMenu, setFormulaColorMenu] = useState(false);
   const formulaColorMenuRef = useRef<HTMLDivElement>(null);
   const formulaColorPopoverRef = useRef<HTMLDivElement>(null);
   const [formulaColorPopoverStyle, setFormulaColorPopoverStyle] =
     useState<CSSProperties>();
   const formulaSelectionTargetRef = useRef<MathEditorSelectionTarget | null>(null);
+  // the armed format brush: the format it paints, whether it stays on, and the selection it was taken from
+  const [formatBrush, setFormatBrush] = useState<{
+    format: MathEditorSelectionFormat;
+    sticky: boolean;
+    source: MathEditorSelectionTarget | null;
+  } | null>(null);
   const workspaceTheme = useEditorStore((state) => state.theme);
   const documentContent = useDocumentModeStore((state) => state.content === "document");
   // Document mode (docs/document-editor/DESIGN.md §6.4): the document takes the rows' place in the same workspace —
   // the bottom bar (its formatting strip shows the document's controls), the formula tools, the tiles, the LaTeX
-  // source (the document's, read-only), quick OCR and the status bar are the formula mode's.
+  // source (the document's, read-only) and quick OCR are the formula mode's.
   const documentMode = documentContent && mode === "desktop" && !keypadMode;
-  const documentState = useDocumentEditorStore((store) => (documentMode ? store.state : null));
   // the page's zoom: fitted to the window's width (the default) or the one + / - chose
   const documentZoom = useDocumentEditorStore((store) => store.effectiveZoom);
   const documentFitWidth = useDocumentEditorStore((store) => store.fitWidth);
   const setDocumentFitWidth = useDocumentEditorStore((store) => store.setFitWidth);
   const setDocumentZoom = useDocumentEditorStore((store) => store.setZoom);
-  const documentWords = useMemo(() => documentCounts(documentState), [documentState?.doc]);
-  const customFormulaColorDraftRef = useRef<
-    Record<FormulaColorMenu, string | null>
-  >({ color: null, backgroundColor: null });
+  const customFormulaColorDraftRef = useRef<string | null>(null);
   const workspaceRef = useRef<HTMLElement>(null);
   const classicEditorBodyRef = useRef<HTMLDivElement>(null);
   const activeResizeCleanupRef = useRef<(() => void) | null>(null);
@@ -337,30 +340,17 @@ export function EditorWorkspace({
     persistedClassicDockHeight,
   );
   const [formulaTextColor, setFormulaTextColor] = useState("#2563eb");
-  const [formulaBackgroundColor, setFormulaBackgroundColor] = useState("#fef3c7");
   const [persistentFormulaBold, setPersistentFormulaBold] = useState(false);
-  const [persistentFormulaShape, setPersistentFormulaShape] = useState<
-    "auto" | "italic" | "upright"
-  >("auto");
+  const [persistentFormulaItalic, setPersistentFormulaItalic] = useState(false);
   const [
     persistentFormulaTextColorEnabled,
     setPersistentFormulaTextColorEnabled,
   ] = useState(false);
-  const [
-    persistentFormulaBackgroundColorEnabled,
-    setPersistentFormulaBackgroundColorEnabled,
-  ] = useState(false);
   const [formulaTextColorPickerValue, setFormulaTextColorPickerValue] =
     useState("#2563eb");
-  const [formulaBackgroundColorPickerValue, setFormulaBackgroundColorPickerValue] =
-    useState("#fef3c7");
   const [customFormulaTextColors, setCustomFormulaTextColors] = useState(() =>
     loadCustomFormulaColors(customFormulaTextColorsStorageKey),
   );
-  const [customFormulaBackgroundColors, setCustomFormulaBackgroundColors] =
-    useState(() =>
-      loadCustomFormulaColors(customFormulaBackgroundColorsStorageKey),
-    );
   const [sourceDraftFallback, setSourceDraftFallback] = useState<{
     source: string;
     error: string;
@@ -409,7 +399,126 @@ export function EditorWorkspace({
     (item) => item.group === "api",
   );
   const isOfficeWorkspace = mode !== "desktop";
-  const latex = joinFormulaLines(lines);
+
+  // 识别▾ (2026-11-27): every way in to OCR and its choices, one header button
+  const recognizeMenuItems: HeaderMenuItem[] = [];
+  if (showOcrActions) {
+    if (onQuickOcr) {
+      recognizeMenuItems.push({
+        kind: "action",
+        id: "screen",
+        label: isEn ? "Screenshot" : "截图识别",
+        icon: <Camera size={15} />,
+        disabled: ocrBusy,
+        onSelect: onQuickOcr,
+      });
+    }
+    if (onOpenImageOcr) {
+      recognizeMenuItems.push({
+        kind: "action",
+        id: "image",
+        label: isEn ? "Image file…" : "图片文件识别…",
+        icon: <ImageUp size={15} />,
+        onSelect: onOpenImageOcr,
+      });
+    }
+    if (onQuickOcr && onSilentOcrEnabledChange) {
+      recognizeMenuItems.push({
+        kind: "check",
+        id: "silent",
+        label: isEn ? "Background OCR" : "后台识别",
+        icon: <EyeOff size={15} />,
+        shortcut: silentOcrShortcut,
+        checked: silentOcrEnabled,
+        onSelect: () => onSilentOcrEnabledChange(!silentOcrEnabled),
+      });
+    }
+    if (onKeepEquationNumbersChange) {
+      recognizeMenuItems.push({
+        kind: "check",
+        id: "numbers",
+        label: isEn ? "Keep equation numbers" : "保留编号",
+        icon: <Hash size={15} />,
+        checked: keepEquationNumbers,
+        onSelect: () => onKeepEquationNumbersChange(!keepEquationNumbers),
+      });
+    }
+    if (onQuickOcr && onQuickOcrCaptureModeChange && QUICK_OCR_CAPTURE_MODES.length > 1) {
+      recognizeMenuItems.push({ kind: "section", id: "capture", label: isEn ? "Screenshot" : "截图方式" });
+      for (const item of QUICK_OCR_CAPTURE_MODES) {
+        recognizeMenuItems.push({
+          kind: "radio",
+          id: `capture-${item.id}`,
+          label: item.option[isEn ? 1 : 0],
+          checked: quickOcrCaptureMode === item.id,
+          onSelect: () => onQuickOcrCaptureModeChange(item.id),
+        });
+      }
+    }
+    if (!keypadMode && ocrRecognizer && onOcrRecognizerChange) {
+      for (const [group, title] of [
+        [localOcrRecognizers, isEn ? "Local" : "本地识别"],
+        [apiOcrRecognizers, isEn ? "OCR APIs" : "OCR API"],
+      ] as const) {
+        if (group.length === 0) continue;
+        recognizeMenuItems.push({ kind: "section", id: `recognizer-${title}`, label: title });
+        for (const item of group) {
+          recognizeMenuItems.push({
+            kind: "radio",
+            id: `recognizer-${item.id}`,
+            label: isEn ? item.labelEn : item.labelZh,
+            checked: ocrRecognizer === item.id,
+            disabled: ocrBusy,
+            onSelect: () => onOcrRecognizerChange(item.id),
+          });
+        }
+      }
+    }
+  }
+  // 视图▾ (2026-11-27): the main window's panels and modes
+  const viewMenuItems: HeaderMenuItem[] = [];
+  if (!isOfficeWorkspace && !keypadMode) {
+    if (onKeypadToggle) {
+      viewMenuItems.push({
+        kind: "action",
+        id: "keypad",
+        label: isEn ? "Keypad" : "小键盘",
+        icon: <Keyboard size={15} />,
+        shortcut: keypadShortcut,
+        onSelect: onKeypadToggle,
+      });
+    }
+    if (editorLayout === "classic") {
+      viewMenuItems.push({
+        kind: "check",
+        id: "tiles",
+        label: isEn ? "Formula tiles" : "公式磁贴",
+        icon: <LayoutGrid size={15} />,
+        checked: sidebarOpen,
+        onSelect: () => onSidebarOpenChange(!sidebarOpen),
+      });
+    }
+    if (documentMode) {
+      viewMenuItems.push(
+        {
+          kind: "check",
+          id: "library",
+          label: isEn ? "Documents" : "文档库",
+          icon: <Library size={15} />,
+          checked: documentLibraryOpen,
+          onSelect: () => setDocumentLibraryOpen(!documentLibraryOpen),
+        },
+        {
+          kind: "check",
+          id: "fit-width",
+          label: isEn ? "Fit width" : "适应宽度",
+          icon: <MoveHorizontal size={15} />,
+          checked: documentFitWidth,
+          onSelect: () => setDocumentFitWidth(!documentFitWidth),
+        },
+      );
+    }
+  }
   const sourceLatex = useMemo(
     () => storedLatexToUser(formatLatexSourceForEditor(formatFormulaLinesUniversal(lines, latexFormatProfile))),
     // examZhSymbols: storedLatexToUser reads the setting
@@ -531,27 +640,42 @@ export function EditorWorkspace({
     setSourceDraftFallback(null);
   }, [latexCodeFormat]);
 
+  // The armed brush paints the next selection made with the mouse (every one while it stays on); Escape puts it down.
   useEffect(() => {
-    if (!quickOcrModeMenuOpen) return;
-    const close = (event: PointerEvent) => {
-      if (
-        event.target instanceof Node &&
-        quickOcrModeMenuRef.current?.contains(event.target)
-      ) {
-        return;
-      }
-      setQuickOcrModeMenuOpen(false);
+    if (!formatBrush) return;
+    const fields = [...document.querySelectorAll<HTMLElement>("math-field")];
+    document.body.dataset.formatBrush = "";
+    for (const field of fields) field.toggleAttribute("data-format-brush", true);
+    let source = formatBrush.source;
+    const same = (a: MathEditorSelectionTarget | null, b: MathEditorSelectionTarget | null) =>
+      JSON.stringify(a?.selections ?? null) === JSON.stringify(b?.selections ?? null);
+    let timer = 0;
+    const paint = (event: PointerEvent) => {
+      if (event.button !== 0) return;
+      if (event.target instanceof Element && event.target.closest("[data-formula-format-brush]")) return;
+      window.clearTimeout(timer);
+      // after the editor has settled the selection the press made
+      timer = window.setTimeout(() => {
+        const target = editorRef.current?.captureSelectionTarget() ?? null;
+        if (!target || same(target, source)) return;
+        source = target;
+        editorRef.current?.applySelectionFormat(formatBrush.format, target);
+        if (!formatBrush.sticky) setFormatBrush(null);
+      }, 0);
     };
-    const closeFromKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setQuickOcrModeMenuOpen(false);
+    const putDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setFormatBrush(null);
     };
-    document.addEventListener("pointerdown", close, true);
-    document.addEventListener("keydown", closeFromKey, true);
+    document.addEventListener("pointerup", paint, true);
+    document.addEventListener("keydown", putDown, true);
     return () => {
-      document.removeEventListener("pointerdown", close, true);
-      document.removeEventListener("keydown", closeFromKey, true);
+      window.clearTimeout(timer);
+      document.removeEventListener("pointerup", paint, true);
+      document.removeEventListener("keydown", putDown, true);
+      delete document.body.dataset.formatBrush;
+      for (const field of fields) field.removeAttribute("data-format-brush");
     };
-  }, [quickOcrModeMenuOpen]);
+  }, [formatBrush]);
 
   useEffect(() => {
     if (!formulaColorMenu) return;
@@ -563,14 +687,14 @@ export function EditorWorkspace({
       ) {
         return;
       }
-      setFormulaColorMenu(null);
+      setFormulaColorMenu(false);
       formulaSelectionTargetRef.current = null;
     };
     const closeFromKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
-        setFormulaColorMenu(null);
+        setFormulaColorMenu(false);
         formulaSelectionTargetRef.current = null;
       }
     };
@@ -615,9 +739,7 @@ export function EditorWorkspace({
     }
     const place = () => {
       const trigger = formulaColorMenuRef.current?.querySelector<HTMLElement>(
-        formulaColorMenu === "color"
-          ? "[data-formula-selection-color]"
-          : "[data-formula-selection-background]",
+        "[data-formula-font-color]",
       );
       if (!trigger) return;
       const rect = trigger.getBoundingClientRect();
@@ -949,6 +1071,7 @@ export function EditorWorkspace({
     if (liveTarget) formulaSelectionTargetRef.current = liveTarget;
   };
 
+  /** Bold or italic on the selection; false when nothing is selected. */
   const applySelectedFormulaStyle = (kind: "bold" | "italic") => {
     const target =
       formulaSelectionTargetRef.current ??
@@ -956,109 +1079,113 @@ export function EditorWorkspace({
       null;
     if (target) editorRef.current?.applySelectionStyle({ kind }, target);
     formulaSelectionTargetRef.current = null;
+    return Boolean(target);
   };
 
-  const applySelectedFormulaStyleFromPointer = (
-    event: ReactPointerEvent<HTMLButtonElement>,
+  /**
+   * Bold / italic: a click sets the selection bold (italic) or back; Ctrl+click (Command on macOS) turns the mode on
+   * or off, in which what is typed next is bold (italic). A click with nothing selected ends the mode.
+   */
+  const pressFormulaStyle = (
+    event: ReactPointerEvent<HTMLButtonElement> | null,
     kind: "bold" | "italic",
   ) => {
-    preserveFormulaSelection(event);
-    applySelectedFormulaStyle(kind);
+    if (event) preserveFormulaSelection(event);
+    const setMode = kind === "bold" ? setPersistentFormulaBold : setPersistentFormulaItalic;
+    if (event && primaryModifierOnly(event)) {
+      formulaSelectionTargetRef.current = null;
+      setMode((enabled) => !enabled);
+      return;
+    }
+    if (!applySelectedFormulaStyle(kind)) setMode(false);
   };
 
-  const toggleFormulaColorMenu = (kind: FormulaColorMenu) => {
+  /**
+   * The format brush: a click takes the format of the selection (else of the glyph before the caret) and paints it on
+   * the next selection made with the mouse; Ctrl+click (Command on macOS) keeps painting until it is pressed again or
+   * Escape is pressed.
+   */
+  const pressFormatBrush = (event: ReactPointerEvent<HTMLButtonElement> | null) => {
+    if (event) preserveFormulaFocus(event);
+    if (formatBrush) {
+      setFormatBrush(null);
+      return;
+    }
+    const format = editorRef.current?.captureSelectionFormat() ?? null;
+    if (!format) return;
+    setFormatBrush({
+      format,
+      sticky: Boolean(event && primaryModifierOnly(event)),
+      source: editorRef.current?.captureSelectionTarget() ?? null,
+    });
+  };
+
+  const toggleFormulaColorMenu = () => {
     const selection =
       formulaSelectionTargetRef.current ??
       editorRef.current?.captureSelectionTarget() ??
       null;
-    // The palette is also the color chooser for persistent typing. Opening it
+    // The palette is also the color chooser for typing. Opening it
     // without a selection must not synthesize or move a MathLive selection.
     formulaSelectionTargetRef.current = selection;
-    setFormulaColorMenu((current) => {
-      if (current === kind) {
-        formulaSelectionTargetRef.current = null;
-        return null;
-      }
-      return kind;
+    setFormulaColorMenu((open) => {
+      if (open) formulaSelectionTargetRef.current = null;
+      return !open;
     });
   };
 
-  const applySelectedFormulaColor = (
-    kind: FormulaColorMenu,
-    value: string,
-  ) => {
+  /**
+   * A color from the palette ("none": automatic): on the selection only when there is one; else the color of what is
+   * typed next (automatic: typing in the formula's own color again).
+   */
+  const applySelectedFormulaColor = (value: string) => {
     const target = formulaSelectionTargetRef.current;
     if (target) {
-      editorRef.current?.applySelectionStyle({ kind, value }, target);
+      editorRef.current?.applySelectionStyle({ kind: "color", value }, target);
+    } else {
+      setPersistentFormulaTextColorEnabled(value !== "none");
     }
-    if (kind === "color") {
+    if (value !== "none") {
       setFormulaTextColor(value);
       setFormulaTextColorPickerValue(value);
-    } else if (value !== "none") {
-      setFormulaBackgroundColor(value);
-      setFormulaBackgroundColorPickerValue(value);
     }
-    setFormulaColorMenu(null);
+    setFormulaColorMenu(false);
     formulaSelectionTargetRef.current = null;
   };
 
-  const updateCustomFormulaColors = (
-    kind: FormulaColorMenu,
-    updater: (colors: string[]) => string[],
-  ) => {
-    const storageKey =
-      kind === "color"
-        ? customFormulaTextColorsStorageKey
-        : customFormulaBackgroundColorsStorageKey;
-    const setter =
-      kind === "color"
-        ? setCustomFormulaTextColors
-        : setCustomFormulaBackgroundColors;
-    setter((current) => {
+  const updateCustomFormulaColors = (updater: (colors: string[]) => string[]) => {
+    setCustomFormulaTextColors((current) => {
       const next = updater(current);
-      persistCustomFormulaColors(storageKey, next);
+      persistCustomFormulaColors(customFormulaTextColorsStorageKey, next);
       return next;
     });
   };
 
-  const beginCustomFormulaColorSelection = (kind: FormulaColorMenu) => {
-    customFormulaColorDraftRef.current[kind] = null;
+  const beginCustomFormulaColorSelection = () => {
+    customFormulaColorDraftRef.current = null;
   };
 
-  const saveCustomFormulaColor = (
-    kind: FormulaColorMenu,
-    value: string,
-  ) => {
+  const saveCustomFormulaColor = (value: string) => {
     const normalized = normalizeCustomFormulaColor(value);
     if (!normalized) return;
-    if (kind === "color") setFormulaTextColorPickerValue(normalized);
-    else setFormulaBackgroundColorPickerValue(normalized);
-
-    const presets =
-      kind === "color"
-        ? formulaTextColorPresets
-        : formulaBackgroundColorPresets;
-    if ((presets as readonly string[]).includes(normalized)) return;
-
-    const previousDraft = customFormulaColorDraftRef.current[kind];
-    updateCustomFormulaColors(kind, (current) => [
+    setFormulaTextColorPickerValue(normalized);
+    if ((formulaTextColorPresets as readonly string[]).includes(normalized)) return;
+    const previousDraft = customFormulaColorDraftRef.current;
+    updateCustomFormulaColors((current) => [
       normalized,
       ...current.filter(
         (color) => color !== normalized && color !== previousDraft,
       ),
     ].slice(0, maximumCustomFormulaColors));
-    customFormulaColorDraftRef.current[kind] = normalized;
+    customFormulaColorDraftRef.current = normalized;
   };
 
-  const removeCustomFormulaColor = (
-    kind: FormulaColorMenu,
-    color: string,
-  ) => {
-    updateCustomFormulaColors(kind, (current) =>
+  const removeCustomFormulaColor = (color: string) => {
+    updateCustomFormulaColors((current) =>
       current.filter((item) => item !== color),
     );
-    if (customFormulaColorDraftRef.current[kind] === color) {
-      customFormulaColorDraftRef.current[kind] = null;
+    if (customFormulaColorDraftRef.current === color) {
+      customFormulaColorDraftRef.current = null;
     }
   };
 
@@ -1120,11 +1247,6 @@ export function EditorWorkspace({
     return parsed;
   };
 
-  const copySource = () => {
-    if (documentMode) window.dispatchEvent(new Event(DOCUMENT_COPY_MARKDOWN_EVENT));
-    else void onCopy();
-  };
-
   const renderSourceEditor = ({
     showCollapseAction = true,
     showCopyAction = true,
@@ -1156,7 +1278,7 @@ export function EditorWorkspace({
       return (
         <section className="editor-surface document-editor-surface">
           {/* the document library, the document's own buttons and the page; the formula tools stay in the bottom dock */}
-          <DocumentWorkspace editorRef={editorRef} onPasteImage={showOcrActions ? onPasteImage : undefined} />
+          <DocumentWorkspace editorRef={editorRef} onPasteImage={showOcrActions ? onPasteImage : undefined} toolbarMount={documentToolbarMount} />
           {/* OCR's progress, as over the formula rows */}
           {ocrOverlay}
         </section>
@@ -1208,13 +1330,9 @@ export function EditorWorkspace({
         zoom={zoom}
         persistentTypingStyle={{
           bold: persistentFormulaBold,
-          italic: persistentFormulaShape === "auto"
-            ? null
-            : persistentFormulaShape === "italic",
+          italic: persistentFormulaItalic ? true : null,
           color: persistentFormulaTextColorEnabled ? formulaTextColor : null,
-          backgroundColor: persistentFormulaBackgroundColorEnabled
-            ? formulaBackgroundColor
-            : null,
+          backgroundColor: null,
         }}
         readOnly={false}
         showLineModeControls={!isOfficeWorkspace}
@@ -1344,31 +1462,6 @@ export function EditorWorkspace({
                 role="toolbar"
                 aria-label={isEn ? "Formula alignment" : "公式对齐方式"}
               >
-                {(
-                  [
-                    ["left", AlignLeft, isEn ? "Align left" : "左对齐"],
-                    ["center", AlignCenter, isEn ? "Centre" : "居中"],
-                    ["right", AlignRight, isEn ? "Align right" : "右对齐"],
-                  ] as const
-                ).map(([alignment, Icon, label]) => (
-                  <button
-                    key={alignment}
-                    type="button"
-                    className={
-                      "icon-button compact formula-alignment-button" +
-                      (formulaAlignment === alignment ? " is-active" : "")
-                    }
-                    aria-label={label}
-                    title={label}
-                    aria-pressed={formulaAlignment === alignment}
-                    data-formula-alignment={alignment}
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => applyFormulaAlignment(alignment)}
-                  >
-                    <Icon size={16} strokeWidth={2} />
-                  </button>
-                ))}
-                <span className="formula-formatting-divider" aria-hidden="true" />
                     <div
                       ref={formulaColorMenuRef}
                       className="formula-formatting-controls"
@@ -1377,48 +1470,36 @@ export function EditorWorkspace({
                     >
                       <button
                         type="button"
-                        className="icon-button compact formula-formatting-button is-selection-action"
-                        aria-label={
-                          isEn
-                            ? "Bold"
-                            : "粗体"
+                        className={
+                          "icon-button compact formula-formatting-button" +
+                          (persistentFormulaBold ? " is-active" : "")
                         }
-                        title={
-                          isEn
-                            ? "Bold"
-                            : "粗体"
-                        }
-                        data-formula-selection-bold
+                        aria-label={isEn ? "Bold" : "粗体"}
+                        title={formulaModeTitle(isEn, isEn ? "Bold" : "粗体", isEn ? "bold mode" : "粗体模式")}
+                        aria-pressed={persistentFormulaBold}
+                        data-formula-bold
                         onPointerEnter={rememberFormulaSelection}
-                        onPointerDown={(event) =>
-                          applySelectedFormulaStyleFromPointer(event, "bold")
-                        }
+                        onPointerDown={(event) => pressFormulaStyle(event, "bold")}
                         onClick={(event) => {
-                          if (event.detail === 0) applySelectedFormulaStyle("bold");
+                          if (event.detail === 0) pressFormulaStyle(null, "bold");
                         }}
                       >
                         <Bold size={15} strokeWidth={2.2} />
                       </button>
                       <button
                         type="button"
-                        className="icon-button compact formula-formatting-button is-selection-action"
-                        aria-label={
-                          isEn
-                            ? "Italic / upright"
-                            : "斜体 / 正体"
+                        className={
+                          "icon-button compact formula-formatting-button" +
+                          (persistentFormulaItalic ? " is-active" : "")
                         }
-                        title={
-                          isEn
-                            ? "Italic / upright"
-                            : "斜体 / 正体"
-                        }
-                        data-formula-selection-italic
+                        aria-label={isEn ? "Italic" : "斜体"}
+                        title={formulaModeTitle(isEn, isEn ? "Italic" : "斜体", isEn ? "italic mode" : "斜体模式")}
+                        aria-pressed={persistentFormulaItalic}
+                        data-formula-italic
                         onPointerEnter={rememberFormulaSelection}
-                        onPointerDown={(event) =>
-                          applySelectedFormulaStyleFromPointer(event, "italic")
-                        }
+                        onPointerDown={(event) => pressFormulaStyle(event, "italic")}
                         onClick={(event) => {
-                          if (event.detail === 0) applySelectedFormulaStyle("italic");
+                          if (event.detail === 0) pressFormulaStyle(null, "italic");
                         }}
                       >
                         <Italic size={15} strokeWidth={2.2} />
@@ -1426,202 +1507,42 @@ export function EditorWorkspace({
                       <button
                         type="button"
                         className={
-                          "icon-button compact formula-formatting-button is-color-action" +
-                          (formulaColorMenu === "color" ? " is-active" : "")
+                          "icon-button compact formula-formatting-button" +
+                          (formatBrush ? " is-active" : "")
+                        }
+                        aria-label={isEn ? "Format brush" : "格式刷"}
+                        title={formulaModeTitle(isEn, isEn ? "Format brush" : "格式刷", isEn ? "brush mode" : "格式刷模式")}
+                        aria-pressed={Boolean(formatBrush)}
+                        data-formula-format-brush={formatBrush ? (formatBrush.sticky ? "sticky" : "once") : ""}
+                        onPointerDown={(event) => pressFormatBrush(event)}
+                        onClick={(event) => {
+                          if (event.detail === 0) pressFormatBrush(null);
+                        }}
+                      >
+                        <Paintbrush size={15} strokeWidth={2} />
+                      </button>
+                      <button
+                        type="button"
+                        className={
+                          "icon-button compact formula-formatting-button" +
+                          (formulaColorMenu || persistentFormulaTextColorEnabled ? " is-active" : "")
                         }
                         style={
                           {
                             "--formula-format-color": formulaTextColor,
                           } as CSSProperties
                         }
-                        aria-label={isEn ? "Selected text color" : "选中内容字体颜色"}
-                        title={
-                          isEn
-                            ? "Text color"
-                            : "文字颜色"
-                        }
-                        aria-pressed={formulaColorMenu === "color"}
-                        data-formula-selection-color
+                        aria-label={isEn ? "Font color" : "字体颜色"}
+                        title={isEn ? "Font color" : "字体颜色"}
+                        aria-pressed={formulaColorMenu}
+                        aria-haspopup="dialog"
+                        data-formula-font-color={persistentFormulaTextColorEnabled ? "typing" : ""}
                         onPointerEnter={rememberFormulaSelection}
                         onPointerDown={preserveFormulaSelection}
                         onMouseDown={(event) => event.preventDefault()}
-                        onClick={() => toggleFormulaColorMenu("color")}
+                        onClick={toggleFormulaColorMenu}
                       >
-                        <Palette size={15} strokeWidth={2} />
-                      </button>
-                      <button
-                        type="button"
-                        className={
-                          "icon-button compact formula-formatting-button is-color-action" +
-                          (formulaColorMenu === "backgroundColor"
-                            ? " is-active"
-                            : "")
-                        }
-                        style={
-                          {
-                            "--formula-format-color": formulaBackgroundColor,
-                          } as CSSProperties
-                        }
-                        aria-label={
-                          isEn
-                            ? "Selected text background color"
-                            : "选中内容字体背景颜色"
-                        }
-                        title={
-                          isEn
-                            ? "Background color"
-                            : "背景颜色"
-                        }
-                        aria-pressed={formulaColorMenu === "backgroundColor"}
-                        data-formula-selection-background
-                        onPointerEnter={rememberFormulaSelection}
-                        onPointerDown={preserveFormulaSelection}
-                        onMouseDown={(event) => event.preventDefault()}
-                        onClick={() => toggleFormulaColorMenu("backgroundColor")}
-                      >
-                        <Highlighter size={15} strokeWidth={2} />
-                      </button>
-
-                      <span
-                        className="formula-formatting-subdivider"
-                        aria-hidden="true"
-                      />
-
-                      <button
-                        type="button"
-                        className={
-                          "icon-button compact formula-formatting-button is-persistent-action" +
-                          (persistentFormulaBold ? " is-active" : "")
-                        }
-                        aria-label={
-                          isEn ? "Persistent bold input" : "持久化粗体输入"
-                        }
-                        title={
-                          isEn
-                            ? "Persistent bold"
-                            : "持续粗体"
-                        }
-                        aria-pressed={persistentFormulaBold}
-                        data-formula-persistent-bold
-                        onPointerDown={preserveFormulaFocus}
-                        onClick={() =>
-                          setPersistentFormulaBold((enabled) => !enabled)
-                        }
-                      >
-                        <Bold size={15} strokeWidth={2.2} />
-                      </button>
-
-                      <button
-                        type="button"
-                        className={
-                          "icon-button compact formula-formatting-button is-persistent-action" +
-                          (persistentFormulaShape !== "auto" ? " is-active" : "")
-                        }
-                        aria-label={
-                          isEn
-                            ? `Letter shape: ${persistentFormulaShape}`
-                            : `字形：${persistentFormulaShape === "auto" ? "自动" : persistentFormulaShape === "italic" ? "斜体" : "正体"}`
-                        }
-                        title={
-                          isEn
-                            ? persistentFormulaShape === "auto"
-                              ? "Letter shape: automatic"
-                              : persistentFormulaShape === "italic"
-                                ? "Letter shape: italic"
-                                : "Letter shape: upright"
-                            : persistentFormulaShape === "auto"
-                              ? "字形：自动"
-                              : persistentFormulaShape === "italic"
-                                ? "字形：斜体"
-                                : "字形：正体"
-                        }
-                        aria-pressed={persistentFormulaShape !== "auto"}
-                        data-formula-persistent-italic
-                        data-formula-persistent-shape={persistentFormulaShape}
-                        onPointerDown={preserveFormulaFocus}
-                        onClick={() =>
-                          setPersistentFormulaShape((shape) =>
-                            shape === "auto"
-                              ? "italic"
-                              : shape === "italic"
-                                ? "upright"
-                                : "auto",
-                          )
-                        }
-                      >
-                        {persistentFormulaShape === "upright"
-                          ? <Type size={15} strokeWidth={2.2} />
-                          : <Italic size={15} strokeWidth={2.2} />}
-                      </button>
-
-                      <button
-                        type="button"
-                        className={
-                          "icon-button compact formula-formatting-button is-persistent-action is-color-action" +
-                          (persistentFormulaTextColorEnabled
-                            ? " is-active"
-                            : "")
-                        }
-                        style={
-                          {
-                            "--formula-format-color": formulaTextColor,
-                          } as CSSProperties
-                        }
-                        aria-label={
-                          isEn
-                            ? "Persistent font color input"
-                            : "持久化字体颜色输入"
-                        }
-                        title={
-                          isEn
-                            ? "Persistent text color"
-                            : "持续文字颜色"
-                        }
-                        aria-pressed={persistentFormulaTextColorEnabled}
-                        data-formula-persistent-color
-                        onPointerDown={preserveFormulaFocus}
-                        onClick={() =>
-                          setPersistentFormulaTextColorEnabled(
-                            (enabled) => !enabled,
-                          )
-                        }
-                      >
-                        <Palette size={15} strokeWidth={2} />
-                      </button>
-
-                      <button
-                        type="button"
-                        className={
-                          "icon-button compact formula-formatting-button is-persistent-action is-color-action" +
-                          (persistentFormulaBackgroundColorEnabled
-                            ? " is-active"
-                            : "")
-                        }
-                        style={
-                          {
-                            "--formula-format-color": formulaBackgroundColor,
-                          } as CSSProperties
-                        }
-                        aria-label={
-                          isEn
-                            ? "Persistent background color input"
-                            : "持久化背景颜色输入"
-                        }
-                        title={
-                          isEn
-                            ? "Persistent background color"
-                            : "持续背景颜色"
-                        }
-                        aria-pressed={persistentFormulaBackgroundColorEnabled}
-                        data-formula-persistent-background
-                        onPointerDown={preserveFormulaFocus}
-                        onClick={() =>
-                          setPersistentFormulaBackgroundColorEnabled(
-                            (enabled) => !enabled,
-                          )
-                        }
-                      >
-                        <Highlighter size={15} strokeWidth={2} />
+                        <FontColorIcon />
                       </button>
 
                       {formulaColorMenu && createPortal(
@@ -1629,57 +1550,31 @@ export function EditorWorkspace({
                           ref={formulaColorPopoverRef}
                           className="formula-color-popover is-anchored"
                           style={formulaColorPopoverStyle}
-                          data-formula-color-popover={formulaColorMenu}
+                          data-formula-color-popover="color"
                           data-visualtex-floating-layer
                           role="dialog"
-                          aria-label={
-                            formulaColorMenu === "color"
-                              ? isEn
-                                ? "Formula text color"
-                                : "公式字体颜色"
-                              : isEn
-                                ? "Formula background color"
-                                : "公式背景颜色"
-                          }
+                          aria-label={isEn ? "Font color" : "字体颜色"}
                         >
-                          <strong>
-                            {formulaColorMenu === "color"
-                              ? isEn
-                                ? "Text color"
-                                : "字体颜色"
-                              : isEn
-                                ? "Background color"
-                                : "背景颜色"}
-                          </strong>
+                          <strong>{isEn ? "Font color" : "字体颜色"}</strong>
                           <div className="formula-color-content">
                             <section className="formula-color-presets">
                               <span className="formula-color-section-label">
                                 {isEn ? "Preset" : "固定颜色"}
                               </span>
-                              {formulaColorMenu === "backgroundColor" ? (
-                                <button
-                                  type="button"
-                                  className="formula-color-none-action"
-                                  aria-label={isEn ? "No background" : "无背景颜色"}
-                                  title={isEn ? "No background" : "取消背景颜色"}
-                                  data-formula-background-none
-                                  onMouseDown={(event) => event.preventDefault()}
-                                  onClick={() =>
-                                    applySelectedFormulaColor("backgroundColor", "none")
-                                  }
-                                >
-                                  <span
-                                    className="formula-color-none-icon"
-                                    aria-hidden="true"
-                                  />
-                                  <span>{isEn ? "None" : "无背景"}</span>
-                                </button>
-                              ) : null}
+                              <button
+                                type="button"
+                                className="formula-color-none-action"
+                                aria-label={isEn ? "Automatic" : "自动"}
+                                title={isEn ? "Automatic" : "自动"}
+                                data-formula-color-automatic
+                                onMouseDown={(event) => event.preventDefault()}
+                                onClick={() => applySelectedFormulaColor("none")}
+                              >
+                                <span className="formula-color-automatic-icon" aria-hidden="true" />
+                                <span>{isEn ? "Automatic" : "自动"}</span>
+                              </button>
                               <div className="formula-color-swatches" role="group">
-                                {(formulaColorMenu === "color"
-                                  ? formulaTextColorPresets
-                                  : formulaBackgroundColorPresets
-                                ).map((color) => (
+                                {formulaTextColorPresets.map((color) => (
                                   <button
                                     key={color}
                                     type="button"
@@ -1689,9 +1584,7 @@ export function EditorWorkspace({
                                     title={color}
                                     data-formula-color={color}
                                     onMouseDown={(event) => event.preventDefault()}
-                                    onClick={() =>
-                                      applySelectedFormulaColor(formulaColorMenu, color)
-                                    }
+                                    onClick={() => applySelectedFormulaColor(color)}
                                   />
                                 ))}
                                 <label
@@ -1700,30 +1593,16 @@ export function EditorWorkspace({
                                 >
                                   <input
                                     type="color"
-                                    value={
-                                      formulaColorMenu === "color"
-                                        ? formulaTextColorPickerValue
-                                        : formulaBackgroundColorPickerValue
-                                    }
+                                    value={formulaTextColorPickerValue}
                                     aria-label={
                                       isEn ? "Add custom color" : "添加自定义颜色"
                                     }
                                     onPointerDown={(event) => {
                                       event.stopPropagation();
-                                      beginCustomFormulaColorSelection(formulaColorMenu);
+                                      beginCustomFormulaColorSelection();
                                     }}
-                                    onInput={(event) =>
-                                      saveCustomFormulaColor(
-                                        formulaColorMenu,
-                                        event.currentTarget.value,
-                                      )
-                                    }
-                                    onChange={(event) =>
-                                      saveCustomFormulaColor(
-                                        formulaColorMenu,
-                                        event.currentTarget.value,
-                                      )
-                                    }
+                                    onInput={(event) => saveCustomFormulaColor(event.currentTarget.value)}
+                                    onChange={(event) => saveCustomFormulaColor(event.currentTarget.value)}
                                   />
                                   <Plus size={13} />
                                 </label>
@@ -1733,22 +1612,12 @@ export function EditorWorkspace({
                               <div className="formula-custom-colors-heading">
                                 <span>{isEn ? "Custom" : "自定义颜色"}</span>
                                 <span className="setting-value">
-                                  {(formulaColorMenu === "color"
-                                    ? customFormulaTextColors
-                                    : customFormulaBackgroundColors
-                                  ).length}
-                                  /{maximumCustomFormulaColors}
+                                  {customFormulaTextColors.length}/{maximumCustomFormulaColors}
                                 </span>
                               </div>
-                              {(formulaColorMenu === "color"
-                                ? customFormulaTextColors
-                                : customFormulaBackgroundColors
-                              ).length > 0 ? (
+                              {customFormulaTextColors.length > 0 ? (
                                 <div className="formula-custom-colors-grid">
-                                  {(formulaColorMenu === "color"
-                                    ? customFormulaTextColors
-                                    : customFormulaBackgroundColors
-                                  ).map((color) => (
+                                  {customFormulaTextColors.map((color) => (
                                     <div
                                       key={color}
                                       className="formula-custom-color-item"
@@ -1761,12 +1630,7 @@ export function EditorWorkspace({
                                         aria-label={`${isEn ? "Use custom" : "使用自定义颜色"} ${color}`}
                                         title={color}
                                         onMouseDown={(event) => event.preventDefault()}
-                                        onClick={() =>
-                                          applySelectedFormulaColor(
-                                            formulaColorMenu,
-                                            color,
-                                          )
-                                        }
+                                        onClick={() => applySelectedFormulaColor(color)}
                                       />
                                       <button
                                         type="button"
@@ -1780,10 +1644,7 @@ export function EditorWorkspace({
                                         }}
                                         onClick={(event) => {
                                           event.stopPropagation();
-                                          removeCustomFormulaColor(
-                                            formulaColorMenu,
-                                            color,
-                                          );
+                                          removeCustomFormulaColor(color);
                                         }}
                                       >
                                         <X size={9} strokeWidth={2.4} />
@@ -1798,6 +1659,31 @@ export function EditorWorkspace({
                         document.body,
                       )}
                     </div>
+                    <span className="formula-formatting-divider" aria-hidden="true" />
+                    {/* one choice of three: one button showing the current alignment (2026-11-27) */}
+                    <HeaderMenu
+                      id="formula-align"
+                      align="start"
+                      icon={(() => {
+                        const Icon = formulaAlignment === "center" ? AlignCenter : formulaAlignment === "right" ? AlignRight : AlignLeft;
+                        return <Icon size={16} strokeWidth={2} />;
+                      })()}
+                      label={isEn ? "Align" : "对齐"}
+                      items={(
+                        [
+                          ["left", AlignLeft, isEn ? "Align left" : "左对齐"],
+                          ["center", AlignCenter, isEn ? "Centre" : "居中"],
+                          ["right", AlignRight, isEn ? "Align right" : "右对齐"],
+                        ] as const
+                      ).map(([alignment, Icon, label]) => ({
+                        kind: "radio" as const,
+                        id: `align-${alignment}`,
+                        label,
+                        icon: <Icon size={15} strokeWidth={2} />,
+                        checked: formulaAlignment === alignment,
+                        onSelect: () => applyFormulaAlignment(alignment),
+                      }))}
+                    />
                   </div>
                 </PortalOrInline>
               ) : null}
@@ -1818,140 +1704,22 @@ export function EditorWorkspace({
                 </div>
               ) : null}
             <div className="canvas-tool-group">
-              {showFileActions && onOpenExport && !documentMode && (
-                <button
-                  type="button"
-                  className="export-trigger-button workspace-export-trigger"
-                  onClick={onOpenExport}
-                  aria-label={isEn ? "Export" : "导出"}
-                  title={isEn ? "Export" : "导出"}
-                >
-                  <FileDown size={16} />
-                  <span>{isEn ? "Export" : "导出"}</span>
-                </button>
+              {recognizeMenuItems.length > 0 && (
+                <HeaderMenu
+                  id="recognize"
+                  icon={<ScanText size={16} />}
+                  label={isEn ? "Recognize" : "识别"}
+                  items={recognizeMenuItems}
+                  active={silentOcrEnabled && Boolean(onSilentOcrEnabledChange)}
+                />
               )}
-              <InputBehaviorMenu />
-              {showOcrActions && onQuickOcr && (
-                <div className="quick-ocr-controls">
-                  <div className="quick-ocr-split" ref={quickOcrModeMenuRef}>
-                    <button
-                      type="button"
-                      className={`quick-ocr-button quick-ocr-primary quick-ocr-icon-trigger${quickOcrModeMenuOpen ? " is-open" : ""}`}
-                      onClick={() => {
-                        if (onQuickOcrCaptureModeChange) {
-                          setQuickOcrModeMenuOpen((open) => !open);
-                        } else {
-                          onQuickOcr();
-                        }
-                      }}
-                      disabled={ocrBusy}
-                      data-quick-ocr-button
-                      aria-label={isEn ? "Quick OCR" : "快捷 OCR"}
-                      aria-expanded={quickOcrModeMenuOpen}
-                      title={isEn ? "Quick OCR" : "快捷 OCR"}
-                    >
-                      <Camera size={16} />
-                    </button>
-                    {quickOcrModeMenuOpen && onQuickOcrCaptureModeChange && (
-                      <div className="quick-ocr-mode-menu" role="menu" data-quick-ocr-mode-menu>
-                        <button
-                          type="button"
-                          className="quick-ocr-run-current"
-                          onClick={() => {
-                            setQuickOcrModeMenuOpen(false);
-                            onQuickOcr();
-                          }}
-                          role="menuitem"
-                        >
-                          <Camera size={14} />
-                          <strong>{isEn ? "Run Quick OCR" : "开始快捷 OCR"}</strong>
-                          <span>
-                            {(QUICK_OCR_CAPTURE_MODES.find((item) => item.id === quickOcrCaptureMode) ??
-                              QUICK_OCR_CAPTURE_MODES[0]).current[isEn ? 1 : 0]}
-                          </span>
-                        </button>
-                        {QUICK_OCR_CAPTURE_MODES.map((item) => (
-                          <button
-                            key={item.id}
-                            type="button"
-                            className={quickOcrCaptureMode === item.id ? "is-active" : ""}
-                            onClick={() => {
-                              onQuickOcrCaptureModeChange(item.id);
-                              setQuickOcrModeMenuOpen(false);
-                            }}
-                            role="menuitemradio"
-                            aria-checked={quickOcrCaptureMode === item.id}
-                            data-quick-ocr-mode-option={item.id}
-                          >
-                            <strong>{item.option[isEn ? 1 : 0]}</strong>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                  {onSilentOcrEnabledChange && (
-                    <label
-                      className={`silent-ocr-toggle${silentOcrEnabled ? " is-active" : ""}`}
-                      title={
-                        isEn
-                          ? `Background OCR (${silentOcrShortcut})`
-                          : `后台识别（${silentOcrShortcut}）`
-                      }
-                    >
-                      <input
-                        type="checkbox"
-                        checked={silentOcrEnabled}
-                        onChange={(event) =>
-                          onSilentOcrEnabledChange(event.target.checked)
-                        }
-                        data-silent-ocr-toggle
-                      />
-                      <EyeOff size={16} aria-hidden="true" />
-                    </label>
-                  )}
-                </div>
-              )}
-              {!keypadMode &&
-                showOcrActions &&
-                ocrRecognizers.length > 0 &&
-                ocrRecognizer && (
-                <label
-                  className="canvas-ocr-model"
-                  title={
-                    isEn
-                      ? "OCR recognizer"
-                      : "OCR 识别器"
-                  }
-                >
-                  <ScanLine size={14} />
-                  <select
-                    value={ocrRecognizer}
-                    disabled={ocrBusy}
-                    onChange={(event) =>
-                      onOcrRecognizerChange?.(event.target.value)
-                    }
-                    aria-label={isEn ? "OCR recognizer" : "OCR 识别器"}
-                  >
-                    {localOcrRecognizers.length > 0 && (
-                      <optgroup label={isEn ? "Local models" : "本地模型"}>
-                        {localOcrRecognizers.map((item) => (
-                          <option key={item.id} value={item.id}>
-                            {isEn ? item.labelEn : item.labelZh}
-                          </option>
-                        ))}
-                      </optgroup>
-                    )}
-                    {apiOcrRecognizers.length > 0 && (
-                      <optgroup label={isEn ? "OCR APIs" : "OCR API"}>
-                        {apiOcrRecognizers.map((item) => (
-                          <option key={item.id} value={item.id}>
-                            {isEn ? item.labelEn : item.labelZh}
-                          </option>
-                        ))}
-                      </optgroup>
-                    )}
-                  </select>
-                </label>
+              {viewMenuItems.length > 0 && (
+                <HeaderMenu
+                  id="view"
+                  icon={<PanelsTopLeft size={16} />}
+                  label={isEn ? "View" : "视图"}
+                  items={viewMenuItems}
+                />
               )}
               {!keypadMode && <div className="canvas-controls">
                 <button
@@ -1981,18 +1749,6 @@ export function EditorWorkspace({
                 <span aria-live="polite" aria-atomic="true">
                   {Math.round((documentMode ? documentZoom : zoom) * 100)}%
                 </span>
-                {documentMode && (
-                  <button
-                    type="button"
-                    className={"icon-button compact document-fit-width" + (documentFitWidth ? " is-active" : "")}
-                    aria-pressed={documentFitWidth}
-                    onClick={() => setDocumentFitWidth(!documentFitWidth)}
-                    aria-label={isEn ? "Fit width" : "适应宽度"}
-                    title={isEn ? "Fit width" : "适应宽度"}
-                  >
-                    <MoveHorizontal size={14} />
-                  </button>
-                )}
                 <button
                   type="button"
                   className="icon-button compact"
@@ -2018,19 +1774,6 @@ export function EditorWorkspace({
                   <Plus size={14} />
                 </button>
               </div>}
-              {/* Document mode: the collapsed tiles' button sits in the top bar, not over the page. */}
-              {documentMode && !keypadMode && editorLayout === "classic" && !sidebarOpen && (
-                <button
-                  type="button"
-                  className="icon-button document-tile-expand"
-                  data-formula-tile-expand
-                  aria-label={isEn ? "Expand formula tiles" : "展开公式磁贴"}
-                  title={isEn ? "Expand formula tiles" : "展开公式磁贴"}
-                  onClick={() => onSidebarOpenChange(true)}
-                >
-                  <PanelRightOpen size={17} />
-                </button>
-              )}
             </div>
             {isOfficeWorkspace && officeHeaderTrailingActions ? (
               <div className="office-inline-actions">
@@ -2205,16 +1948,20 @@ export function EditorWorkspace({
                     </button>
                   </div>
                   <div className="classic-bottom-actions" data-vt-bar-actions>
+                    {/* document mode copies through the menu (复制为 Markdown); the user found this button useless there */}
+                    {!documentMode && (
                     <button
                       type="button"
                       className="icon-button compact classic-bottom-copy"
                       data-classic-bottom-copy
-                      onClick={copySource}
-                      aria-label={documentMode ? (isEn ? "Copy Markdown" : "复制 Markdown") : isEn ? "Copy LaTeX source" : "复制 LaTeX 源码"}
-                      title={documentMode ? (isEn ? "Copy the document as Markdown" : "复制文档的 Markdown") : isEn ? "Copy LaTeX source" : "复制 LaTeX 源码"}
+                      onClick={() => void onCopy()}
+                      aria-label={isEn ? "Copy LaTeX source" : "复制 LaTeX 源码"}
+                      title={isEn ? "Copy LaTeX source" : "复制 LaTeX 源码"}
                     >
                       <Copy size={14} />
                     </button>
+                    )}
+                    {!documentMode && latexFormatControl}
                     <button
                       type="button"
                       className="icon-button compact classic-bottom-collapse"
@@ -2347,16 +2094,19 @@ export function EditorWorkspace({
                     </button>
                   </div>
                   <div className="standard-source-bar-actions" data-vt-bar-actions>
+                    {!documentMode && (
                     <button
                       type="button"
                       className="icon-button compact classic-bottom-copy"
                       data-standard-source-copy
-                      onClick={copySource}
-                      aria-label={documentMode ? (isEn ? "Copy Markdown" : "复制 Markdown") : isEn ? "Copy LaTeX source" : "复制 LaTeX 源码"}
-                      title={documentMode ? (isEn ? "Copy the document as Markdown" : "复制文档的 Markdown") : isEn ? "Copy LaTeX source" : "复制 LaTeX 源码"}
+                      onClick={() => void onCopy()}
+                      aria-label={isEn ? "Copy LaTeX source" : "复制 LaTeX 源码"}
+                      title={isEn ? "Copy LaTeX source" : "复制 LaTeX 源码"}
                     >
                       <Copy size={14} />
                     </button>
+                    )}
+                    {!documentMode && latexFormatControl}
                     <button
                       type="button"
                       className="icon-button compact classic-bottom-collapse"
@@ -2452,31 +2202,6 @@ export function EditorWorkspace({
         )}
       </main>
 
-      <footer className="status-bar">
-        <div>
-          <span className="status-live-dot" />
-          {isEn ? "Ready" : "就绪"}
-        </div>
-        {documentMode ? (
-          <div>
-            <span>
-              {documentWords.words} {isEn ? "words" : "字"}
-            </span>
-            <span>
-              · {documentWords.formulas} {isEn ? "formulas" : "个公式"}
-            </span>
-          </div>
-        ) : (
-          <div>
-            <span>
-              {lines.length} {isEn ? "lines" : "行"}
-            </span>
-            <span>
-              · {latex.length} {isEn ? "characters" : "字符"}
-            </span>
-          </div>
-        )}
-      </footer>
     </>
   );
 }

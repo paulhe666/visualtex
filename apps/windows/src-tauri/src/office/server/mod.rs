@@ -458,16 +458,10 @@ pub(crate) fn build_router(companion: OfficeCompanionState) -> Router {
             "/ocr/providers",
             get(get_ocr_provider_configuration).put(put_ocr_provider_configuration),
         )
-        .route("/ocr/install", post(install_ocr))
-        .route("/ocr/install/status", get(get_ocr_install_status))
-        .route("/ocr/install/cancel", post(cancel_ocr_install))
-        .route("/ocr/install/logs/open", post(open_ocr_install_logs))
         .route("/ocr/recognize", post(recognize_ocr))
         .route("/ocr/cancel", post(cancel_ocr))
         .route("/ocr/capture", post(capture_ocr_screenshot))
-        .route("/ocr/restart", post(restart_ocr))
         .route("/ocr/warmup", post(warmup_ocr))
-        .route("/ocr/reset", post(reset_ocr))
         .route("/ocr/events", get(get_ocr_events))
         .merge(crate::office::automation::api_routes())
         .fallback(api_not_found);

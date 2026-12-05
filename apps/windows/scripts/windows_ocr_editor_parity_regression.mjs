@@ -27,9 +27,10 @@ const windowsStyles = await source("src/platform/styles.css");
 const officeStyles = (await source("../shared/visualtex-app/src/styles/workspace.css")) + windowsStyles;
 const sharedStyles = await source("../shared/visualtex-app/src/styles/app.css");
 const latestStyles = sharedStyles + windowsStyles;
-// lib.rs with the OCR runtime it hands its commands to (src/ocr and the part both backends share)
+// lib.rs with the OCR state it hands its commands to (src/ocr and the parts both backends share)
 const tauriLib = (await source("src-tauri/src/lib.rs")) + (await rustModule("src-tauri/src/ocr")) +
-  (await source("../shared/visualtex-backend/src/ocr_common.rs"));
+  (await source("../shared/visualtex-backend/src/ocr_common.rs")) +
+  (await source("../shared/visualtex-backend/src/ocr_local.rs"));
 const appLifecycle = await source("src-tauri/src/app_lifecycle.rs");
 const quickOcrNative = await source("src-tauri/src/windows_quick_ocr.rs");
 const silentOcrNative = await source("src-tauri/src/windows_silent_ocr_hotkey.rs");
@@ -38,28 +39,31 @@ const ocrProviderNative = (await source("src-tauri/src/ocr/provider.rs")) +
 const officeServer = await rustModule("src-tauri/src/office/server");
 const officeState = await source("src-tauri/src/office/state.rs");
 
-// Quick OCR must minimize the native main window before launching either
-// capture workflow. Frontend-only minimization used to be swallowed on focus
-// races and was not equivalent to the macOS implementation.
+// Quick OCR hides the native main window before VisualTeX's own screenshot
+// freezes the screen (no minimise animation in the frozen image), then
+// restores it through the native Win32 foreground path.
 assert.ok(quickOcrNative.includes('get_webview_window("main")'));
-assert.ok(quickOcrNative.includes(".minimize()"));
-assert.ok(quickOcrNative.includes("Duration::from_millis(180)"));
+// hidden at once (no fade-out in the frozen image): transitions off, wait until gone and composed
+assert.ok(quickOcrNative.includes("hide_for_capture(window)"));
+assert.ok(quickOcrNative.includes("DWMWA_TRANSITIONS_FORCEDISABLED"));
+assert.ok(quickOcrNative.includes("DwmFlush()"));
+assert.ok(quickOcrNative.includes("restore_after_capture(window)"));
 assert.ok(quickOcrNative.includes("ensure_main_window(&app)"));
 assert.ok(quickOcrNative.includes("restore_visualtex_foreground_window"));
 assert.ok(quickOcrNative.includes("SetForegroundWindow(hwnd)"));
 assert.ok(quickOcrNative.includes("if unsafe { GetForegroundWindow() } == hwnd"));
 assert.ok(!quickOcr.includes("minimizeForOcrCapture"));
-assert.ok(quickOcr.includes('"windows" | "pixpin" | "clipboard"'));
-assert.ok(quickOcr.includes("captureWindowsClipboardImage(captureMode)"));
-assert.ok(quickOcrNative.includes("ms-screenclip:"));
-assert.ok(quickOcrNative.includes("PixPin.exe"));
-assert.ok(quickOcrNative.includes("Get-Process -Name 'PixPin'"));
-assert.ok(quickOcrNative.includes("Start-Process -FilePath $pixpin | Out-Null"));
-assert.ok(quickOcrNative.includes("pixpin.screenShot(ShotAction.Copy)"));
-assert.ok(quickOcrNative.includes('"clipboard" | "system-screenshot"'));
-// the shared menu lists the app's capture modes (src/platform/quickOcr.ts)
-assert.ok(editorWorkspace.includes("data-quick-ocr-mode-option={item.id}"));
-for (const mode of ['id: "windows"', 'id: "pixpin"', 'id: "clipboard"']) assert.ok(quickOcr.includes(mode), mode);
+// one capture: VisualTeX's own region screenshot, no system tool, PixPin or PowerShell
+assert.ok(quickOcrNative.includes("crate::screen_capture::capture_region_png()"));
+for (const gone of ["ms-screenclip:", "PixPin", "powershell.exe", "GetClipboardSequenceNumber"]) {
+  assert.ok(!quickOcrNative.includes(gone), gone);
+}
+assert.ok(quickOcr.includes('export type QuickOcrCaptureMode = "visualtex";'));
+assert.ok(quickOcr.includes('invoke<unknown>("capture_windows_quick_ocr")'));
+assert.ok(quickOcr.includes('id: "visualtex"'));
+// the shared 识别 menu lists capture modes only where there is a choice (the Mac's)
+assert.ok(editorWorkspace.includes("id: `capture-${item.id}`"));
+assert.ok(editorWorkspace.includes("QUICK_OCR_CAPTURE_MODES.length > 1"));
 
 // Silent OCR must be a native closed loop: global hotkey -> screenshot -> OCR
 // -> selected source wrapper -> clipboard. It must not depend on a live React
@@ -71,8 +75,7 @@ assert.ok(silentOcrNative.includes("format_silent_ocr_latex"));
 assert.ok(silentOcrNative.includes("write_clipboard_text"));
 assert.ok(silentOcrNative.includes("silent-ocr.json"));
 assert.ok(silentOcrNative.includes("copy_format"));
-assert.ok(silentOcrNative.includes("capture_mode"));
-assert.ok(silentOcrNative.includes("&capture_mode"));
+assert.ok(!silentOcrNative.includes("capture_mode"));
 assert.ok(silentOcrNative.includes('"display-bracket"'));
 assert.ok(silentOcrNative.includes('"align-star"'));
 assert.ok(silentOcrNative.includes('"equation-star-split"'));
@@ -99,7 +102,7 @@ assert.ok(desktopApp.includes('"识别成功"'));
 assert.ok(latestStyles.includes(".silent-ocr-hud-page"));
 assert.ok(latestStyles.includes("visualtex-silent-ocr-spin"));
 
-// Every OCR entry point shares one native provider router. Local PP-FormulaNet
+// Every OCR entry point shares one native provider router. Local MathCraft OCR
 // remains the default, while OpenAI-compatible, Ollama, Mathpix and PaddleOCR
 // requests are normalized to the existing formulas[].latex result. Secrets stay
 // in the native backend and are protected with Windows DPAPI before persistence.
@@ -135,14 +138,19 @@ assert.ok(app.includes("handleOcrRecognizerChange"));
 assert.ok(officeDialog.includes("handleOcrRecognizerChange"));
 assert.ok(app.includes("setActiveOcrProvider(parsed.provider)"));
 assert.ok(officeDialog.includes("setActiveOcrProvider(parsed.provider)"));
-assert.ok(editorWorkspace.includes('aria-label={isEn ? "OCR recognizer" : "OCR 识别器"}'));
-assert.ok(editorWorkspace.includes('label={isEn ? "Local models" : "本地模型"}'));
-assert.ok(editorWorkspace.includes('label={isEn ? "OCR APIs" : "OCR API"}'));
+// the recognisers are radio groups in 识别▾ (2026-11-27)
+assert.ok(editorWorkspace.includes('[localOcrRecognizers, isEn ? "Local" : "本地识别"]'));
+assert.ok(editorWorkspace.includes('[apiOcrRecognizers, isEn ? "OCR APIs" : "OCR API"]'));
 assert.ok(!app.includes("await getOcrRuntimeStatus("));
 assert.ok(!officeDialog.includes("await getOcrRuntimeStatus("));
-assert.ok(tauriLib.includes("recognize_with_local_fallback"));
-assert.ok(silentOcrNative.includes("recognize_with_local_fallback"));
-assert.ok(!silentOcrNative.includes("runtime_status(app.clone(), false).await"));
+// silent OCR goes through the same router as the editor (local MathCraft engine or the chosen OCR API) and reads
+// no status first: the local engine checks its model itself (OCR_MODEL_MISSING)
+assert.ok(tauriLib.includes("async fn recognize_local"));
+assert.ok(tauriLib.includes("OCR_MODEL_MISSING"));
+assert.ok(silentOcrNative.includes(".recognize(\n"));
+assert.ok(!silentOcrNative.includes("recognize_with_local_fallback"));
+assert.ok(!silentOcrNative.includes("runtime_status("));
+assert.ok(!silentOcrNative.includes("model: String"));
 assert.ok(ocrDialog.includes('value="openai-compatible"'));
 assert.ok(ocrDialog.includes('value="ollama"'));
 assert.ok(ocrDialog.includes('value="mathpix"'));
@@ -222,6 +230,7 @@ assert.ok(officeDialog.includes("settings.formulaChineseFont"));
 
 // Current macOS editor features that must exist on Windows too.
 assert.ok(app.includes("data-keypad-mode-toggle"));
+assert.ok(app.includes("onKeypadToggle="));
 assert.ok(app.includes("handleKeypadCopy"));
 assert.ok(app.includes('key === "k" && event.shiftKey'));
 assert.ok(
@@ -247,5 +256,17 @@ assert.ok(mathEditor.includes("field.menuItems = []"));
 
 // The symbol designer's sizing is its own package's (custom-symbol-designer/src/ui/designer.css), the same in
 // both apps.
+
+// Every OCR command the app registers may be called by its windows: Tauri's ACL refuses a command that no
+// permission lists ("Command ... not allowed by ACL"), which only shows when the UI calls it.
+{
+  const libRs = await source("src-tauri/src/lib.rs");
+  const ocrPermissions = await source("src-tauri/permissions/ocr-desktop.toml");
+  const registered = [...libRs.matchAll(/^\s*ocr::([a-z_]+),$/gm)].map((match) => match[1]);
+  assert.ok(registered.length > 5, "the OCR commands registered in lib.rs");
+  for (const command of registered) {
+    assert.ok(ocrPermissions.includes(`"${command}"`), `${command} is registered but missing from permissions/ocr-desktop.toml`);
+  }
+}
 
 console.log("Windows OCR/editor macOS-parity regression passed");

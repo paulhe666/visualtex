@@ -1,7 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { LatexCodeFormat } from "../../../shared/visualtex-app/src/types/formula";
-import type { OcrModelName } from "../../../shared/visualtex-app/src/ocr/ocrService";
 import {
   decodeQuickOcrCapture,
   decodeSilentOcrShortcut,
@@ -14,55 +13,43 @@ export const SILENT_OCR_SHORTCUT = "Ctrl+Alt+O";
 export const QUICK_OCR_CAPTURE_MODE_STORAGE_KEY =
   "visualtex.quick-ocr.capture-mode";
 
-export type QuickOcrCaptureMode = "windows" | "pixpin" | "clipboard";
+export type QuickOcrCaptureMode = "visualtex";
 
-/** Windows' capture modes, the default first: Snipping Tool, PixPin (its scripting command), or the next image
- *  any tool writes to the clipboard. */
+/** Windows has one capture, VisualTeX's own region screenshot (src-tauri/src/screen_capture.rs); the shared
+ *  menu lists capture modes only where there is a choice. */
 export const QUICK_OCR_CAPTURE_MODES: readonly ({ id: QuickOcrCaptureMode } & QuickOcrCaptureModeTexts)[] = [
   {
-    id: "windows",
-    option: ["Windows 截图工具（默认）", "Windows Snipping Tool (default)"],
-    current: ["Windows 截图工具", "Windows Snipping Tool"],
-    waiting: ["在截图工具中框选公式", "Select the formula in Snipping Tool"],
+    id: "visualtex",
+    option: ["VisualTeX 截图", "VisualTeX screenshot"],
+    current: ["VisualTeX 截图", "VisualTeX screenshot"],
+    waiting: ["框选公式", "Select the formula"],
     missed: ["已取消截图", "Screenshot cancelled"],
-    changed: ["截图来源：截图工具", "Capture source: Snipping Tool"],
-  },
-  {
-    id: "pixpin",
-    option: ["PixPin", "PixPin"],
-    current: ["PixPin", "PixPin"],
-    waiting: ["在 PixPin 中框选公式", "Select the formula in PixPin"],
-    missed: ["已取消截图", "Screenshot cancelled"],
-    changed: ["截图来源：PixPin", "Capture source: PixPin"],
-  },
-  {
-    id: "clipboard",
-    option: ["其他截图工具 / 剪贴板", "Other screenshot tool / clipboard"],
-    current: ["剪贴板", "Clipboard"],
-    waiting: ["等待剪贴板图片（60 秒）", "Waiting for a clipboard image (60 s)"],
-    missed: ["60 秒内未收到剪贴板图片", "No new clipboard image was detected within 60 seconds"],
-    changed: ["截图来源：剪贴板", "Capture source: clipboard"],
+    changed: ["截图来源：VisualTeX", "Capture source: VisualTeX"],
   },
 ];
 
-/**
- * Keep configuration imports from older 1.2.x builds working while exposing
- * names that describe the actual capture provider. "clipboard" accepts the
- * next image written by PixPin, ShareX, Snipping Tool, or any other utility.
- */
+/** Older builds saved "windows", "pixpin" or "clipboard" (1.2.x: "immediate", "system-screenshot"): all of
+ *  them become the one capture. */
 export function normalizeQuickOcrCaptureMode(
   value: unknown,
 ): QuickOcrCaptureMode | null {
-  if (value === "windows" || value === "immediate") return "windows";
-  if (value === "pixpin") return "pixpin";
-  if (value === "clipboard" || value === "system-screenshot") return "clipboard";
+  if (
+    value === "visualtex" ||
+    value === "windows" ||
+    value === "immediate" ||
+    value === "pixpin" ||
+    value === "clipboard" ||
+    value === "system-screenshot"
+  ) {
+    return "visualtex";
+  }
   return null;
 }
 
 export function isQuickOcrCaptureMode(
   value: unknown,
 ): value is QuickOcrCaptureMode {
-  return value === "windows" || value === "pixpin" || value === "clipboard";
+  return value === "visualtex";
 }
 
 
@@ -73,16 +60,11 @@ function hasTauriRuntime() {
   );
 }
 
-async function captureWindowsClipboardImage(captureMode: QuickOcrCaptureMode) {
+async function captureWindowsScreenshot() {
   if (!hasTauriRuntime()) {
     throw new Error("Windows Quick OCR is available in the desktop app only.");
   }
-  return decodeQuickOcrCapture(
-    await invoke<unknown>("capture_windows_quick_ocr", {
-      captureMode,
-      timeoutMs: 60_000,
-    }),
-  );
+  return decodeQuickOcrCapture(await invoke<unknown>("capture_windows_quick_ocr"));
 }
 
 export async function restoreQuickOcrWindow() {
@@ -104,31 +86,24 @@ export async function writeSilentOcrClipboardText(text: string) {
   await invoke("write_windows_ocr_clipboard_text", { text });
 }
 
-/**
- * Capture with the selected provider, then read the newly committed Windows
- * clipboard image directly. Windows Snipping Tool remains the default; PixPin
- * uses its official scripting command, while clipboard mode waits for any tool.
- */
+/** VisualTeX's own region screenshot: the selected rectangle, or null when cancelled. */
 export async function captureQuickOcrScreenshot(
-  captureMode: QuickOcrCaptureMode = "windows",
+  _captureMode: QuickOcrCaptureMode = "visualtex",
 ) {
-  return captureWindowsClipboardImage(captureMode);
+  return captureWindowsScreenshot();
 }
 
 /** Register the Windows global Ctrl+Alt+O bridge while OCR stays in React. */
 export async function configureSilentOcr(
   enabled: boolean,
-  model: OcrModelName,
   copyFormat: LatexCodeFormat,
-  captureMode: QuickOcrCaptureMode,
+  _captureMode: QuickOcrCaptureMode,
 ) {
   if (!hasTauriRuntime()) return enabled ? SILENT_OCR_SHORTCUT : "";
   return decodeSilentOcrShortcut(
     await invoke<unknown>("configure_silent_ocr", {
       enabled,
-      model,
       copyFormat,
-      captureMode,
     }),
   );
 }

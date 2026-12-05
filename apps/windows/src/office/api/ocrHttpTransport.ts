@@ -1,6 +1,6 @@
 import type { QuickOcrCapture } from "@platform/quickOcr";
 import { decodeQuickOcrCapture } from "../../../../shared/visualtex-app/src/ocr/quickOcrPayloadValidation";
-import { formatOcrError, type OcrTransport } from "../../../../shared/visualtex-app/src/ocr/ocrService";
+import { LOCAL_OCR_MODEL, formatOcrError, type OcrTransport } from "../../../../shared/visualtex-app/src/ocr/ocrService";
 
 export interface TransportEvent<T> {
   event: string;
@@ -95,7 +95,7 @@ function modelHeader(args: Record<string, unknown> | undefined) {
   const model = payload?.model ?? payload?.modelName ?? payload?.model_name;
   return typeof model === "string" && model.trim()
     ? model.trim()
-    : "PP-FormulaNet_plus-M";
+    : LOCAL_OCR_MODEL.id;
 }
 
 function extensionHeader(args: Record<string, unknown> | undefined) {
@@ -147,41 +147,6 @@ export async function invoke<T>(
         }),
       );
     }
-    case "install_ocr_runtime":
-      return readJson<T>(
-        await fetch("/api/v1/ocr/install", {
-          method: "POST",
-          cache: "no-store",
-          credentials: "same-origin",
-          headers: authenticatedHeaders(),
-        }),
-      );
-    case "get_ocr_install_status":
-      return readJson<T>(
-        await fetch("/api/v1/ocr/install/status", {
-          cache: "no-store",
-          credentials: "same-origin",
-          headers: authenticatedHeaders(),
-        }),
-      );
-    case "cancel_ocr_install":
-      return readJson<T>(
-        await fetch("/api/v1/ocr/install/cancel", {
-          method: "POST",
-          cache: "no-store",
-          credentials: "same-origin",
-          headers: authenticatedHeaders(),
-        }),
-      );
-    case "open_ocr_install_logs":
-      return readJson<T>(
-        await fetch("/api/v1/ocr/install/logs/open", {
-          method: "POST",
-          cache: "no-store",
-          credentials: "same-origin",
-          headers: authenticatedHeaders(),
-        }),
-      );
     case "recognize_formula_image": {
       const bytes = bytePayload(args);
       return readJson<T>(
@@ -207,15 +172,6 @@ export async function invoke<T>(
           headers: authenticatedHeaders(),
         }),
       );
-    case "restart_ocr_worker":
-      return readJson<T>(
-        await fetch("/api/v1/ocr/restart", {
-          method: "POST",
-          cache: "no-store",
-          credentials: "same-origin",
-          headers: authenticatedHeaders(),
-        }),
-      );
     case "warmup_ocr_model":
       return readJson<T>(
         await fetch("/api/v1/ocr/warmup", {
@@ -225,15 +181,6 @@ export async function invoke<T>(
           headers: authenticatedHeaders({
             "X-VisualTeX-Ocr-Model": modelHeader(args),
           }),
-        }),
-      );
-    case "reset_ocr_runtime":
-      return readJson<T>(
-        await fetch("/api/v1/ocr/reset", {
-          method: "POST",
-          cache: "no-store",
-          credentials: "same-origin",
-          headers: authenticatedHeaders(),
         }),
       );
     default:

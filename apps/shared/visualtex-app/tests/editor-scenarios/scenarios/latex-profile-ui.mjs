@@ -1,14 +1,14 @@
-// the universal LaTeX format profile menu
+// the universal LaTeX format profile menu (its button: the caret beside copy in the formula dock, 2026-11-27)
 
 export const names = ["latex-profile-ui"];
 
 export async function run({ clearField, clickSelectorWithPointer, client, evaluate, key, typeText, waitForEvaluation }) {
   await waitForEvaluation(`(() => {
-        const button = document.querySelector(".app-header .code-format-primary");
+        const button = document.querySelector(".classic-bottom-actions .code-format-primary");
         return { ready: button instanceof HTMLElement };
       })()`, "LaTeX profile trigger");
 
-  await clickSelectorWithPointer(".app-header .code-format-primary");
+  await clickSelectorWithPointer(".classic-bottom-actions .code-format-primary");
   await waitForEvaluation(`(() => ({
         ready: [
           '[data-latex-text-policy="text-command"]',
@@ -45,7 +45,7 @@ export async function run({ clearField, clickSelectorWithPointer, client, evalua
         };
       })()`, "persisted universal LaTeX profile");
 
-  await clickSelectorWithPointer(".app-header .code-format-primary");
+  await clickSelectorWithPointer(".classic-bottom-actions .code-format-primary");
   await clearField();
   await typeText("ab");
 

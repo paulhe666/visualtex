@@ -6,7 +6,6 @@ apps/*/dist-office/
 apps/*/dist-office-macos/
 apps/*/dist-office-windows-ole/
 apps/*/dist-readme/
-apps/*/dist-ocr/
 .npm-cache/
 .vite/
 
@@ -35,13 +34,15 @@ apps/*/.check-logs/
 apps/windows/Tempvisualtex-*/
 apps/windows/src-tauri/target-perf/
 apps/windows/src-tauri/src-tauri/
-apps/windows/src-tauri/resources/ocr-python/
+apps/windows/src-tauri/resources/onnxruntime/
+apps/macos/src-tauri/resources/onnxruntime/
 
-# OCR runtimes and caches
+# Caches
 apps/*/.cache/
-apps/*/ocr/.venv/
-apps/*/ocr/output/
 __pycache__/
+# leftovers of the old Python OCR build on build machines (safe to delete)
+apps/*/dist-ocr/
+apps/windows/src-tauri/resources/ocr-python/
 *.py[cod]
 
 # Generated Office resources

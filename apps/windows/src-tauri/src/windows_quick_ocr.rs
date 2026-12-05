@@ -3,15 +3,16 @@
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use serde::Serialize;
 use std::ffi::c_void;
-use std::os::windows::process::CommandExt;
-use std::process::{Command, Stdio};
 use std::thread;
-use std::time::Duration;
-use tauri::{AppHandle, Manager};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Manager, WebviewWindow};
+use windows::core::BOOL;
+use windows::Win32::Foundation::HWND;
+use windows::Win32::Graphics::Dwm::{DwmFlush, DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED};
+use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
 
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-const MIN_TIMEOUT_MS: u64 = 1_000;
-const MAX_TIMEOUT_MS: u64 = 120_000;
+/// Longest wait for a hidden window to leave the screen before the screenshot freezes it.
+const HIDE_WAIT_MS: u64 = 400;
 const CF_UNICODETEXT: u32 = 13;
 const GMEM_MOVEABLE: u32 = 0x0002;
 const CLIPBOARD_OPEN_RETRIES: usize = 25;
@@ -53,182 +54,55 @@ pub(crate) struct WindowsQuickOcrCapture {
     extension: String,
 }
 
-fn encode_powershell(script: &str) -> String {
-    let bytes = script
-        .encode_utf16()
-        .flat_map(|unit| unit.to_le_bytes())
-        .collect::<Vec<_>>();
-    BASE64_STANDARD.encode(bytes)
-}
-
-pub(crate) fn normalize_capture_mode(value: &str) -> Result<&'static str, String> {
-    match value.trim().to_ascii_lowercase().as_str() {
-        "windows" | "immediate" => Ok("windows"),
-        "pixpin" => Ok("pixpin"),
-        "clipboard" | "system-screenshot" => Ok("clipboard"),
-        _ => Err("Unsupported Windows OCR screenshot provider".to_string()),
+/// Hides a window at once for the screenshot, which freezes the screen as it is: Windows' fade-out
+/// would still show the window half transparent. The window's DWM transitions are turned off, the
+/// window hidden, then the wait goes on until it is no longer visible and DWM has composed the screen
+/// without it. [`restore_after_capture`] turns the transitions back on.
+pub(crate) fn hide_for_capture(window: &WebviewWindow) -> Result<(), String> {
+    let hwnd = window.hwnd().ok().map(|hwnd| HWND(hwnd.0 as *mut c_void));
+    if let Some(hwnd) = hwnd {
+        set_transitions(hwnd, false);
     }
-}
-
-fn capture_script(capture_mode: &str, timeout_ms: u64) -> String {
-    let launch = match capture_mode {
-        "windows" => r#"
-Start-Process -FilePath 'explorer.exe' -ArgumentList 'ms-screenclip:' -WindowStyle Hidden | Out-Null
-"#,
-        "pixpin" => r#"
-$pixpinCandidates = New-Object System.Collections.Generic.List[string]
-$runningPixPin = Get-Process -Name 'PixPin' -ErrorAction SilentlyContinue | Select-Object -First 1
-if ($null -ne $runningPixPin) {
-    try {
-        if (-not [string]::IsNullOrWhiteSpace($runningPixPin.Path)) {
-            [void]$pixpinCandidates.Add($runningPixPin.Path)
+    window.hide().map_err(|error| format!("Unable to hide VisualTeX for the screenshot: {error}"))?;
+    if let Some(hwnd) = hwnd {
+        let started = Instant::now();
+        while unsafe { IsWindowVisible(hwnd) }.as_bool() && started.elapsed() < Duration::from_millis(HIDE_WAIT_MS) {
+            thread::sleep(Duration::from_millis(5));
         }
-    } catch {}
-}
-try {
-    $pixpinCommand = Get-Command 'PixPin.exe' -ErrorAction Stop
-    if ($null -ne $pixpinCommand -and -not [string]::IsNullOrWhiteSpace($pixpinCommand.Source)) {
-        [void]$pixpinCandidates.Add($pixpinCommand.Source)
     }
-} catch {}
-foreach ($candidateSpec in @(
-    @{ Root = $env:LOCALAPPDATA; Relative = 'PixPin\PixPin.exe' },
-    @{ Root = $env:LOCALAPPDATA; Relative = 'Programs\PixPin\PixPin.exe' },
-    @{ Root = $env:ProgramFiles; Relative = 'PixPin\PixPin.exe' },
-    @{ Root = ${env:ProgramFiles(x86)}; Relative = 'PixPin\PixPin.exe' }
-)) {
-    $root = [string]$candidateSpec.Root
-    if ([string]::IsNullOrWhiteSpace($root)) {
-        continue
+    unsafe {
+        // two compositions: the frame being built when the window went, then one without it
+        let _ = DwmFlush();
+        let _ = DwmFlush();
     }
-    $candidate = Join-Path $root ([string]$candidateSpec.Relative)
-    [void]$pixpinCandidates.Add($candidate)
-}
-$pixpin = $pixpinCandidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
-if ([string]::IsNullOrWhiteSpace($pixpin)) {
-    throw 'PixPin.exe was not found. Install PixPin or start a portable PixPin instance, then retry.'
-}
-# PixPin's official documentation requires an already-running instance for the
-# Windows -r scripting command. Cold-start it when needed, wait until the process
-# exists, and only then send the interactive screenshot-and-copy script.
-if ($null -eq $runningPixPin) {
-    Start-Process -FilePath $pixpin | Out-Null
-    $startupDeadline = [DateTime]::UtcNow.AddSeconds(8)
-    do {
-        Start-Sleep -Milliseconds 120
-        $runningPixPin = Get-Process -Name 'PixPin' -ErrorAction SilentlyContinue | Select-Object -First 1
-    } while ($null -eq $runningPixPin -and [DateTime]::UtcNow -lt $startupDeadline)
-    if ($null -eq $runningPixPin) {
-        throw 'PixPin was started but no running PixPin instance became available for the screenshot script.'
-    }
-}
-Start-Process -FilePath $pixpin -ArgumentList @('-r', 'pixpin.screenShot(ShotAction.Copy)') -WindowStyle Hidden | Out-Null
-"#,
-        _ => "",
-    };
-    format!(
-        r#"
-$ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Windows.Forms
-Add-Type -AssemblyName System.Drawing
-Add-Type -TypeDefinition @'
-using System.Runtime.InteropServices;
-public static class VisualTeXClipboardNative {{
-    [DllImport("user32.dll")]
-    public static extern uint GetClipboardSequenceNumber();
-}}
-'@
-
-$before = [VisualTeXClipboardNative]::GetClipboardSequenceNumber()
-{launch}
-$deadline = [DateTime]::UtcNow.AddMilliseconds({timeout_ms})
-while ([DateTime]::UtcNow -lt $deadline) {{
-    Start-Sleep -Milliseconds 120
-    if ([VisualTeXClipboardNative]::GetClipboardSequenceNumber() -eq $before) {{
-        continue
-    }}
-    try {{
-        if (-not [System.Windows.Forms.Clipboard]::ContainsImage()) {{
-            continue
-        }}
-        $image = [System.Windows.Forms.Clipboard]::GetImage()
-        if ($null -eq $image) {{
-            continue
-        }}
-        try {{
-            $stream = New-Object System.IO.MemoryStream
-            try {{
-                $image.Save($stream, [System.Drawing.Imaging.ImageFormat]::Png)
-                [Console]::Out.Write([Convert]::ToBase64String($stream.ToArray()))
-                exit 0
-            }} finally {{
-                $stream.Dispose()
-            }}
-        }} finally {{
-            $image.Dispose()
-        }}
-    }} catch {{
-        # The clipboard can be momentarily locked while Snipping Tool commits.
-        # Keep polling until the timeout instead of surfacing a transient error.
-    }}
-}}
-exit 2
-"#,
-    )
+    Ok(())
 }
 
-pub(crate) fn capture_windows_clipboard_image(
-    capture_mode: &str,
-    timeout_ms: u64,
-) -> Result<Option<WindowsQuickOcrCapture>, String> {
-    let capture_mode = normalize_capture_mode(capture_mode)?;
-    let timeout_ms = timeout_ms.clamp(MIN_TIMEOUT_MS, MAX_TIMEOUT_MS);
-    let script = capture_script(capture_mode, timeout_ms);
-    let encoded = encode_powershell(&script);
-    let output = Command::new("powershell.exe")
-        .args([
-            "-NoProfile",
-            "-STA",
-            "-NonInteractive",
-            "-EncodedCommand",
-            encoded.as_str(),
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map_err(|error| format!("Unable to start the Windows screenshot bridge: {error}"))?;
-
-    if output.status.success() {
-        let data_base64 = String::from_utf8(output.stdout)
-            .map_err(|_| "Windows screenshot bridge returned invalid UTF-8 output".to_string())?
-            .trim()
-            .to_string();
-        if data_base64.is_empty() {
-            return Err("Windows screenshot bridge returned an empty image".to_string());
-        }
-        return Ok(Some(WindowsQuickOcrCapture {
-            data_base64,
-            extension: "png".to_string(),
-        }));
+/// Turns a window's transitions back on after [`hide_for_capture`] (call it once the window is shown).
+pub(crate) fn restore_after_capture(window: &WebviewWindow) {
+    if let Ok(hwnd) = window.hwnd() {
+        set_transitions(HWND(hwnd.0 as *mut c_void), true);
     }
+}
 
-    if output.status.code() == Some(2) {
-        return Ok(None);
+fn set_transitions(hwnd: HWND, enabled: bool) {
+    let disabled = BOOL::from(!enabled);
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_TRANSITIONS_FORCEDISABLED,
+            &disabled as *const BOOL as *const c_void,
+            std::mem::size_of::<BOOL>() as u32,
+        );
     }
+}
 
-    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    let detail = if !stderr.is_empty() { stderr } else { stdout };
-    Err(if detail.is_empty() {
-        format!(
-            "Windows screenshot bridge exited with status {:?}",
-            output.status.code()
-        )
-    } else {
-        format!("Windows screenshot bridge failed: {detail}")
-    })
+/// VisualTeX's own region screenshot (`screen_capture`) as base64 PNG; None when cancelled.
+pub(crate) fn capture_windows_quick_ocr_image() -> Result<Option<WindowsQuickOcrCapture>, String> {
+    Ok(capture_windows_quick_ocr_bytes()?.map(|png| WindowsQuickOcrCapture {
+        data_base64: BASE64_STANDARD.encode(png),
+        extension: "png".to_string(),
+    }))
 }
 
 #[tauri::command]
@@ -324,17 +198,9 @@ fn restore_visualtex_foreground_window() -> Result<(), String> {
     ))
 }
 
-pub(crate) fn capture_windows_quick_ocr_bytes(
-    capture_mode: &str,
-    timeout_ms: u64,
-) -> Result<Option<Vec<u8>>, String> {
-    let Some(capture) = capture_windows_clipboard_image(capture_mode, timeout_ms)? else {
-        return Ok(None);
-    };
-    BASE64_STANDARD
-        .decode(capture.data_base64.as_bytes())
-        .map(Some)
-        .map_err(|error| format!("Windows screenshot bridge returned invalid image data: {error}"))
+/// VisualTeX's own region screenshot (`screen_capture`) as PNG bytes; None when cancelled.
+pub(crate) fn capture_windows_quick_ocr_bytes() -> Result<Option<Vec<u8>>, String> {
+    crate::screen_capture::capture_region_png()
 }
 
 pub(crate) fn write_clipboard_text(text: &str) -> Result<(), String> {
@@ -413,32 +279,29 @@ pub(crate) fn write_clipboard_text(text: &str) -> Result<(), String> {
 #[tauri::command]
 pub(crate) async fn capture_windows_quick_ocr(
     app: AppHandle,
-    capture_mode: String,
-    timeout_ms: u64,
 ) -> Result<Option<WindowsQuickOcrCapture>, String> {
-    if let Some(window) = app.get_webview_window("main") {
-        window
-            .minimize()
-            .map_err(|error| format!("Unable to minimize VisualTeX for quick OCR: {error}"))?;
-        // Let WebView2/DWM fully leave the capture surface before opening the
-        // system selector. This mirrors the macOS native quick-OCR flow and is
-        // intentionally done in Rust so a frontend focus race cannot skip it.
-        tokio::time::sleep(Duration::from_millis(180)).await;
-    }
-    let capture_result = tauri::async_runtime::spawn_blocking(move || {
-        capture_windows_clipboard_image(&capture_mode, timeout_ms)
+    // The screenshot freezes the screen at once, so the window must already be gone (hidden at once,
+    // then shown again by ensure_main_window).
+    let main = app.get_webview_window("main");
+    let capture_result = tauri::async_runtime::spawn_blocking({
+        let main = main.clone();
+        move || {
+            if let Some(window) = main.as_ref() {
+                hide_for_capture(window)?;
+            }
+            capture_windows_quick_ocr_image()
+        }
     })
     .await
-    .map_err(|error| format!("Windows screenshot bridge task failed: {error}"))
+    .map_err(|error| format!("Screenshot task failed: {error}"))
     .and_then(|result| result);
 
-    // Snipping Tool can still own the foreground for a short period after it
-    // commits the clipboard image. Wait for that overlay to leave, restore the
-    // Tauri window, then use the native Win32 foreground path with retries.
-    tokio::time::sleep(Duration::from_millis(140)).await;
     let restore_result = crate::app_lifecycle::ensure_main_window(&app)
         .map(|_| ())
         .and_then(|_| restore_visualtex_foreground_window());
+    if let Some(window) = main.as_ref() {
+        restore_after_capture(window);
+    }
     match (capture_result, restore_result) {
         (Ok(capture), Ok(())) => Ok(capture),
         (Err(capture_error), Ok(())) => Err(capture_error),
@@ -456,42 +319,4 @@ pub(crate) async fn write_windows_ocr_clipboard_text(text: String) -> Result<(),
     tauri::async_runtime::spawn_blocking(move || write_clipboard_text(&text))
         .await
         .map_err(|error| format!("Windows clipboard task failed: {error}"))?
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn powershell_script_uses_native_screenclip_and_clipboard_sequence() {
-        let script = capture_script("windows", 60_000);
-        assert!(script.contains("ms-screenclip:"));
-        assert!(script.contains("GetClipboardSequenceNumber"));
-        assert!(script.contains("Clipboard]::ContainsImage"));
-        assert!(script.contains("ImageFormat]::Png"));
-    }
-
-    #[test]
-    fn pixpin_script_cold_starts_then_uses_official_copy_action() {
-        let script = capture_script("pixpin", 60_000);
-        assert!(script.contains("PixPin.exe"));
-        assert!(script.contains("Get-Process -Name 'PixPin'"));
-        assert!(script.contains("Start-Process -FilePath $pixpin | Out-Null"));
-        assert!(script.contains("pixpin.screenShot(ShotAction.Copy)"));
-        assert!(!script.contains("ms-screenclip:"));
-    }
-
-    #[test]
-    fn wait_only_script_does_not_launch_a_capture_provider() {
-        let script = capture_script("clipboard", 60_000);
-        assert!(!script.contains("ms-screenclip:"));
-        assert!(!script.contains("ShotAction.Copy"));
-    }
-
-    #[test]
-    fn capture_mode_normalizes_legacy_names() {
-        assert_eq!(normalize_capture_mode("immediate").unwrap(), "windows");
-        assert_eq!(normalize_capture_mode("system-screenshot").unwrap(), "clipboard");
-        assert!(normalize_capture_mode("unknown").is_err());
-    }
 }

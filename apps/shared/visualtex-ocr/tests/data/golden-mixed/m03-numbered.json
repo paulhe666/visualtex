@@ -1,0 +1,529 @@
+{
+ "name": "m03-numbered",
+ "profile": "mixed",
+ "elapsed_s": 1.982,
+ "result": {
+  "text": "Consider the wave equation\n\n$$\n\\frac { \\partial ^ { 2 } u } { \\partial t ^ { 2 } } = c ^ { 2 } \\frac { \\partial ^ { 2 } u } { \\partial x ^ { 2 } }\n$$\n\nwith boundary conditions $u ( 0, t ) = u ( L, t ) = 0$\nleads to\n\n$$\nX ^ { \\prime \\prime } + k ^ { 2 } X = 0, \\quad \\ddot { T } + c ^ { 2 } k ^ { 2 } T = 0.\n$$\n\n(1)\n. Separation of variables $u = X ( x ) T ( t )$\n(2)",
+  "regions": [
+   {
+    "box": [
+     [
+      1502.0,
+      371.0
+     ],
+     [
+      1560.0,
+      371.0
+     ],
+     [
+      1560.0,
+      416.0
+     ],
+     [
+      1502.0,
+      416.0
+     ]
+    ],
+    "text": "(2)",
+    "score": 0.94401
+   },
+   {
+    "box": [
+     [
+      28.0,
+      276.0
+     ],
+     [
+      179.0,
+      276.0
+     ],
+     [
+      179.0,
+      326.0
+     ],
+     [
+      28.0,
+      326.0
+     ]
+    ],
+    "text": "leads to",
+    "score": 0.94614
+   },
+   {
+    "box": [
+     [
+      28.0,
+      220.0
+     ],
+     [
+      483.75238037109375,
+      220.0
+     ],
+     [
+      483.75238037109375,
+      273.0
+     ],
+     [
+      28.0,
+      273.0
+     ]
+    ],
+    "text": "with boundary conditions",
+    "score": 0.99707
+   },
+   {
+    "box": [
+     [
+      845.142333984375,
+      220.0
+     ],
+     [
+      1272.484130859375,
+      220.0
+     ],
+     [
+      1272.484130859375,
+      273.0
+     ],
+     [
+      845.142333984375,
+      273.0
+     ]
+    ],
+    "text": ". Separation of variables",
+    "score": 0.99179
+   },
+   {
+    "box": [
+     [
+      1506.0,
+      142.0
+     ],
+     [
+      1557.0,
+      142.0
+     ],
+     [
+      1557.0,
+      181.0
+     ],
+     [
+      1506.0,
+      181.0
+     ]
+    ],
+    "text": "(1)",
+    "score": 0.89105
+   },
+   {
+    "box": [
+     [
+      33.0,
+      29.0
+     ],
+     [
+      522.0,
+      29.0
+     ],
+     [
+      522.0,
+      74.0
+     ],
+     [
+      33.0,
+      74.0
+     ]
+    ],
+    "text": "Consider the wave equation",
+    "score": 0.99888
+   }
+  ],
+  "blocks": [
+   {
+    "kind": "text",
+    "box": [
+     [
+      33.0,
+      29.0
+     ],
+     [
+      522.0,
+      29.0
+     ],
+     [
+      522.0,
+      74.0
+     ],
+     [
+      33.0,
+      74.0
+     ]
+    ],
+    "text": "Consider the wave equation",
+    "score": 0.99888,
+    "source": "text_rec",
+    "page_index": null,
+    "image_size": [
+     1592,
+     466
+    ],
+    "line_id": 0,
+    "reading_order": 0,
+    "is_display": false,
+    "role": "paragraph",
+    "column": 0,
+    "paragraph_id": 0,
+    "confidence_flags": [],
+    "heading_level": null,
+    "markdown_text": ""
+   },
+   {
+    "kind": "isolated",
+    "box": [
+     [
+      649.4826049804688,
+      108.30052947998047
+     ],
+     [
+      896.41015625,
+      108.30052947998047
+     ],
+     [
+      896.41015625,
+      214.66554260253906
+     ],
+     [
+      649.4826049804688,
+      214.66554260253906
+     ]
+    ],
+    "text": "\\frac { \\partial ^ { 2 } u } { \\partial t ^ { 2 } } = c ^ { 2 } \\frac { \\partial ^ { 2 } u } { \\partial x ^ { 2 } }",
+    "score": 0.9308051466941833,
+    "source": "formula_rec",
+    "page_index": null,
+    "image_size": [
+     1592,
+     466
+    ],
+    "line_id": 1,
+    "reading_order": 1,
+    "is_display": true,
+    "role": "formula",
+    "column": 0,
+    "paragraph_id": 1,
+    "confidence_flags": [
+     "display_formula"
+    ],
+    "heading_level": null,
+    "markdown_text": ""
+   },
+   {
+    "kind": "text",
+    "box": [
+     [
+      28.0,
+      220.0
+     ],
+     [
+      483.75238037109375,
+      220.0
+     ],
+     [
+      483.75238037109375,
+      273.0
+     ],
+     [
+      28.0,
+      273.0
+     ]
+    ],
+    "text": "with boundary conditions",
+    "score": 0.99707,
+    "source": "text_rec",
+    "page_index": null,
+    "image_size": [
+     1592,
+     466
+    ],
+    "line_id": 2,
+    "reading_order": 2,
+    "is_display": false,
+    "role": "paragraph",
+    "column": 0,
+    "paragraph_id": 2,
+    "confidence_flags": [],
+    "heading_level": null,
+    "markdown_text": ""
+   },
+   {
+    "kind": "embedding",
+    "box": [
+     [
+      483.75238037109375,
+      228.14608764648438
+     ],
+     [
+      845.142333984375,
+      228.14608764648438
+     ],
+     [
+      845.142333984375,
+      276.55572509765625
+     ],
+     [
+      483.75238037109375,
+      276.55572509765625
+     ]
+    ],
+    "text": "u ( 0, t ) = u ( L, t ) = 0",
+    "score": 0.919202983379364,
+    "source": "formula_rec",
+    "page_index": null,
+    "image_size": [
+     1592,
+     466
+    ],
+    "line_id": 2,
+    "reading_order": 3,
+    "is_display": false,
+    "role": "formula",
+    "column": 0,
+    "paragraph_id": 2,
+    "confidence_flags": [],
+    "heading_level": null,
+    "markdown_text": ""
+   },
+   {
+    "kind": "text",
+    "box": [
+     [
+      28.0,
+      276.0
+     ],
+     [
+      179.0,
+      276.0
+     ],
+     [
+      179.0,
+      326.0
+     ],
+     [
+      28.0,
+      326.0
+     ]
+    ],
+    "text": "leads to",
+    "score": 0.94614,
+    "source": "text_rec",
+    "page_index": null,
+    "image_size": [
+     1592,
+     466
+    ],
+    "line_id": 3,
+    "reading_order": 4,
+    "is_display": false,
+    "role": "paragraph",
+    "column": 0,
+    "paragraph_id": 3,
+    "confidence_flags": [],
+    "heading_level": null,
+    "markdown_text": ""
+   },
+   {
+    "kind": "isolated",
+    "box": [
+     [
+      474.85302734375,
+      358.9307556152344
+     ],
+     [
+      1071.5147705078125,
+      358.9307556152344
+     ],
+     [
+      1071.5147705078125,
+      421.1579895019531
+     ],
+     [
+      474.85302734375,
+      421.1579895019531
+     ]
+    ],
+    "text": "X ^ { \\prime \\prime } + k ^ { 2 } X = 0, \\quad \\ddot { T } + c ^ { 2 } k ^ { 2 } T = 0.",
+    "score": 0.9076443910598755,
+    "source": "formula_rec",
+    "page_index": null,
+    "image_size": [
+     1592,
+     466
+    ],
+    "line_id": 4,
+    "reading_order": 5,
+    "is_display": true,
+    "role": "formula",
+    "column": 0,
+    "paragraph_id": 4,
+    "confidence_flags": [
+     "display_formula"
+    ],
+    "heading_level": null,
+    "markdown_text": ""
+   },
+   {
+    "kind": "text",
+    "box": [
+     [
+      1506.0,
+      142.0
+     ],
+     [
+      1557.0,
+      142.0
+     ],
+     [
+      1557.0,
+      181.0
+     ],
+     [
+      1506.0,
+      181.0
+     ]
+    ],
+    "text": "(1)",
+    "score": 0.89105,
+    "source": "text_rec",
+    "page_index": null,
+    "image_size": [
+     1592,
+     466
+    ],
+    "line_id": 5,
+    "reading_order": 6,
+    "is_display": false,
+    "role": "formula_label",
+    "column": 1,
+    "paragraph_id": 5,
+    "confidence_flags": [],
+    "heading_level": null,
+    "markdown_text": ""
+   },
+   {
+    "kind": "text",
+    "box": [
+     [
+      845.142333984375,
+      220.0
+     ],
+     [
+      1272.484130859375,
+      220.0
+     ],
+     [
+      1272.484130859375,
+      273.0
+     ],
+     [
+      845.142333984375,
+      273.0
+     ]
+    ],
+    "text": ". Separation of variables",
+    "score": 0.99179,
+    "source": "text_rec",
+    "page_index": null,
+    "image_size": [
+     1592,
+     466
+    ],
+    "line_id": 6,
+    "reading_order": 7,
+    "is_display": false,
+    "role": "paragraph",
+    "column": 1,
+    "paragraph_id": 6,
+    "confidence_flags": [],
+    "heading_level": null,
+    "markdown_text": ""
+   },
+   {
+    "kind": "embedding",
+    "box": [
+     [
+      1272.484130859375,
+      227.3397674560547
+     ],
+     [
+      1525.79541015625,
+      227.3397674560547
+     ],
+     [
+      1525.79541015625,
+      276.27777099609375
+     ],
+     [
+      1272.484130859375,
+      276.27777099609375
+     ]
+    ],
+    "text": "u = X ( x ) T ( t )",
+    "score": 0.9071820974349976,
+    "source": "formula_rec",
+    "page_index": null,
+    "image_size": [
+     1592,
+     466
+    ],
+    "line_id": 6,
+    "reading_order": 8,
+    "is_display": false,
+    "role": "formula",
+    "column": 1,
+    "paragraph_id": 6,
+    "confidence_flags": [],
+    "heading_level": null,
+    "markdown_text": ""
+   },
+   {
+    "kind": "text",
+    "box": [
+     [
+      1502.0,
+      371.0
+     ],
+     [
+      1560.0,
+      371.0
+     ],
+     [
+      1560.0,
+      416.0
+     ],
+     [
+      1502.0,
+      416.0
+     ]
+    ],
+    "text": "(2)",
+    "score": 0.94401,
+    "source": "text_rec",
+    "page_index": null,
+    "image_size": [
+     1592,
+     466
+    ],
+    "line_id": 7,
+    "reading_order": 9,
+    "is_display": false,
+    "role": "formula_label",
+    "column": 1,
+    "paragraph_id": 7,
+    "confidence_flags": [],
+    "heading_level": null,
+    "markdown_text": ""
+   }
+  ],
+  "provider": "CPUExecutionProvider"
+ }
+}

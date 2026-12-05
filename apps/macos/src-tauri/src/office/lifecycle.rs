@@ -9,28 +9,12 @@ use crate::office::server;
 use crate::office::sessions::SessionStore;
 use crate::office::state::{OfficeCompanionState, OfficeCompanionStatus, OfficePaths};
 use crate::ocr::OcrState;
-#[cfg(debug_assertions)]
-use std::path::PathBuf;
 use std::process::Command;
-use tauri::path::BaseDirectory;
 use tauri::{AppHandle, Manager};
 
-fn ocr_worker_available(app: &AppHandle) -> bool {
-    let bundled = app
-        .path()
-        .resolve("ocr/worker.py", BaseDirectory::Resource)
-        .map(|path| path.is_file())
-        .unwrap_or(false);
-    #[cfg(debug_assertions)]
-    {
-        bundled
-            || PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("ocr")
-                .join("worker.py")
-                .is_file()
-    }
-    #[cfg(not(debug_assertions))]
-    bundled
+/// The local OCR engine is available: ONNX Runtime is loaded (whether the model is installed is separate).
+fn local_ocr_engine_available(ocr: &OcrState) -> bool {
+    ocr.engine_available()
 }
 
 pub fn initialize(app: &AppHandle, ocr: OcrState) -> Result<OfficeCompanionState, String> {
@@ -64,6 +48,7 @@ pub fn initialize(app: &AppHandle, ocr: OcrState) -> Result<OfficeCompanionState
         }
     });
     let formula_cache = FormulaMetadataCache::new(&paths).map_err(|error| error.to_string())?;
+    let ocr_available = local_ocr_engine_available(&ocr);
     Ok(OfficeCompanionState::new(
         Some(app.clone()),
         ocr,
@@ -71,7 +56,7 @@ pub fn initialize(app: &AppHandle, ocr: OcrState) -> Result<OfficeCompanionState
         install_token,
         session_store,
         formula_cache,
-        ocr_worker_available(app),
+        ocr_available,
     ))
 }
 

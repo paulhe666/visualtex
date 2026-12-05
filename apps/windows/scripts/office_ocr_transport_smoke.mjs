@@ -23,15 +23,19 @@ globalThis.fetch = async (input, init = {}) => {
   if (url.startsWith("/api/v1/ocr/status")) {
     return new Response(
       JSON.stringify({
-        installed: true,
-        pythonPath: "/opt/visualtex/python",
-        pythonVersion: "3.12.0",
-        paddleVersion: "3.3.1",
-        paddleocrVersion: "3.7.0",
-        runtimePath: "/opt/visualtex/ocr",
-        installedModels: ["PP-FormulaNet_plus-M"],
-        damagedModels: [],
-        message: "ready",
+        engine: "mathcraft-int8",
+        modelInstalled: true,
+        modelVersion: "1",
+        modelPath: "C:/Users/u/AppData/Local/VisualTeXData/ocr-models/mathcraft-int8",
+        modelProblems: [],
+        device: "gpu",
+        gpuRequested: true,
+        gpuName: "Test GPU",
+        gpuFallbackReason: null,
+        warm: true,
+        downloadUrl: "https://example.invalid/pack.zip",
+        downloadSizeBytes: 61000000,
+        message: null,
       }),
       { status: 200, headers: { "Content-Type": "application/json" } },
     );
@@ -105,13 +109,13 @@ globalThis.fetch = async (input, init = {}) => {
     return new Response(
       JSON.stringify({
         provider: "local",
-        model: "PP-FormulaNet_plus-M",
+        model: "mathcraft-int8",
         elapsedMs: 12,
         processedWidth: 100,
         processedHeight: 50,
-        backgroundInverted: false,
-        backgroundLuminance: 255,
         formulas: [{ latex: "x^2" }],
+        markdown: "$x^2$",
+        blocks: [],
       }),
       { status: 200, headers: { "Content-Type": "application/json" } },
     );
@@ -137,9 +141,9 @@ globalThis.fetch = async (input, init = {}) => {
                   payload: {
                     event: "progress",
                     id: "request-1",
-                    stage: "model",
-                    message: "loading",
-                    model: "PP-FormulaNet_plus-M",
+                    stage: "detect",
+                    message: "detecting",
+                    model: "mathcraft-int8",
                   },
                 },
               ]
@@ -159,9 +163,9 @@ const { invoke, listen } = await import(
 const status = await invoke("get_ocr_runtime_status", {
   forceRefresh: true,
 });
-assert.equal(status.installed, true);
-assert.deepEqual(status.installedModels, ["PP-FormulaNet_plus-M"]);
-assert.equal(status.runtimePath, "/opt/visualtex/ocr");
+assert.equal(status.engine, "mathcraft-int8");
+assert.equal(status.modelInstalled, true);
+assert.equal(status.device, "gpu");
 assert.equal(calls[0].url, "/api/v1/ocr/status?forceRefresh=true");
 assert.equal(
   calls[0].init.headers["X-VisualTeX-Install-Token"],
@@ -200,11 +204,12 @@ const result = await invoke("recognize_formula_image", {
   request: {
     bytes: [1, 2, 3],
     extension: "jpg",
-    model: "PP-FormulaNet_plus-M",
+    model: "mathcraft-int8",
   },
 });
 assert.equal(result.provider, "local");
 assert.equal(result.formulas[0].latex, "x^2");
+assert.equal(result.markdown, "$x^2$");
 const recognitionCall = calls.find(
   (call) => call.url === "/api/v1/ocr/recognize",
 );
@@ -215,7 +220,7 @@ assert.equal(
 );
 assert.equal(
   recognitionCall.init.headers["X-VisualTeX-Ocr-Model"],
-  "PP-FormulaNet_plus-M",
+  "mathcraft-int8",
 );
 assert.equal(
   recognitionCall.init.headers["X-VisualTeX-Ocr-Extension"],
@@ -223,20 +228,31 @@ assert.equal(
 );
 assert.deepEqual(Array.from(recognitionCall.init.body), [1, 2, 3]);
 
-await invoke("warmup_ocr_model", {
-  model: "PP-FormulaNet_plus-S",
-});
+// the warm-up takes no model (one local model): the header names it
+await invoke("warmup_ocr_model");
 const warmupCall = calls.find((call) => call.url === "/api/v1/ocr/warmup");
 assert.ok(warmupCall);
 assert.equal(
   warmupCall.init.headers["X-VisualTeX-Ocr-Model"],
-  "PP-FormulaNet_plus-S",
+  "mathcraft-int8",
 );
 
-await assert.rejects(
-  invoke("download_ocr_model", { model: "PP-FormulaNet_plus-L" }),
-  /Unsupported Office OCR command: download_ocr_model/,
-);
+// the model is managed in the app: downloads, files, removal and the device are not Office commands; nor are the
+// removed Python runtime commands
+for (const command of [
+  "download_ocr_model",
+  "install_ocr_model_from_file",
+  "remove_ocr_model",
+  "set_ocr_device",
+  "install_ocr_runtime",
+  "get_ocr_install_status",
+  "cancel_ocr_install",
+  "open_ocr_install_logs",
+  "restart_ocr_worker",
+  "reset_ocr_runtime",
+]) {
+  await assert.rejects(invoke(command), new RegExp(`Unsupported Office OCR command: ${command}`));
+}
 assert.equal(
   calls.some((call) => call.url.includes("/ocr/model") || call.url.includes("/ocr/download")),
   false,
@@ -251,7 +267,7 @@ await new Promise((resolve) => setTimeout(resolve, 240));
 unlisten();
 assert.equal(received.length, 1);
 assert.equal(received[0].id, 8);
-assert.equal(received[0].payload.stage, "model");
+assert.equal(received[0].payload.stage, "detect");
 assert.ok(
   calls.some(
     (call) =>

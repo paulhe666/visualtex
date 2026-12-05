@@ -697,6 +697,20 @@ export function visualTexSelectionFont(model: _Model, requestedSelection: Select
   const fonts = glyphs.map(atom => visualTexAtomFont(atom, model.mathfield));
   return { bold: fonts.every(font => font.bold), italic: fonts.every(font => font.italic) };
 }
+/** The text and background color of a selection's first glyph (null: none set): what the format brush copies. */
+export function visualTexSelectionColors(
+  model: _Model,
+  requestedSelection: Selection
+): { color: string | null; backgroundColor: string | null } | null {
+  const selection = model.normalizeSelection(requestedSelection);
+  if (!selection || selection.ranges.every(([start, end]) => start === end)) return null;
+  const glyph = model.getAtoms(selection, { includeChildren: true }).find(atom => atom.type !== "first" && atom.value &&
+    atom.type !== "placeholder" && atom.type !== "prompt");
+  if (!glyph) return null;
+  const color = glyph.style.color && glyph.style.color !== "none" ? glyph.style.color : null;
+  const backgroundColor = glyph.style.backgroundColor && glyph.style.backgroundColor !== "none" ? glyph.style.backgroundColor : null;
+  return { color, backgroundColor };
+}
 export function visualTexToggleSelectionStyle(
   model: _Model,
   kind: string,

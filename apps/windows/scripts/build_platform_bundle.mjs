@@ -32,20 +32,10 @@ const powershellEnvironment =
 // Prepare only native/resource inputs consumed by Tauri. The main desktop
 // frontend is built exactly once by tauri_build.mjs before Tauri codegen.
 if (process.platform === "win32") {
-  const noOcrBundle = process.env.VISUALTEX_NO_OCR_BUNDLE === "1";
   const useFixedOfficeBundle =
     process.env.VISUALTEX_USE_FIXED_OFFICE_BUNDLE === "1";
-  if (noOcrBundle) {
-    console.log("Skipping bundled OCR Python preparation for the no-OCR installer flavor.");
-  } else {
-    run(powershell, [
-      "-NoProfile",
-      "-ExecutionPolicy",
-      "Bypass",
-      "-File",
-      "scripts/prepare_windows_ocr_python.ps1",
-    ], powershellEnvironment);
-  }
+  // ONNX Runtime (DirectML build) for the local OCR engine, installed next to visualtex.exe.
+  run(process.execPath, ["scripts/prepare_onnxruntime.mjs"]);
   if (useFixedOfficeBundle) {
     // P16 final-candidate mode: Office/VSTO/native-preview binaries are frozen
     // inputs. Verify exact accepted identities and never rebuild or restage
