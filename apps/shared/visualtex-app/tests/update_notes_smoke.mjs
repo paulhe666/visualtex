@@ -99,4 +99,17 @@ assert(qqGroupSource.includes('VISUALTEX_QQ_GROUP_NUMBER = "1045801770"'));
 assert(qqGroupSource.includes("VISUALTEX_QQ_GROUP_QR_DATA_URL"));
 assert(qqGroupSource.includes("data:image/png;base64"));
 
+// a version can be skipped, and the installers downloaded by hand from the website or GitHub (both apps may open both)
+const updateServiceSource = await readFile("../shared/visualtex-app/src/update/updateService.ts", "utf8");
+const appSource = await readFile("../shared/visualtex-app/src/App.tsx", "utf8");
+assert(updateDialogSource.includes("跳过此版本") && updateDialogSource.includes("onSkipVersion"));
+assert(updateDialogSource.includes("官网下载") && updateDialogSource.includes("GitHub 下载"));
+assert(updateServiceSource.includes('WEBSITE_DOWNLOAD_URL = "https://visualtex.pauljianliao.com/#download"'));
+assert(appSource.includes("result.latestVersion !== skippedUpdateVersion()"));
+for (const app of ["windows", "macos"]) {
+  const capabilities = await readFile(`../${app}/src-tauri/capabilities/default.json`, "utf8");
+  assert(capabilities.includes('"https://visualtex.pauljianliao.com/#download"'), `${app}: the website download page may not be opened`);
+  assert(capabilities.includes('"https://github.com/paulhe666/visualtex/releases/*"'), `${app}: the GitHub release page may not be opened`);
+}
+
 console.log("Localized update notes and QQ community card smoke test passed");

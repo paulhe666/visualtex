@@ -112,7 +112,10 @@ import {
 import {
   checkForUpdates,
   openReleasePage,
+  openWebsiteDownload,
   PROJECT_URL,
+  skippedUpdateVersion,
+  skipUpdateVersion,
   type UpdateCheckResult,
 } from "./update/updateService";
 import type { NativeUpdateStatus } from "./update/nativeUpdate";
@@ -1089,7 +1092,8 @@ function App() {
     try {
       const result = await checkForUpdates();
       setUpdateResult(result);
-      if (manual || result.updateAvailable) {
+      // the check at start-up stays quiet about a version the user skipped
+      if (manual || (result.updateAvailable && result.latestVersion !== skippedUpdateVersion())) {
         setAutomaticUpdatePrompt(!manual && result.updateAvailable);
         setUpdateOpen(true);
       }
@@ -2114,6 +2118,22 @@ function App() {
                   : "无法打开下载页面",
             );
           });
+        }}
+        onOpenWebsite={() => {
+          void openWebsiteDownload().catch((error) => {
+            setUpdateError(
+              error instanceof Error
+                ? error.message
+                : isEn
+                  ? "Unable to open the download page"
+                  : "无法打开下载页面",
+            );
+          });
+        }}
+        onSkipVersion={() => {
+          if (updateResult) skipUpdateVersion(updateResult.latestVersion);
+          setUpdateOpen(false);
+          setUpdateUnfinished(false);
         }}
         onOpenProject={() => {
           void openReleasePage(PROJECT_URL).catch((error) => {

@@ -4795,6 +4795,31 @@ textarea:disabled {
   font-size: 10px;
 }
 
+/* The installers to download by hand: the website's and the GitHub release's. */
+.update-download-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: -6px 0 14px;
+}
+
+.update-download-link {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.update-download-link:hover span {
+  text-decoration: underline;
+}
+
 .update-release-notes {
   display: grid;
   gap: 12px;

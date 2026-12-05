@@ -22,7 +22,8 @@
         { "url": "https://github.com/paulhe666/visualtex" },
         { "url": "https://github.com/paulhe666/visualtex/*" },
         { "url": "https://github.com/paulhe666/visualtex/releases" },
-        { "url": "https://github.com/paulhe666/visualtex/releases/*" }
+        { "url": "https://github.com/paulhe666/visualtex/releases/*" },
+        { "url": "https://visualtex.pauljianliao.com/#download" }
       ]
     }
   ]
