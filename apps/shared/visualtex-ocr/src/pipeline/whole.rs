@@ -17,11 +17,9 @@ impl Ocr<'_> {
     /// ends in `\tag`/`\eqno` is written the same way. The result always compiles.
     pub(super) fn read_numbered_formula(&mut self, rgb: &Array3<u8>) -> Result<(String, f64)> {
         let norm = crate::polarity::normalize_formula_polarity(rgb.view());
-        if let Some((body, label)) = equation_numbers::separate_equation_number(norm.view()) {
-            let rec = self.m.formula_rec.as_mut().ok_or_else(|| Error::Model("formula recogniser not loaded".into()))?;
-            let (raw, _) = formula_lines::FormulaRecognizer::recognize_image(rec, label.view())?;
-            let raw = left_right_re().replace_all(&raw, "");
-            if let Some(number) = equation_numbers::read_equation_number(&raw, false) {
+        if let Some((body_width, label)) = equation_numbers::separate_equation_number(norm.view()) {
+            if let Some(number) = self.read_equation_numbers(&[label.view()])?.pop().flatten() {
+                let body = norm.slice(ndarray::s![.., ..body_width, ..]).to_owned();
                 let (text, score) = self.read_formula_body(&body)?;
                 let text = formula_lines::make_compilable(&text);
                 if !text.trim().is_empty() {
@@ -166,6 +164,21 @@ pub(super) fn full_image_box(width: usize, height: usize) -> Box4 {
 }
 
 /// `\left` / `\right` in a reading of an equation number (upstream strips them before reading it).
+impl Ocr<'_> {
+    /// The equation numbers cut off displays (see [`equation_numbers::separate_equation_number`]), read in one batch:
+    /// each crop's number, `None` when it does not read as one.
+    pub(super) fn read_equation_numbers(&mut self, labels: &[ArrayView3<u8>]) -> Result<Vec<Option<String>>> {
+        if labels.is_empty() {
+            return Ok(Vec::new());
+        }
+        let rec = self.m.formula_rec.as_mut().ok_or_else(|| Error::Model("formula recogniser not loaded".into()))?;
+        Ok(formula_lines::FormulaRecognizer::recognize_images(rec, labels)?
+            .into_iter()
+            .map(|(text, _)| equation_numbers::read_equation_number(&left_right_re().replace_all(&text, ""), false))
+            .collect())
+    }
+}
+
 pub(super) fn left_right_re() -> &'static regex::Regex {
     static R: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     R.get_or_init(|| regex::Regex::new(r"\\(?:left|right)\b").unwrap())

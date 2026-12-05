@@ -64,9 +64,9 @@ pub fn with_equation_number(text: &str, number: &str) -> String {
     format!("{}\n\\tag{{{}}}", body.trim_end(), number)
 }
 
-/// Upstream `separate_equation_number`: (the formula, the number's crop) when a number sits on the
-/// right of a dark-on-light image.
-pub fn separate_equation_number(rgb: ArrayView3<u8>) -> Option<(Array3<u8>, Array3<u8>)> {
+/// Upstream `separate_equation_number`: (the formula's width, the number's crop) when a number sits on the
+/// right of a dark-on-light image; the formula is the image's left part.
+pub fn separate_equation_number(rgb: ArrayView3<u8>) -> Option<(usize, Array3<u8>)> {
     let (height, width, _) = rgb.dim();
     if height < 12 || width < 64 {
         return None;
@@ -104,11 +104,10 @@ pub fn separate_equation_number(rgb: ArrayView3<u8>) -> Option<(Array3<u8>, Arra
         if let (Some(&first), Some(&last)) = (body_rows.first(), body_rows.last()) {
             if first as f64 <= center && center <= last as f64 {
                 let body_right = (last_body + 1 + 6.min(gap as usize / 2)).min(width);
-                let body = rgb.slice(s![.., ..body_right, ..]).to_owned();
                 let label_img = rgb
                     .slice(s![top.saturating_sub(3)..(bottom + 3).min(height), left.saturating_sub(3)..(last_right + 4).min(width), ..])
                     .to_owned();
-                return Some((body, label_img));
+                return Some((body_right, label_img));
             }
         }
     }

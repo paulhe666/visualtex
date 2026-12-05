@@ -39,10 +39,12 @@ pub(crate) struct Models {
     pub text_rec: Option<TextRecognizer>,
 }
 
-/// One reading: the models, and the score below which a text line is dropped.
+/// One reading: the models, the score below which a text line is dropped, and the page's text readings kept
+/// between its two text passes.
 pub(crate) struct Ocr<'a> {
     pub m: &'a mut Models,
     pub min_text_score: f64,
+    pub text: text::TextCache,
 }
 
 impl Ocr<'_> {
@@ -94,7 +96,7 @@ impl Ocr<'_> {
         };
         let mut formula_blocks = self.read_formula_boxes(&rgb, &formula_boxes)?;
 
-        // 6. text lines (the early reading when the formula boxes did not change)
+        // 6. text lines (the early reading when the formula boxes did not change; else its unchanged pieces)
         let all_formula_boxes: Vec<Box4> = formula_boxes.iter().map(|f| f.box_).collect();
         enter(Stage::RecognizeText)?;
         let mut text_blocks = match early_text {

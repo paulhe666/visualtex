@@ -12,6 +12,26 @@ use crate::text_det::{self, points_to_box};
 use crate::text_rec::{self, RecChar};
 use crate::Result;
 
+/// The text readings of one page, kept between the two text passes of a reading (the page is the same, only the
+/// formula boxes may change): the detected lines, and every piece's and line's reading with the crop it was read
+/// from, so a piece whose crop did not change is not read again.
+#[derive(Default)]
+pub(crate) struct TextCache {
+    detected: Option<Vec<text_det::TextBox>>,
+    pieces: Vec<(Box4, Array3<u8>, String, f64)>,
+    lines: Vec<(Box4, Array3<u8>, Vec<RecChar>)>,
+}
+
+impl TextCache {
+    fn piece(&self, b: &Box4, crop: &Array3<u8>) -> Option<(String, f64)> {
+        self.pieces.iter().find(|(k, c, _, _)| layout::box_to_xyxy(k) == layout::box_to_xyxy(b) && c == crop).map(|(_, _, t, s)| (t.clone(), *s))
+    }
+
+    fn line(&self, b: &Box4, crop: &Array3<u8>) -> Option<Vec<RecChar>> {
+        self.lines.iter().find(|(k, c, _)| layout::box_to_xyxy(k) == layout::box_to_xyxy(b) && c == crop).map(|(_, _, r)| r.clone())
+    }
+}
+
 impl Ocr<'_> {
     /// VisualTeX: text detection on a small page (longest side under 960 px, which the detector
     /// never scales) runs on the page enlarged to 960 px (at most 2x, when that is at least 1.25x),
@@ -49,7 +69,15 @@ impl Ocr<'_> {
         let masked = layout::mask_boxes(rgb, formula_boxes, layout::formula_mask_margin(width, height));
         let masked_bgr = image_io::rgb_to_bgr(masked.view());
 
-        let detected = self.detect_text_small_aware(&bgr)?;
+        // the page does not change between the two passes: its lines are detected once
+        let detected = match self.text.detected.clone() {
+            Some(detected) => detected,
+            None => {
+                let detected = self.detect_text_small_aware(&bgr)?;
+                self.text.detected = Some(detected.clone());
+                detected
+            }
+        };
         let mut segments: Vec<Box4> = Vec::new();
         // lines crossed by formulas with their one-character pieces
         let mut lone: Vec<(Box4, Vec<Box4>)> = Vec::new();
@@ -75,12 +103,39 @@ impl Ocr<'_> {
             segments.extend(pieces.into_iter().filter(|p| layout::is_informative_box(masked_bgr.view(), p, &InformativeParams::TEXT)));
         }
         let crops: Vec<Array3<u8>> = segments.iter().map(|seg| text_rec::crop_text_box(masked_bgr.view(), seg)).collect::<Result<_>>()?;
-        let mut results: Vec<(Box4, String, f64)> =
-            segments.iter().zip(self.m.text_rec.as_mut().unwrap().recognize(&crops)?).map(|(seg, (text, score))| (*seg, text, score)).collect();
+        // a piece read in the first pass from the same crop keeps that reading; the others are read together
+        let known: Vec<Option<(String, f64)>> = segments.iter().zip(&crops).map(|(seg, crop)| self.text.piece(seg, crop)).collect();
+        let missing: Vec<Array3<u8>> = crops.iter().zip(&known).filter(|(_, k)| k.is_none()).map(|(c, _)| c.clone()).collect();
+        let mut read = self.m.text_rec.as_mut().unwrap().recognize(&missing)?.into_iter();
+        let mut results: Vec<(Box4, String, f64)> = Vec::with_capacity(segments.len());
+        for ((seg, crop), known) in segments.iter().zip(&crops).zip(known) {
+            let (text, score) = match known {
+                Some(reading) => reading,
+                None => {
+                    let reading = read.next().expect("one reading per missing piece");
+                    self.text.pieces.push((*seg, crop.clone(), reading.0.clone(), reading.1));
+                    reading
+                }
+            };
+            results.push((*seg, text, score));
+        }
         let min_score = self.min_text_score;
         if !lone.is_empty() {
             let crops: Vec<Array3<u8>> = lone.iter().map(|(line, _)| text_rec::crop_text_box(masked_bgr.view(), line)).collect::<Result<_>>()?;
-            let read = self.m.text_rec.as_mut().unwrap().recognize_chars(&crops)?;
+            let known: Vec<Option<Vec<RecChar>>> = lone.iter().zip(&crops).map(|((line, _), crop)| self.text.line(line, crop)).collect();
+            let missing: Vec<Array3<u8>> = crops.iter().zip(&known).filter(|(_, k)| k.is_none()).map(|(c, _)| c.clone()).collect();
+            let mut fresh = self.m.text_rec.as_mut().unwrap().recognize_chars(&missing)?.into_iter();
+            let mut read = Vec::with_capacity(lone.len());
+            for (((line, _), crop), known) in lone.iter().zip(&crops).zip(known) {
+                read.push(match known {
+                    Some(chars) => chars,
+                    None => {
+                        let chars = fresh.next().expect("one reading per missing line");
+                        self.text.lines.push((*line, crop.clone(), chars.clone()));
+                        chars
+                    }
+                });
+            }
             for (((line, small), chars), crop) in lone.iter().zip(read).zip(&crops) {
                 let [x1, _, x2, _] = layout::box_to_xyxy(line);
                 let scale = (x2 - x1) / crop.dim().1.max(1) as f64;

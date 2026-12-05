@@ -340,7 +340,7 @@ impl Engine {
         let provider = self.options.device.provider_name().to_string();
         enter(Stage::Preprocess)?;
         let rgb = image.load_rgb()?;
-        Ocr { m: &mut self.models, min_text_score: self.options.min_text_score }.read(rgb, &enter, provider)
+        Ocr { m: &mut self.models, min_text_score: self.options.min_text_score, text: Default::default() }.read(rgb, &enter, provider)
     }
 
 }
