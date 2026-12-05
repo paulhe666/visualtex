@@ -7,8 +7,9 @@
 //! Then the printed lines are joined into paragraphs ([`paragraphs`]): a line wrapped at the page's edge
 //! continues on the next one, which is not a new paragraph or list item.
 //!
-//! [`markdown`] writes the paragraphs: inline formulas ` $...$ `, display formulas `$$\n...\n$$` on lines
-//! of their own, a paragraph holding a display formula set off by blank lines. The OCR service builds its
+//! [`markdown`] writes the paragraphs: inline formulas `$...$` with a space beside them only next to Latin text,
+//! display formulas `$$\n...\n$$` on lines of their own, a paragraph holding a display formula set off by blank
+//! lines; a bracket pair read in two widths is made one. The OCR service builds its
 //! rows from the same [`paragraphs`].
 
 use crate::latex::pystr::strip;
@@ -44,7 +45,7 @@ fn is_display_block(b: &Block) -> bool {
 /// A line of [`layout::merged_text_lines`] as parts. A display formula stays whole (its text is part of the
 /// equation); an inline formula's text at its edges is moved out ([`peel_text`]) and joins the text beside it (one
 /// part, no space between CJK). Other formula blocks count as inline formulas; the other text blocks stay parts of
-/// their own (`smart_join` joins them).
+/// their own ([`markdown`] and the rows join them).
 fn line_parts(line: &[&Block]) -> Vec<Part> {
     let mut parts = Vec::new();
     // the last part is text moved out of a formula: the next text joins it
@@ -149,7 +150,64 @@ pub fn paragraphs(blocks: &[Block]) -> Vec<Vec<Part>> {
         out.push(line.parts.clone());
         last = if line.display { None } else { Some(i) };
     }
+    for paragraph in &mut out {
+        match_brackets(paragraph);
+    }
     out
+}
+
+/// A round bracket pair whose two sides differ in width (`（…)`, `(…）`: the text model reads each alone) takes one
+/// width: full-width when it encloses Chinese, half-width otherwise (`式 (3.29)`). Pairs are matched over the
+/// paragraph's text, inline formulas between them skipped.
+fn match_brackets(paragraph: &mut [Part]) {
+    // (part, byte offset, opening, full-width) of every round bracket in the text parts, in order
+    let mut marks: Vec<(usize, usize, bool, bool)> = Vec::new();
+    for (k, part) in paragraph.iter().enumerate() {
+        if let Part::Text(t) = part {
+            for (i, c) in t.char_indices() {
+                match c {
+                    '(' | '（' => marks.push((k, i, true, c == '（')),
+                    ')' | '）' => marks.push((k, i, false, c == '）')),
+                    _ => {}
+                }
+            }
+        }
+    }
+    let mut open: Vec<usize> = Vec::new();
+    let mut fix: Vec<(usize, usize, char)> = Vec::new();
+    for (m, &(k, i, opening, full)) in marks.iter().enumerate() {
+        if opening {
+            open.push(m);
+            continue;
+        }
+        let Some(o) = open.pop() else { continue };
+        let (ok, oi, _, ofull) = marks[o];
+        if ofull == full {
+            continue;
+        }
+        // the text between the two brackets (inline formulas skipped)
+        let inside: String = (ok..=k)
+            .filter_map(|p| match &paragraph[p] {
+                Part::Text(t) => {
+                    let from = if p == ok { oi + t[oi..].chars().next().map_or(0, char::len_utf8) } else { 0 };
+                    let to = if p == k { i } else { t.len() };
+                    Some(t[from..to.max(from)].to_string())
+                }
+                _ => None,
+            })
+            .collect();
+        let chinese = inside.chars().any(crate::cjk::is_ideograph);
+        fix.push((ok, oi, if chinese { '（' } else { '(' }));
+        fix.push((k, i, if chinese { '）' } else { ')' }));
+    }
+    // replaced from the end, so earlier offsets stay valid
+    fix.sort_by(|a, b| (b.0, b.1).cmp(&(a.0, a.1)));
+    for (k, i, c) in fix {
+        if let Part::Text(t) = &mut paragraph[k] {
+            let old = t[i..].chars().next().map_or(0, char::len_utf8);
+            t.replace_range(i..i + old, &c.to_string());
+        }
+    }
 }
 
 /// Whether printed line `b` continues line `a`'s paragraph (see [`paragraphs`]).
@@ -199,25 +257,40 @@ fn join_paragraph(paragraph: &mut Vec<Part>, next: &[Part]) {
     paragraph.extend(rest);
 }
 
-/// The paragraphs as Markdown (see the module doc): a paragraph's parts joined with `smart_join`, a display
-/// formula on lines of its own (the text beside it on the lines before and after), its number as `\\tag`
-/// when numbers are kept.
+/// The paragraphs as Markdown (see the module doc): a paragraph's parts joined as the rows join them (a space
+/// beside an inline formula only where [`space_before_formula`] / [`space_after_formula`] want one, between texts
+/// where [`needs_space`] does, between two formulas always), a display formula on lines of its own (the text beside
+/// it on the lines before and after), its number as `\\tag` when numbers are kept.
 pub fn markdown(paragraphs: &[Vec<Part>], keep_numbers: bool) -> String {
     let mut line_texts: Vec<String> = Vec::new();
     for paragraph in paragraphs {
-        let mut parts: Vec<String> = Vec::new();
+        let mut joined = String::new();
         let mut has_isolated = false;
-        for part in paragraph {
+        for (k, part) in paragraph.iter().enumerate() {
+            let previous = k.checked_sub(1).map(|p| &paragraph[p]);
+            let space = match (previous, part) {
+                (Some(Part::Text(a)), Part::Text(b)) => needs_space(a.chars().next_back(), b.chars().next()),
+                (Some(Part::Text(a)), Part::Inline(_)) => space_before_formula(a),
+                (Some(Part::Inline(_)), Part::Text(b)) => space_after_formula(b),
+                (Some(Part::Inline(_)), Part::Inline(_)) => true,
+                _ => false,
+            };
+            if space {
+                joined.push(' ');
+            }
             match part {
-                Part::Text(t) => parts.push(t.clone()),
-                Part::Inline(f) => parts.push(format!(" ${f}$ ")),
+                Part::Text(t) => joined.push_str(t),
+                Part::Inline(f) => {
+                    joined.push('$');
+                    joined.push_str(f);
+                    joined.push('$');
+                }
                 Part::Display(f, number) => {
                     has_isolated = true;
-                    parts.push(format!("\n$$\n{}\n$$\n", display_latex(f, number.as_deref(), keep_numbers)));
+                    joined.push_str(&format!("\n$$\n{}\n$$\n", display_latex(f, number.as_deref(), keep_numbers)));
                 }
             }
         }
-        let joined = layout::smart_join(&parts);
         let merged = strip(&joined);
         if merged.is_empty() {
             continue;
@@ -380,6 +453,19 @@ pub fn is_cjk(c: char) -> bool {
         | 0xFE30..=0xFE4F | 0xFF00..=0xFFEF | 0x20000..=0x3FFFF)
 }
 
+/// Text before an inline formula ends with a space unless it ends in CJK or an opening bracket.
+pub fn space_before_formula(text: &str) -> bool {
+    text.chars().next_back().is_some_and(|c| !c.is_whitespace() && !is_cjk(c) && !matches!(c, '(' | '[' | '{' | '/' | '-'))
+}
+
+/// Text after an inline formula starts with a space unless it starts with CJK or punctuation that attaches to the
+/// left.
+pub fn space_after_formula(text: &str) -> bool {
+    text.chars()
+        .next()
+        .is_some_and(|c| !c.is_whitespace() && !is_cjk(c) && !matches!(c, '.' | ',' | ';' | ':' | '!' | '?' | ')' | ']' | '}' | '%' | '\'' | '/' | '-'))
+}
+
 pub fn needs_space(left: Option<char>, right: Option<char>) -> bool {
     match (left, right) {
         (Some(l), Some(r)) => !l.is_whitespace() && !r.is_whitespace() && !is_cjk(l) && !is_cjk(r),
@@ -427,7 +513,7 @@ mod tests {
         let blocks = layout::annotate_blocks(&blocks, Some((1000, 600)));
         assert_eq!(
             markdown(&paragraphs(&blocks), true),
-            "The energy is $E = h \\nu$ . where\n\n$$\n\\text{例3 解方程} x ^ { 2 } = 0\n$$\n\n总价 $x =$ 单价"
+            "The energy is $E = h \\nu$. where\n\n$$\n\\text{例3 解方程} x ^ { 2 } = 0\n$$\n\n总价$x =$单价"
         );
     }
 
@@ -451,5 +537,20 @@ mod tests {
             "The energy of a photon is proportional to its frequency and the paper ends here.\nA new paragraph starts with an indent and goes on until this line reaches the right edge,\nand an indented line after it is a new paragraph.\n(1) first item that is long enough to wrap and goes on under its own text.\n(2) second item"
         );
         assert!(starts_new_item("（2）x") && starts_new_item("1. x") && starts_new_item("① 若") && starts_new_item("一、x") && starts_new_item("(b) x") && !starts_new_item("10 个"));
+    }
+
+    #[test]
+    fn a_bracket_pair_read_in_two_widths_becomes_one() {
+        let mut p = vec![Part::Text("在长于".into()), Part::Inline("\\tau_c".into()), Part::Text("（但可能短于".into()), Part::Inline("\\tau_U".into()), Part::Text(")的时间".into())];
+        match_brackets(&mut p);
+        assert_eq!(p[2], Part::Text("（但可能短于".into()));
+        assert_eq!(p[4], Part::Text("）的时间".into()));
+        let mut p = vec![Part::Text("由式（3.29)可知".into())];
+        match_brackets(&mut p);
+        assert_eq!(p[0], Part::Text("由式(3.29)可知".into()));
+        // pairs already of one width stay
+        let mut p = vec![Part::Text("（甲）和 (b)".into())];
+        match_brackets(&mut p);
+        assert_eq!(p[0], Part::Text("（甲）和 (b)".into()));
     }
 }

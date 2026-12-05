@@ -389,22 +389,6 @@ pub fn has_display_math_text(text: &str) -> bool {
     DISPLAY_MATH_TEXT_RE.is_match(text)
 }
 
-/// `_smart_join`: concatenates directly at a space/newline or before `$`, else with one space.
-pub fn smart_join<S: AsRef<str>>(parts: &[S]) -> String {
-    let mut result = String::new();
-    for part in parts.iter().map(|p| p.as_ref()).filter(|p| !p.is_empty()) {
-        if result.is_empty() {
-            result.push_str(part);
-        } else if result.ends_with([' ', '\n']) || part.starts_with([' ', '\n', '$']) {
-            result.push_str(part);
-        } else {
-            result.push(' ');
-            result.push_str(part);
-        }
-    }
-    result
-}
-
 // ---------------------------------------------------------------------------------------------
 // Block categories and columns
 // ---------------------------------------------------------------------------------------------

@@ -14,7 +14,7 @@
 use serde::Serialize;
 
 use crate::layout::{Block, Box4};
-use crate::page::{self, group_end, is_cjk, is_formula_block, needs_space, Part};
+use crate::page::{self, group_end, is_formula_block, needs_space, space_after_formula, space_before_formula, Part};
 use crate::MixedResult;
 
 /// One recognised block, in reading order (serde: camelCase).
@@ -254,19 +254,6 @@ pub fn escape_text(text: &str) -> String {
         }
     }
     out
-}
-
-/// Text before an inline formula ends with a space unless it ends in CJK or an opening bracket.
-fn space_before_formula(text: &str) -> bool {
-    text.chars().next_back().is_some_and(|c| !c.is_whitespace() && !is_cjk(c) && !matches!(c, '(' | '[' | '{' | '/' | '-'))
-}
-
-/// Text after an inline formula starts with a space unless it starts with CJK or punctuation
-/// that attaches to the left.
-fn space_after_formula(text: &str) -> bool {
-    text.chars()
-        .next()
-        .is_some_and(|c| !c.is_whitespace() && !is_cjk(c) && !matches!(c, '.' | ',' | ';' | ':' | '!' | '?' | ')' | ']' | '}' | '%' | '\'' | '/' | '-'))
 }
 
 #[cfg(test)]
