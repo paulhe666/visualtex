@@ -23,6 +23,11 @@ pub(crate) struct TextCache {
 }
 
 impl TextCache {
+    /// The page's text lines, once detected.
+    pub(super) fn detected(&self) -> Option<&[text_det::TextBox]> {
+        self.detected.as_deref()
+    }
+
     fn piece(&self, b: &Box4, crop: &Array3<u8>) -> Option<(String, f64)> {
         self.pieces.iter().find(|(k, c, _, _)| layout::box_to_xyxy(k) == layout::box_to_xyxy(b) && c == crop).map(|(_, _, t, s)| (t.clone(), *s))
     }
