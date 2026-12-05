@@ -2,6 +2,9 @@
  * VisualTeX Anywhere: the composition strip of a formula input method. The
  * window is a transparent panel; only the strip (and the candidate list
  * below it while open) is visible, sitting on the host application's caret.
+ * The page has the app's colour theme, which the candidate list draws with;
+ * the strip and the mode tag take the field's light or dark look instead
+ * (data-field-look, AnywhereApp applyFieldLook).
  */
 
 html,
@@ -39,7 +42,7 @@ body.anywhere-page #root {
   font: 12px -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
 }
 
-:root[data-theme="dark"] .anywhere-strip {
+:root[data-field-look="dark"] .anywhere-strip {
   background: rgba(46, 46, 48, 0.98);
   color: #f2f2f7;
   box-shadow:
@@ -75,7 +78,7 @@ body.anywhere-page #root {
   color: var(--anywhere-text-color, inherit);
 }
 
-:root[data-theme="dark"] .anywhere-strip.is-input-method {
+:root[data-field-look="dark"] .anywhere-strip.is-input-method {
   background: transparent;
   box-shadow: none;
   color: var(--anywhere-text-color, inherit);
@@ -154,7 +157,7 @@ html:root body.anywhere-page #mathlive-suggestion-popover.bottom-tip::after {
   pointer-events: none;
 }
 
-:root[data-theme="dark"] .anywhere-mode-tag {
+:root[data-field-look="dark"] .anywhere-mode-tag {
   background: rgba(236, 236, 236, 0.94);
   color: #141414;
 }
@@ -252,16 +255,24 @@ html:root body.anywhere-page #mathlive-suggestion-popover.bottom-tip::after {
   padding: 1px 2px 1px 0;
 }
 
-/* The formula's caret is the line's only caret (the input method hides the
-   field's): the main window's caret, placed and sized for the structure that
-   holds it, in the field's text colour. Empty slots are
-   a faint tint of that colour, not the accent; no highlight box around the
-   slot that holds the caret. (On the field itself: the main window's .visual-mathfield sets
-   some of these there.) */
-.anywhere-strip.is-input-method math-field {
+/* The formula is drawn in the strip's text colour (the card's, or with
+   VisualTeX's input method the field's), not in the theme's colours, which are
+   the app's and may be dark on a light field: the caret, empty slots as a faint
+   tint of that colour, the selection, a command being typed. (On the field
+   itself: the main window's .visual-mathfield sets these there.) */
+.anywhere-strip math-field {
   --caret-color: var(--anywhere-text-color, currentColor);
   --formula-placeholder: color-mix(in srgb, var(--anywhere-text-color, currentColor) 9%, transparent);
   --formula-placeholder-selected: color-mix(in srgb, var(--anywhere-text-color, currentColor) 9%, transparent);
+  --placeholder-color: color-mix(in srgb, var(--anywhere-text-color, currentColor) 45%, transparent);
+  --selection-background-color: color-mix(in srgb, var(--anywhere-text-color, currentColor) 18%, transparent);
+  --latex-color: color-mix(in srgb, var(--anywhere-text-color, currentColor) 60%, transparent);
+}
+
+/* In the field's line the formula's caret is the line's only caret (the input
+   method hides the field's), and no highlight box marks the slot that holds
+   it. */
+.anywhere-strip.is-input-method math-field {
   --contains-highlight-background-color: transparent;
   --composition-background-color: transparent;
   --composition-text-color: var(--anywhere-text-color, currentColor);

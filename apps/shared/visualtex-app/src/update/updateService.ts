@@ -10,7 +10,28 @@ const VISUALTEX_GITHUB_HOST = "github.com";
 const VISUALTEX_GITHUB_PATH = "/paulhe666/visualtex";
 
 export const PROJECT_URL = "https://github.com/paulhe666/visualtex";
+/** The download section of VisualTeX's website: the installers on VisualTeX's own download server. */
+export const WEBSITE_DOWNLOAD_URL = "https://visualtex.pauljianliao.com/#download";
 export const CURRENT_VERSION = APP_VERSION;
+
+/** The version the user skipped: the check at start-up does not offer it (a newer one it does). */
+const SKIPPED_VERSION_STORAGE_KEY = "visualtex.skipped-update-version";
+
+export function skippedUpdateVersion(): string {
+  try {
+    return window.localStorage.getItem(SKIPPED_VERSION_STORAGE_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function skipUpdateVersion(version: string) {
+  try {
+    window.localStorage.setItem(SKIPPED_VERSION_STORAGE_KEY, version);
+  } catch {
+    // without storage the version is offered again at the next start
+  }
+}
 
 export interface UpdateCheckResult {
   currentVersion: string;
@@ -177,6 +198,14 @@ export async function checkForUpdates(): Promise<UpdateCheckResult> {
   } finally {
     window.clearTimeout(timeout);
   }
+}
+
+export async function openWebsiteDownload(): Promise<void> {
+  if ("__TAURI_INTERNALS__" in window) {
+    await openUrl(WEBSITE_DOWNLOAD_URL);
+    return;
+  }
+  window.open(WEBSITE_DOWNLOAD_URL, "_blank", "noopener,noreferrer");
 }
 
 export async function openReleasePage(url: string): Promise<void> {

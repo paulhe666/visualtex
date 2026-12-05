@@ -12,7 +12,7 @@ import {
 import { useDocumentSession, useHistoryManager } from "../history/EditorSession";
 import type { DocumentSnapshot } from "../history/historyTypes";
 import { useEditorStore } from "../stores/editorStore";
-import { applyDocumentTheme } from "../themeSync";
+import { applyDocumentTheme, readPublishedSynchronizedTheme, subscribeSynchronizedTheme } from "../themeSync";
 import { useAnywhereHotkeyStore } from "../stores/anywhereHotkeyStore";
 import { useFormulaRowHotkeyStore } from "../stores/formulaRowHotkeyStore";
 import {
@@ -362,25 +362,20 @@ function hasFormula() {
   return useEditorStore.getState().lines.some((line) => line.latex.trim());
 }
 
-/** The strip's input follows the system's light or dark appearance, as an
- * input method's composition window does, not the app's theme. */
-function applySystemAppearance() {
-  const dark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
-  applyDocumentTheme(dark ? "dark" : "light");
-}
-
-/** On the caret line (pasting) the card takes the field's light or dark look,
- * from the field's background as read off the screen (QQ in its dark theme on a
- * light system: a dark card); else, or without that colour, the system's. */
-function applyStripAppearance(activation: AnywhereActivation) {
+/** The card's light or dark look (anywhere.css: data-field-look), not the app's
+ * theme, which the page keeps for the candidate list: on the caret line
+ * (pasting) the field's, from its background as read off the screen (QQ in its
+ * dark theme on a light system: a dark card); else, or without that colour,
+ * the system's appearance, as an input method's composition window has. */
+function applyFieldLook(activation: AnywhereActivation) {
   const background = activation.inputMethod ? null : activation.backgroundColor;
   const match = background ? /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(background) : null;
-  if (!match) {
-    applySystemAppearance();
-    return;
+  let dark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
+  if (match) {
+    const [red, green, blue] = [match[1], match[2], match[3]].map((hex) => parseInt(hex, 16) / 255);
+    dark = 0.2126 * red + 0.7152 * green + 0.0722 * blue < 0.5;
   }
-  const [red, green, blue] = [match[1], match[2], match[3]].map((hex) => parseInt(hex, 16) / 255);
-  applyDocumentTheme(0.2126 * red + 0.7152 * green + 0.0722 * blue < 0.5 ? "dark" : "light");
+  document.documentElement.dataset.fieldLook = dark ? "dark" : "light";
 }
 
 function stripFields(): HTMLElement[] {
@@ -1109,7 +1104,9 @@ export function AnywhereApp() {
       setInputMethod(Boolean(activation.inputMethod));
       // set on several lines only in the field's line (input method)
       redrawOpenFormulas();
-      applyStripAppearance(activation);
+      applyFieldLook(activation);
+      // the app's colour theme as of now (a change while the panel is open comes through the subscription below)
+      applyDocumentTheme(readPublishedSynchronizedTheme());
       const kept = activation.resume && hasFormula() ? currentDocument() : null;
       // The size first: a size the field reports while the settings are read
       // (the anchor's) comes after this one and must stay.
@@ -1396,6 +1393,9 @@ export function AnywhereApp() {
       document.removeEventListener("mode-change", follow, true);
     };
   }, [session, inputMethod, lines, zoom, reportInline, scheduleInline]);
+
+  // A colour theme picked in the main window's Settings reaches the candidate list at once.
+  useEffect(() => subscribeSynchronizedTheme(applyDocumentTheme), []);
 
   // The panel became key: the keyboard goes to the formula.
   useEffect(() => {

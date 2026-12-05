@@ -29,6 +29,7 @@
     "test:toolbar-picker": "npm run build:desktop && node ../shared/visualtex-app/tests/toolbar_picker_regression.mjs",
     "test:operand-mathml": "tsx --import ../shared/visualtex-app/testing/node-loader.mjs ../shared/visualtex-app/tests/operand_mathml_regression.mts",
     "test:anywhere-candidates": "npm run build:desktop && node ../shared/visualtex-app/tests/anywhere_candidates_regression.mjs",
+    "test:anywhere-theme": "npm run build:desktop && node ../shared/visualtex-app/tests/anywhere_theme_regression.mjs",
     "test:document-display-formula-insert": "npm run build:desktop && node ../shared/visualtex-app/tests/document_display_formula_insert_regression.mjs",
     "test:document-formula-residency": "npm run build:desktop && node ../shared/visualtex-app/tests/document_formula_residency_regression.mjs",
     "test:document-import": "npm run build:desktop && npm run test:document-import:parser && node scripts/document_import_word_layout_smoke.mjs && npm run test:document-import:browser",

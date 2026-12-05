@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   Download,
   Github,
+  Globe,
   LoaderCircle,
   RefreshCw,
   Sparkles,
@@ -52,8 +53,13 @@ interface Props {
   automaticPrompt: boolean;
   onCheckOnStartupChange: (enabled: boolean) => void;
   onRetry: () => void;
+  /** the release's GitHub page (its installers) */
   onOpenRelease: () => void;
+  /** the download section of VisualTeX's website */
+  onOpenWebsite: () => void;
   onOpenProject: () => void;
+  /** no automatic reminder of this version */
+  onSkipVersion: () => void;
   onClose: () => void;
   install?: UpdateDialogInstall | null;
 }
@@ -69,7 +75,9 @@ export function UpdateDialog({
   onCheckOnStartupChange,
   onRetry,
   onOpenRelease,
+  onOpenWebsite,
   onOpenProject,
+  onSkipVersion,
   onClose,
   install = null,
 }: Props) {
@@ -267,6 +275,17 @@ export function UpdateDialog({
                     )}
                   </div>
 
+                  <div className="update-download-links">
+                    <button type="button" className="update-download-link" onClick={onOpenWebsite}>
+                      <Globe size={14} aria-hidden="true" />
+                      <span>{isEn ? "Website download" : "官网下载"}</span>
+                    </button>
+                    <button type="button" className="update-download-link" onClick={onOpenRelease}>
+                      <Github size={14} aria-hidden="true" />
+                      <span>{isEn ? "GitHub download" : "GitHub 下载"}</span>
+                    </button>
+                  </div>
+
                   {hasReleaseNotes ? (
                     <div className="update-release-notes">
                       {releaseNotes.features.length > 0 && (
@@ -423,6 +442,11 @@ export function UpdateDialog({
         </div>
 
         <footer className="dialog-footer update-dialog-footer">
+          {updateAvailable && !checking && !error && !transferring && phase !== "installing" ? (
+            <button type="button" className="secondary-button" onClick={onSkipVersion}>
+              {isEn ? "Skip this version" : "跳过此版本"}
+            </button>
+          ) : null}
           <button type="button" className="secondary-button" onClick={onClose}>
             {isEn ? "Later" : "稍后"}
           </button>
@@ -488,11 +512,7 @@ export function UpdateDialog({
                     : `下载更新（${megabytes(installerSize)}）`}
               </button>
             )
-          ) : updateAvailable ? (
-            <button type="button" className="primary-button" onClick={onOpenRelease}>
-              <Download size={15} /> {isEn ? "Open download page" : "打开下载页面"}
-            </button>
-          ) : (
+          ) : updateAvailable ? null : (
             <button type="button" className="primary-button" onClick={onClose}>
               {isEn ? "Done" : "完成"}
             </button>
