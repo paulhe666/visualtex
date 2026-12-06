@@ -14,6 +14,8 @@ mod ax;
 #[cfg(target_os = "macos")]
 mod deliver;
 #[cfg(target_os = "macos")]
+pub(crate) use deliver::copy as copy_text_to_clipboard;
+#[cfg(target_os = "macos")]
 mod english_input;
 #[cfg(target_os = "macos")]
 mod hotkey;
