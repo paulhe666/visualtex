@@ -99,6 +99,11 @@ const BOTH_ON = [
   ["F=mg", "F=mg"],
   ["l=lg", "l=lg"],
   ["lg(x)", String.raw`\lg\left(x\right)`],
+  // An ambiguous name written as \operatorname: the caret stays in the bracket that made it a function (it went in
+  // front of the name, and x was typed into \operatorname{x\mathrm{Tr}}).
+  ["Tr(x)", String.raw`\operatorname{Tr}\left(x\right)`],
+  ["Re(z)+1", String.raw`\operatorname{Re}\left(z\right)+1`],
+  ["a+tr(AB)", String.raw`a+\operatorname{tr}\left(AB\right)`],
   ["q=e^2", "q=e^2"],
   ["ii", String.raw`\mathrm{i}`],
   // Physics products stay italic.
