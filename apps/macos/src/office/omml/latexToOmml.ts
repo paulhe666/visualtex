@@ -31,6 +31,7 @@ import {
 } from "../../../../shared/visualtex-app/src/math/latexCompatibility.ts";
 import { errorMessage } from "../../../../shared/visualtex-app/src/runtime/errorMessage";
 import { expandCustomSymbolsForMathMl } from "../../../../shared/visualtex-app/src/math/customSymbolRendering";
+import { normalizeForeignLatex } from "../../../../shared/visualtex-app/src/math/foreignLatexCompatibility.ts";
 import {
   DEFAULT_FORMULA_CHINESE_FONT,
   DEFAULT_FORMULA_LETTER_FONT,
@@ -163,7 +164,7 @@ function normalizeLines(lines: string[]) {
     .map((line) =>
       normalizeMathJaxUnsupportedNaryCommands(
         normalizeMathLiveCanonicalUprightCommands(
-          line.replace(/\r\n?/g, "\n"),
+          normalizeForeignLatex(line.replace(/\r\n?/g, "\n")),
         ),
       ).trim(),
     )
