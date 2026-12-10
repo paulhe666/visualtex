@@ -1,5 +1,5 @@
 /**
- * In-app updates where the platform has them (Windows: src-tauri/src/updater.rs). The platform module
+ * In-app updates where the platform has them (the desktop apps: src-tauri/src/updater.rs, tauriUpdater.ts). The platform module
  * "@platform/appUpdate" exports `nativeUpdater`, or null where an update goes through the release page.
  */
 export type NativeUpdatePhase = "idle" | "downloading" | "verifying" | "ready" | "installing" | "failed";

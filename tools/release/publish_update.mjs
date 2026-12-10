@@ -1,11 +1,11 @@
-// Puts a folder prepare_windows_update.mjs made on the download server (Cloudflare R2, bucket visualtex-downloads,
-// served at https://download.visualtex.pauljianliao.com/), where wrangler is logged in: the installers first, each
-// read back from its public address and compared with the folder's, then latest.json, the manifest VisualTeX's
-// updater reads (served uncached), read back too. latest.json goes last, so the server never offers an installer
-// it does not have yet. The latest.json that was there is kept in the folder (latest.previous.json): putting it
-// back undoes the offer.
+// Puts a folder prepare_update.mjs made on the download server (Cloudflare R2, bucket visualtex-downloads, served at
+// https://download.visualtex.pauljianliao.com/), where wrangler is logged in: the installer first, read back from its
+// public address and compared with the folder's, then latest.json, the manifest VisualTeX's updater reads (served
+// uncached) at updates/<platform>/latest.json, read back too. latest.json goes last, so the server never offers an
+// installer it does not have yet. The latest.json that was there is kept in the folder (latest.previous.json):
+// putting it back undoes the offer. The platform comes from the manifest's targets.
 //
-//   node publish_windows_update.mjs <folder> [--wrangler <wrangler command>] [--dry-run]
+//   node tools/release/publish_update.mjs <folder> [--wrangler <wrangler command>] [--dry-run]
 // --dry-run checks the folder and prints what it would upload.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -14,12 +14,12 @@ import { join, resolve } from "node:path";
 
 const ORIGIN = "https://download.visualtex.pauljianliao.com";
 const BUCKET = "visualtex-downloads";
-const MANIFEST_KEY = "visualtex-downloads/updates/windows/latest.json";
 /** What `wrangler r2 object put` takes in one piece; larger files need a multipart upload. */
 const SINGLE_UPLOAD_LIMIT = 300 * 1024 * 1024;
+const CONTENT_TYPES = { ".exe": "application/vnd.microsoft.portable-executable", ".dmg": "application/x-apple-diskimage" };
 
 function fail(message) {
-  console.error(`publish_windows_update: ${message}`);
+  console.error(`publish_update: ${message}`);
   process.exit(1);
 }
 
@@ -66,7 +66,12 @@ if (!existsSync(latestFile)) fail(`no latest.json in ${folder}`);
 const envelope = JSON.parse(readFileSync(latestFile, "utf8"));
 if (envelope.format !== "visualtex-update-1") fail(`latest.json has the format ${envelope.format}`);
 const manifest = JSON.parse(Buffer.from(envelope.manifest, "base64").toString("utf8"));
-console.log(`VisualTeX ${manifest.version}: ${Object.keys(manifest.platforms).join(", ")}`);
+const targets = Object.keys(manifest.platforms);
+const platforms = new Set(targets.map((target) => target.split("-")[0]));
+if (platforms.size !== 1 || !["windows", "macos"].includes([...platforms][0])) fail(`the manifest's targets are not one platform's: ${targets.join(", ")}`);
+const platform = [...platforms][0];
+const manifestKey = `visualtex-downloads/updates/${platform}/latest.json`;
+console.log(`VisualTeX ${manifest.version} for ${platform}: ${targets.join(", ")}`);
 
 // the folder's installers are the ones the manifest describes
 const uploads = [];
@@ -75,19 +80,20 @@ for (const [target, asset] of Object.entries(manifest.platforms)) {
   if (url.origin !== ORIGIN) fail(`${target}: ${asset.url} is not on ${ORIGIN}`);
   const key = decodeURIComponent(url.pathname.replace(/^\//, ""));
   const name = key.split("/").pop();
+  const contentType = CONTENT_TYPES[name.slice(name.lastIndexOf(".")).toLowerCase()] ?? fail(`${name}: not an installer`);
   const file = join(folder, name);
   if (!existsSync(file)) fail(`${target}: ${name} is not in the folder`);
   const size = statSync(file).size;
   if (size !== asset.size) fail(`${name}: ${size} bytes, the manifest says ${asset.size}`);
   if ((await digestFile(file)) !== asset.sha256.toLowerCase()) fail(`${name}: the SHA-256 is not the manifest's`);
   if (size > SINGLE_UPLOAD_LIMIT) fail(`${name} is larger than 300 MiB: upload it with a multipart upload (the 1.3.0 release's r2up Worker), then run this again`);
-  // one installer may be offered under several platform keys (windows-x86_64 and the old -noocr): uploaded once
+  // one installer may be offered under several targets (windows-x86_64 and the old -noocr): uploaded once
   if (uploads.some((upload) => upload.key === key)) continue;
-  uploads.push({ target, key, file, name, url: asset.url, sha256: asset.sha256.toLowerCase(), size });
+  uploads.push({ target, key, file, name, contentType, url: asset.url, sha256: asset.sha256.toLowerCase(), size });
 }
 
 for (const upload of uploads) {
-  put(upload.key, upload.file, "application/vnd.microsoft.portable-executable");
+  put(upload.key, upload.file, upload.contentType);
   if (dryRun) continue;
   const served = await digestUrl(upload.url);
   if (served.sha256 !== upload.sha256 || served.size !== upload.size) fail(`${upload.url} serves other bytes than ${upload.name}`);
@@ -95,7 +101,7 @@ for (const upload of uploads) {
 }
 
 // the manifest that was there, to put back if needed
-const manifestUrl = `${ORIGIN}/${MANIFEST_KEY}`;
+const manifestUrl = `${ORIGIN}/${manifestKey}`;
 const previous = await fetch(`${manifestUrl}?check=${Date.now()}`, { headers: { "cache-control": "no-cache" } });
 if (previous.ok) {
   writeFileSync(join(folder, "latest.previous.json"), Buffer.from(await previous.arrayBuffer()));
@@ -104,10 +110,10 @@ if (previous.ok) {
   console.log(`no latest.json on the server yet (HTTP ${previous.status})`);
 }
 
-put(MANIFEST_KEY, latestFile, "application/json", "no-cache");
+put(manifestKey, latestFile, "application/json", "no-cache");
 if (!dryRun) {
   const served = await digestUrl(manifestUrl);
   if (served.sha256 !== (await digestFile(latestFile))) fail(`${manifestUrl} serves other bytes than latest.json`);
   console.log(`${manifestUrl}: served, matches latest.json`);
 }
-console.log(dryRun ? "dry run: nothing uploaded" : `published VisualTeX ${manifest.version}`);
+console.log(dryRun ? "dry run: nothing uploaded" : `published VisualTeX ${manifest.version} for ${platform}`);

@@ -1,4 +1,4 @@
-// macOS: no in-app updates; a new version comes from the release page.
-import type { NativeUpdater } from "../../../shared/visualtex-app/src/update/nativeUpdate";
+// In-app updates on macOS: signed disk images from VisualTeX's download server (src-tauri/src/updater.rs).
+import { tauriNativeUpdater } from "../../../shared/visualtex-app/src/update/tauriUpdater";
 
-export const nativeUpdater: NativeUpdater | null = null;
+export const nativeUpdater = tauriNativeUpdater();

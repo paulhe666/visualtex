@@ -41,7 +41,7 @@ export interface UpdateCheckResult {
   releaseNotes: string;
   publishedAt: string;
   updateAvailable: boolean;
-  /** in-app installation (Windows): an installer for this build and its size */
+  /** in-app installation (desktop apps): an installer for this build and its size */
   install?: { canInstall: boolean; size: number };
 }
 
@@ -145,7 +145,7 @@ export function isNewerVersion(candidate: string, current: string): boolean {
   return false;
 }
 
-/** The platform's signed update manifest (Windows); null when this build has no update key. */
+/** The platform's signed update manifest (desktop apps); null when this build has no update key. */
 async function checkNativeUpdate(): Promise<UpdateCheckResult | null> {
   if (!nativeUpdater) return null;
   try {
