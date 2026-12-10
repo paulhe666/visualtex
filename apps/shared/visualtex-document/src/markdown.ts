@@ -23,6 +23,7 @@ import { MARKDOWN_TITLE_CLOSE, MARKDOWN_TITLE_OPEN } from "./latexImport.ts";
 import { resolveLatexMarkers } from "./latexMarkers.ts";
 import { captionLabelLength, captionLabels, figureFixes, figureParts, figureWrap, isFigure, isTableFigure, tableFigureParts, type CaptionLabel } from "./figures.ts";
 import { resolveTableMarkers } from "./latexTables.ts";
+import { frontMatterEnd } from "./cm5Markdown.ts";
 import { TableMap } from "prosemirror-tables";
 import { sliceWithoutMarkdownSyntax, withoutMarkdownSyntax } from "./markdownLive.ts";
 
@@ -2077,7 +2078,9 @@ function withSource(
 export function readMarkdown(schema: Schema, raw: string): { doc: Node; source: MarkdownSource | null } {
   const text = raw.replace(/\r\n?/g, "\n");
   // YAML front matter (Typora, Obsidian, Hugo): a yaml code block, written back as front matter.
-  const front = /^---[ \t]*\n([\s\S]*?)\n(?:---|\.\.\.)[ \t]*(?:\n|$)/.exec(text);
+  const rows = text.split("\n");
+  const frontEnd = frontMatterEnd(rows);
+  const front = frontEnd > 0 ? [rows.slice(0, frontEnd + 1).join("\n") + (frontEnd + 1 < rows.length ? "\n" : ""), rows.slice(1, frontEnd).join("\n")] : null;
   const bodyStart = front ? front[0].length : 0;
   const body = text.slice(bodyStart);
   const parser = parserFor(schema);

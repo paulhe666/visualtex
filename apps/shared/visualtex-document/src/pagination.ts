@@ -171,6 +171,11 @@ export function lineBoxes(dom: HTMLElement): Array<{ top: number; bottom: number
       if (getComputedStyle(child).display === "inline") {
         range.selectNodeContents(child);
         for (const r of Array.from(range.getClientRects())) if (r.height > 0) rects.push(r);
+        // a picture in the line (![](https://…), a badge) is as high as it is drawn, not as the span's text
+        for (const img of Array.from(child.querySelectorAll("img"))) {
+          const r = img.getBoundingClientRect();
+          if (r.height > 0) rects.push(r);
+        }
       } else {
         const r = child.getBoundingClientRect();
         if (r.height > 0) rects.push(r);

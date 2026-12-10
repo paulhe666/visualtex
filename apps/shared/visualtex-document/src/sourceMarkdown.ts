@@ -18,7 +18,7 @@ import { captionLabelLength } from "./figures.ts";
 import { parsePageCommand } from "./pageCommands.ts";
 import { CODE_LANGUAGES } from "./codeBlocks.ts";
 import { homeInLine, renumberLists } from "./sourceKeys.ts";
-import { copyState, startState, stateKey, tokenizeLine, type LineFacts, type MarkdownState, type MarkdownToken } from "./cm5Markdown.ts";
+import { copyState, frontMatterEnd, startState, stateKey, tokenizeLine, type LineFacts, type MarkdownState, type MarkdownToken } from "./cm5Markdown.ts";
 
 // ------------------------------------------------------------------------------------------------- a line's syntax
 
@@ -150,7 +150,8 @@ function spansOf(text: string, tokens: MarkdownToken[]): { units: SourceUnit[]; 
   const units: SourceUnit[] = [];
   const styles: SourceStyle[] = [];
   const open = new Map<string, [number, number]>();
-  let link: { from: number; textFrom: number; textTo: number; urlFrom: number; urlTo: number; image: boolean } | null = null;
+  // the links open at this point: a picture can stand in a link's text ("[![badge](img)](address)")
+  const links: Array<{ from: number; textFrom: number; textTo: number; urlFrom: number; urlTo: number; image: boolean }> = [];
   for (const token of tokens) {
     if (has(token, "formatting-escape")) {
       units.push({ from: token.from, to: token.to, marks: [], plain: [[token.from, token.from + 1]], kind: "escape", reveal: "line" });
@@ -175,10 +176,11 @@ function spansOf(text: string, tokens: MarkdownToken[]): { units: SourceUnit[]; 
     }
     // links and pictures: "[" / "![" … "]" "(" address ")"
     const piece = text.slice(token.from, token.to);
+    const link = links[links.length - 1];
     if ((has(token, "formatting-link") || has(token, "formatting-image")) && !has(token, "formatting-link-string")) {
-      if (piece === "[" || piece === "!" || piece === "<") {
-        if (!link) link = { from: token.from, textFrom: token.to, textTo: token.to, urlFrom: -1, urlTo: -1, image: has(token, "formatting-image") };
-        else if (piece === "[") link.textFrom = token.to;
+      if (piece === "[" && link?.image && link.textFrom === token.from) link.textFrom = token.to;
+      else if (piece === "[" || piece === "!" || piece === "<") {
+        links.push({ from: token.from, textFrom: token.to, textTo: token.to, urlFrom: -1, urlTo: -1, image: piece === "!" });
       } else if ((piece === "]" || piece === ">") && link) {
         link.textTo = token.from;
         if (piece === ">") {
@@ -186,8 +188,8 @@ function spansOf(text: string, tokens: MarkdownToken[]): { units: SourceUnit[]; 
           const href = text.slice(link.textFrom, link.textTo);
           units.push({ from: link.from, to: token.to, marks: [[link.from, link.textFrom], [token.from, token.to]], kind: "link", href });
           styles.push({ from: link.textFrom, to: link.textTo, kind: "link", href });
-          link = null;
-        } else if (!/^\s?[([]/.test(text.slice(token.to, token.to + 2))) link = null;
+          links.pop();
+        } else if (!/^\s?[([]/.test(text.slice(token.to, token.to + 2))) links.pop();
       }
     } else if (has(token, "formatting-link-string") && link) {
       if (piece === "(" || piece === "[") link.urlFrom = token.to;
@@ -208,7 +210,7 @@ function spansOf(text: string, tokens: MarkdownToken[]): { units: SourceUnit[]; 
         });
         if (link.textTo > link.textFrom) styles.push({ from: link.textFrom, to: link.textTo, kind: "link", href });
         if (link.urlTo > link.urlFrom) styles.push({ from: link.urlFrom, to: link.urlTo, kind: "url", href });
-        link = null;
+        links.pop();
       }
     }
   }
@@ -253,6 +255,22 @@ function spansOf(text: string, tokens: MarkdownToken[]): { units: SourceUnit[]; 
       if (colors.color || colors.background) styles.push({ from: start.to, to: from, kind: "color", ...colors });
     }
   }
+  // comments (HTML's "<!-- -->", Obsidian's "%% %%"): hidden, as the page they are written for shows them
+  for (const m of text.matchAll(/<!--[\s\S]*?-->|%%[\s\S]*?%%/g)) {
+    const from = m.index!;
+    if (literal(from)) continue;
+    units.push({ from, to: from + m[0].length, marks: [[from, from + m[0].length]], kind: "comment" });
+  }
+  // an internal link (Obsidian's "[[note]]", "[[note#heading|text]]"): its text shown as a link, the target and
+  // brackets as its markers (an embed "![[...]]" stays as written)
+  for (const m of text.matchAll(/(!?)\[\[([^[\]|]+?)(?:\|([^[\]]*))?\]\]/g)) {
+    const from = m.index!;
+    const to = from + m[0].length;
+    if (m[1] || literal(from)) continue;
+    const textFrom = m[3] !== undefined ? from + 2 + m[2].length + 1 : from + 2;
+    units.push({ from, to, marks: [[from, textFrom], [to - 2, to]], kind: "wikilink", href: m[2] });
+    if (to - 2 > textFrom) styles.push({ from: textFrom, to: to - 2, kind: "link", href: m[2] });
+  }
   return { units, styles };
 }
 
@@ -274,6 +292,66 @@ function frontMatterSyntax(syntax: BlockSyntax, tokens: MarkdownToken[]): BlockS
     read = { text: syntax.text, tokens, facts: { header: 0, list: 0, quote: 0, codeBegin: false, codeEnd: false, codeInside: false, codeLang: "", hr: false, blank: !syntax.text, frontMatter: true }, units: [], styles: [], heading: null };
     frontMatterReads.set(syntax, read);
   }
+  return read;
+}
+
+/** A reference definition: "[id]: address" (with a title or not), not a footnote's "[^id]:". */
+const REFERENCE_DEFINITION = /^ {0,3}\[([^\]^][^\]]*)\]:[ \t]*<?([^\s>]+)>?(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^)]*\)))?[ \t]*$/;
+const referenceLabel = (label: string) => label.trim().replace(/\s+/g, " ").toLowerCase();
+const referenceReads = new WeakMap<BlockSyntax, { key: string; read: BlockSyntax }>();
+
+/**
+ * A line as the document's reference definitions read it: a definition line is drawn as nothing (facts.definition);
+ * "[text][id]", "[text][]", "![text][id]" get the address "[id]: address" gives, and "[id]" / "![id]" alone become a
+ * link / a picture when the document defines "id" (else they stay brackets as written).
+ */
+function withReferences(syntax: BlockSyntax, definitions: Map<string, string>, key: string, definition: boolean): BlockSyntax {
+  const cached = referenceReads.get(syntax);
+  if (cached && cached.key === key) return cached.read;
+  const { text } = syntax;
+  let read = syntax;
+  if (definition) read = { ...syntax, facts: { ...syntax.facts, definition: true }, units: [], styles: [] };
+  else if (text.includes("[")) {
+    const units: SourceUnit[] = [];
+    const styles = syntax.styles.slice();
+    let changed = false;
+    const picture = (src: string, alt: [number, number]) =>
+      SHOWN_PICTURE.test(src) ? { widget: { kind: "image" as const, src, alt: text.slice(alt[0], alt[1]) } } : {};
+    for (const unit of syntax.units) {
+      // "[text][id]": its markers "[", "][", "]"; the label between the last two (empty: the text is the label)
+      if ((unit.kind === "link" || unit.kind === "image") && unit.text && unit.marks.length === 3 && text.slice(unit.marks[1][0], unit.marks[1][1]).includes("[")) {
+        const label = text.slice(unit.marks[1][1], unit.marks[2][0]) || text.slice(unit.text[0], unit.text[1]);
+        const href = definitions.get(referenceLabel(label));
+        if (href) {
+          changed = true;
+          const shown = unit.kind === "image" ? picture(href, unit.text) : {};
+          units.push({ ...unit, href, ...shown, ...("widget" in shown ? { plain: [...(unit.plain ?? []), unit.text] } : {}) });
+          continue;
+        }
+      }
+      units.push(unit);
+    }
+    // (a picture may stand in a link's text: "[![badge]][site]")
+    const taken = (from: number, to: number) =>
+      units.some((u) => u.kind !== "escape" && u.from < to && u.to > from && !(u.kind === "link" && u.text && from >= u.text[0] && to <= u.text[1]));
+    for (const m of text.matchAll(/(!?)\[([^[\]]+)\](?![(\[:])/g)) {
+      const from = m.index!;
+      const to = from + m[0].length;
+      // ("[[note]]" is an internal link)
+      if ((!m[1] && text[from - 1] === "[") || taken(from, to)) continue;
+      const href = definitions.get(referenceLabel(m[2]));
+      if (!href) continue;
+      changed = true;
+      const inner: [number, number] = [from + 1 + m[1].length, to - 1];
+      if (m[1]) units.push({ from, to, marks: [[from, to]], kind: "refimage", href, text: inner, ...picture(href, inner) });
+      else {
+        units.push({ from, to, marks: [[from, from + 1], [to - 1, to]], kind: "reflink", href, text: inner });
+        styles.push({ from: inner[0], to: inner[1], kind: "link", href });
+      }
+    }
+    if (changed) read = { ...syntax, units, styles };
+  }
+  referenceReads.set(syntax, { key, read });
   return read;
 }
 
@@ -364,9 +442,10 @@ function readDocument(doc: Node): DocumentLines {
         return false;
       });
   });
-  // front matter: the document's first line "---" to the next "---" (or "..."): YAML lines (Obsidian's properties)
-  if (lines.length && lines[0].pos === 0 && lines[0].syntax.text === "---") {
-    const end = lines.findIndex((l, i) => i > 0 && (l.syntax.text === "---" || l.syntax.text === "..."));
+  // front matter: the document's first line "---" to the next "---" (or "...") around YAML lines (Obsidian's
+  // properties; cm5Markdown.ts frontMatterEnd)
+  if (lines.length && lines[0].pos === 0) {
+    const end = frontMatterEnd(lines.map((l) => l.syntax.text));
     if (end > 0) {
       for (let i = 0; i <= end; i++) {
         const syntax = lines[i].syntax;
@@ -375,6 +454,28 @@ function readDocument(doc: Node): DocumentLines {
         lastRead.set(lines[i].node, lines[i].syntax);
       }
     }
+  }
+  // reference definitions ("[id]: address") and the links and pictures that name them
+  const definitions = new Map<string, string>();
+  const definitionLines = new Set<number>();
+  lines.forEach((line, i) => {
+    const f = line.syntax.facts;
+    if (f.frontMatter || f.codeInside || f.codeBegin || f.codeEnd || f.quote || f.list) return;
+    const m = REFERENCE_DEFINITION.exec(line.syntax.text);
+    if (!m) return;
+    const label = referenceLabel(m[1]);
+    if (!definitions.has(label)) definitions.set(label, m[2]);
+    definitionLines.add(i);
+  });
+  if (definitions.size) {
+    const key = [...definitions].map(([label, href]) => `${label}\u0000${href}`).join("\u0001");
+    lines.forEach((line, i) => {
+      if (line.syntax.facts.frontMatter || line.syntax.facts.codeInside) return;
+      const read = withReferences(line.syntax, definitions, key, definitionLines.has(i));
+      if (read === line.syntax) return;
+      lines[i] = { ...line, syntax: read };
+      lastRead.set(line.node, read);
+    });
   }
   // fenced code blocks
   const code: CodeBlockRange[] = [];
@@ -392,6 +493,9 @@ function readDocument(doc: Node): DocumentLines {
 }
 
 // ------------------------------------------------------------------------------------------------- drawing it
+
+/** The spans that are links or pictures (their text drawn as a link). */
+const LINK_KINDS = new Set(["link", "image", "reflink", "refimage", "wikilink"]);
 
 const TOKEN_CLASSES: Array<[string, string]> = [
   ["strong", "md-strong"],
@@ -690,6 +794,15 @@ function lineDecorations(line: SourceLine, cx: LineContext): Decoration[] {
     return out;
   }
   if (facts.codeInside) return out;
+  // a reference definition ("[id]: address"): nothing while the selection is not in its line, which keeps its height
+  // (Up / Down stop on it, as on a code block's hidden fence); plain text while it is
+  if (facts.definition) {
+    if (!lineTouched && text.length) {
+      out.push(hide(start, end));
+      out.push(Decoration.widget(end, lineHolder, { side: 1, md: "holder", key: "holder" }));
+    }
+    return out;
+  }
 
   // a rule: drawn as a rule unless the selection touches its line
   if (facts.hr) {
@@ -701,8 +814,14 @@ function lineDecorations(line: SourceLine, cx: LineContext): Decoration[] {
     return out;
   }
 
-  // every token's style
+  // every token's style (brackets that make no link, "[word]", are text: not a link's colour, not a marker's)
+  const linkUnits = syntax.units.filter((u) => LINK_KINDS.has(u.kind));
   for (const token of tokens) {
+    const inLink = linkUnits.some((u) => token.from >= u.from && token.to <= u.to);
+    if (!inLink && (has(token, "formatting-link") || has(token, "link")) && !has(token, "url") && !has(token, "image")) {
+      for (const [cls, name] of TOKEN_CLASSES) if (has(token, cls)) out.push(Decoration.inline(start + token.from, start + token.to, { class: name }));
+      continue;
+    }
     const classes: string[] = [];
     if (has(token, "formatting")) classes.push("md-mark");
     for (const [cls, name] of TOKEN_CLASSES) if (has(token, cls)) classes.push(name);
@@ -744,6 +863,8 @@ function lineDecorations(line: SourceLine, cx: LineContext): Decoration[] {
       }
     });
   }
+  // a picture that is shown: its text ("alt") is hidden with its markers (the picture stands for it)
+  const pictureTexts = syntax.units.filter((u) => u.widget?.kind === "image" && u.text).map((u) => u.text!);
   // a callout's "[!TYPE]": markup of the quote, not a link
   const calloutTag = cx.callout ? /^>\s*(\[!\w+\][+-]?)/.exec(text) : null;
   const calloutFrom = calloutTag ? text.indexOf(calloutTag[1]) : -1;
@@ -811,7 +932,7 @@ function lineDecorations(line: SourceLine, cx: LineContext): Decoration[] {
         } else if (autolinkText) {
           // an address in "<…>": shown, underlined (its "<" ">" are the group's markers)
         } else add({ from: x, to: e, deco: hide(start + x, start + e) });
-      }
+      } else if (pictureTexts.some(([from, to]) => x >= from && e <= to)) add({ from: x, to: e, deco: hide(start + x, start + e) });
     }
     if (has(token, "formatting-list-ol")) {
       groupTo = e;
@@ -831,6 +952,8 @@ function lineDecorations(line: SourceLine, cx: LineContext): Decoration[] {
       if (to > from) out.push(Decoration.inline(start + from, start + to, { class: shown ? "md-mark" : "md-mark md-hidden" }, { md: shown ? "mark" : "hide" }));
     }
     if (unit.widget?.kind === "break" && !shown) out.push(Decoration.widget(start + unit.to, lineBreakWidget, { side: -1, md: "widget", key: "break" }));
+    // "![id]" defined elsewhere: the picture in place of its text while the selection is away
+    if (unit.widget?.kind === "image" && !shown) out.push(Decoration.widget(start + unit.to, pictureWidget(unit.widget.src, unit.widget.alt), { side: -1, md: "widget", key: `image:${unit.widget.src}` }));
   }
   for (const style of syntax.styles) {
     if (style.kind === "color" || style.kind === "underline" || style.kind === "superscript" || style.kind === "subscript" || style.kind === "kbd" || (style.kind === "link" && !tokens.some((t) => t.from <= style.from && t.to >= style.to && (has(t, "link") || has(t, "url"))))) {
