@@ -22,6 +22,26 @@ Public Function VTReferenceTargetBookmarkName( _
     Next characterIndex
 End Function
 
+' A REF field outside tables, optionally naming one target Bookmark exactly or
+' holding some text in its code. The field type is tested first and on its own:
+' VBA's And evaluates every operand, and asking every other field in a paragraph
+' (a MathType formula is an EMBED field) about tables made Word lay it out.
+Public Function VTIsBodyReferenceField( _
+    ByVal candidateField As Field, _
+    Optional ByVal targetBookmarkName As String = "", _
+    Optional ByVal codeText As String = "") As Boolean
+
+    If candidateField.Type <> wdFieldRef Then Exit Function
+    If Len(targetBookmarkName) > 0 Then
+        If StrComp(VTReferenceTargetBookmarkName(candidateField.Code.Text), _
+           targetBookmarkName, vbTextCompare) <> 0 Then Exit Function
+    End If
+    If Len(codeText) > 0 Then
+        If InStr(1, candidateField.Code.Text, codeText, vbTextCompare) = 0 Then Exit Function
+    End If
+    VTIsBodyReferenceField = Not VTRangeIsWithinTable(candidateField.Result)
+End Function
+
 Public Function VTReferenceResultMatchesEquationNumber( _
     ByVal referenceResultText As String, _
     ByVal equationNumberText As String) As Boolean
@@ -242,8 +262,7 @@ Public Function VTCaptureBodyEquationReferenceBindings( _
         Exit Function
     End If
     For Each candidateField In documentObject.Fields
-        If candidateField.Type = wdFieldRef And _
-           Not candidateField.Result.Information(wdWithInTable) Then
+        If VTIsBodyReferenceField(candidateField) Then
             targetBookmarkName = VTReferenceTargetBookmarkName( _
                 candidateField.Code.Text)
             formulaId = VTFormulaIdForReferenceTarget( _
@@ -272,11 +291,7 @@ Private Sub VTReplaceBodyReferenceTargetWithDeletedMarker( _
     If documentObject Is Nothing Or Len(targetBookmarkName) = 0 Then Exit Sub
     For fieldIndex = documentObject.Fields.Count To 1 Step -1
         Set candidateField = documentObject.Fields(fieldIndex)
-        If candidateField.Type = wdFieldRef And _
-           Not candidateField.Result.Information(wdWithInTable) And _
-           StrComp(VTReferenceTargetBookmarkName( _
-               candidateField.Code.Text), targetBookmarkName, _
-               vbTextCompare) = 0 Then
+        If VTIsBodyReferenceField(candidateField, targetBookmarkName) Then
             fieldStart = VTEquationFieldStart(candidateField)
             fieldEnd = VTEquationFieldEnd(candidateField)
             If fieldStart > 0 Then
@@ -323,11 +338,7 @@ Private Sub VTRepairBodyReferenceFieldsForTarget( _
        Len(expectedNumber) = 0 Then Exit Sub
     For fieldIndex = documentObject.Fields.Count To 1 Step -1
         Set candidateField = documentObject.Fields(fieldIndex)
-        If candidateField.Type = wdFieldRef And _
-           Not candidateField.Result.Information(wdWithInTable) And _
-           StrComp(VTReferenceTargetBookmarkName( _
-               candidateField.Code.Text), targetBookmarkName, _
-               vbTextCompare) = 0 Then
+        If VTIsBodyReferenceField(candidateField, targetBookmarkName) Then
             On Error Resume Next
             candidateField.Update
             On Error GoTo 0
@@ -447,10 +458,7 @@ Public Sub VTReplaceDeletedEquationBodyReferences( _
     If documentObject Is Nothing Or Len(sequenceBookmarkName) = 0 Then Exit Sub
     For fieldIndex = documentObject.Fields.Count To 1 Step -1
         Set candidateField = documentObject.Fields(fieldIndex)
-        If candidateField.Type = wdFieldRef And _
-           InStr(1, candidateField.Code.Text, sequenceBookmarkName, _
-           vbTextCompare) > 0 And _
-           Not candidateField.Result.Information(wdWithInTable) Then
+        If VTIsBodyReferenceField(candidateField, , sequenceBookmarkName) Then
             fieldStart = VTEquationFieldStart(candidateField)
             fieldEnd = VTEquationFieldEnd(candidateField)
             If fieldStart > 0 Then
@@ -974,8 +982,7 @@ Private Sub VTNormalizeBodyEquationReferenceVisibilityInRange( _
 
     If documentObject Is Nothing Or scanRange Is Nothing Then Exit Sub
     For Each candidateField In scanRange.Fields
-        If candidateField.Type = wdFieldRef And _
-           Not candidateField.Result.Information(wdWithInTable) Then
+        If VTIsBodyReferenceField(candidateField) Then
             targetBookmarkName = VTReferenceTargetBookmarkName( _
                 candidateField.Code.Text)
             formulaId = VTFormulaIdFromSequenceBookmarkName( _

@@ -312,15 +312,14 @@ Public Function VTRepairSelectedWordNativeEquationCrossReference( _
         "; paragraph=" & CStr(selectedParagraph.Start) & "-" & _
             CStr(selectedParagraph.End) & _
         "; fields=" & CStr(selectedParagraph.Fields.Count)
-    If selectedParagraph.Information(wdWithInTable) Then
+    If VTRangeIsWithinTable(selectedParagraph) Then
         diagnosticText = diagnosticText & "; inTable"
         Exit Function
     End If
 
     On Error GoTo RepairFailed
     For Each candidateField In selectedParagraph.Fields
-        If candidateField.Type = wdFieldRef And _
-           Not candidateField.Result.Information(wdWithInTable) Then
+        If VTIsBodyReferenceField(candidateField) Then
             targetBookmarkName = VTReferenceTargetBookmarkName( _
                 candidateField.Code.Text)
             diagnosticText = diagnosticText & _
@@ -463,7 +462,7 @@ Public Function VTRepairNumberedImageReturnAfterFormula( _
     If selectedRange.Start <> selectedRange.End Then Exit Function
     Set documentObject = selectedRange.Document
     Set blankParagraph = selectedRange.Paragraphs(1).Range.Duplicate
-    If blankParagraph.Information(wdWithInTable) Or _
+    If VTRangeIsWithinTable(blankParagraph) Or _
        blankParagraph.Fields.Count <> 0 Or _
        blankParagraph.InlineShapes.Count <> 0 Or _
        blankParagraph.OMaths.Count <> 0 Or _
@@ -477,7 +476,7 @@ Public Function VTRepairNumberedImageReturnAfterFormula( _
         Start:=blankParagraph.Start - 1, End:=blankParagraph.Start)
     Set formulaParagraph = previousProbe.Paragraphs(1).Range.Duplicate
     If formulaParagraph.End <> blankParagraph.Start Or _
-       formulaParagraph.Information(wdWithInTable) Or _
+       VTRangeIsWithinTable(formulaParagraph) Or _
        formulaParagraph.InlineShapes.Count <> 1 Or _
        formulaParagraph.OMaths.Count <> 0 Then Exit Function
     Set formulaShape = formulaParagraph.InlineShapes(1)
@@ -550,7 +549,7 @@ Public Function VTRepairNumberedImageReturnAfterFormula( _
         Start:=helperParagraph.End, End:=helperParagraph.End)
     Set typingParagraph = insertionRange.Paragraphs(1).Range.Duplicate
     If typingParagraph.Start <> helperParagraph.End Or _
-       typingParagraph.Information(wdWithInTable) Then
+       VTRangeIsWithinTable(typingParagraph) Then
         Err.Raise vbObjectError + 7598, "VisualTeX", _
             "Word created the image Equation typing line at an invalid boundary."
     End If
@@ -646,7 +645,7 @@ Public Sub VTCleanupOrphanedNumberedDisplaySelection( _
     ' Numbered image formulas and legacy same-paragraph layouts retain a local
     ' VT_R_ Bookmark after the image or OMath is removed.
     Set paragraphRange = selectedRange.Paragraphs(1).Range.Duplicate
-    If paragraphRange.Information(wdWithInTable) Or _
+    If VTRangeIsWithinTable(paragraphRange) Or _
        paragraphRange.InlineShapes.Count <> 0 Or _
        paragraphRange.OMaths.Count <> 0 Then Exit Sub
     For Each candidateBookmark In paragraphRange.Bookmarks

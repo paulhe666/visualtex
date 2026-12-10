@@ -105,6 +105,7 @@
     "test:word-latex-redraw": "tsx --import ../shared/visualtex-app/testing/node-loader.mjs scripts/word_latex_redraw_parser_regression.mts",
     "test:word-numbering-edit": "tsx --import ../shared/visualtex-app/testing/node-loader.mjs --import ../shared/visualtex-app/testing/kernel-node.mts scripts/word_numbering_edit_regression.mts && tsx --import ../shared/visualtex-app/testing/node-loader.mjs --import ../shared/visualtex-app/testing/kernel-node.mts scripts/word_numbering_edit_regression.mts --run",
     "test:word-omml": "node scripts/word_omml_regression.mjs",
+    "test:word-typing-layout": "node --test scripts/word_typing_layout_free_regression.mjs",
     "verify:mac-dmg": "bash scripts/verify_macos_dmg.sh",
     "verify:mac-clean-install": "bash scripts/macos_clean_install_acceptance.sh",
     "verify:office-performance-budget": "node scripts/verify_office_performance_budget.mjs",

@@ -44,13 +44,13 @@ Public Function VTNumberedDisplayTableNearRange( _
     probeStart = selectedRange.Start
 
     On Error Resume Next
-    If selectedRange.Information(wdWithInTable) Then
+    If VTRangeIsWithinTable(selectedRange) Then
         Set candidateTable = selectedRange.Tables(1)
     End If
     If candidateTable Is Nothing And probeStart > 0 Then
         Set probeRange = documentObject.Range( _
             Start:=probeStart - 1, End:=probeStart)
-        If probeRange.Information(wdWithInTable) Then
+        If VTRangeIsWithinTable(probeRange) Then
             Set candidateTable = probeRange.Tables(1)
         End If
     End If
@@ -58,7 +58,7 @@ Public Function VTNumberedDisplayTableNearRange( _
        probeStart < documentObject.Content.End - 1 Then
         Set probeRange = documentObject.Range( _
             Start:=probeStart, End:=probeStart + 1)
-        If probeRange.Information(wdWithInTable) Then
+        If VTRangeIsWithinTable(probeRange) Then
             Set candidateTable = probeRange.Tables(1)
         End If
     End If
@@ -442,8 +442,8 @@ Public Function VTParagraphHasNumberHelperGeometry( _
     Dim pageWidth As Single
     Dim pageHeight As Single
 
-    If paragraphRange Is Nothing Or _
-       paragraphRange.Information(wdWithInTable) Or _
+    If paragraphRange Is Nothing Then Exit Function
+    If VTRangeIsWithinTable(paragraphRange) Or _
        paragraphRange.InlineShapes.Count <> 0 Or _
        paragraphRange.OMaths.Count <> 0 Then Exit Function
 
@@ -536,7 +536,7 @@ Public Function VTHelperParagraphOwnsNativeEquationSequence( _
     If paragraphRange.Fields.Count <> 1 Then Exit Function
     If paragraphRange.OMaths.Count <> 0 Then Exit Function
     If paragraphRange.InlineShapes.Count <> 0 Then Exit Function
-    If paragraphRange.Information(wdWithInTable) Then Exit Function
+    If VTRangeIsWithinTable(paragraphRange) Then Exit Function
     Set candidateField = paragraphRange.Fields(1)
     VTHelperParagraphOwnsNativeEquationSequence = _
         VTIsNativeEquationSequenceField( _
