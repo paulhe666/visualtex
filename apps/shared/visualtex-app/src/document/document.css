@@ -172,6 +172,51 @@
 .vtx-document .md-hidden {
   display: none;
 }
+/* a numbered item's number as the list counts it ("1. 1. 1." reads 1, 2, 3): drawn before its ".", the written
+   digits hidden (sourceMarkdown.ts, facts.listNumber) */
+.vtx-document .md-number-counted::before {
+  content: attr(data-number);
+}
+/* HTML in a Markdown file: a <details>' <summary> line, an <h3>-<h6> line (an <h1> / <h2> is drawn as h1 / h2) */
+.vtx-document p.md-html-summary,
+.vtx-document p.md-html-heading {
+  font-weight: bold;
+}
+.vtx-sheet[data-class] .vtx-document > p:is(.md-html-heading, .md-html-summary) {
+  text-indent: 0;
+}
+/* footnotes a Markdown file defines in its middle (sourceMarkdown.ts withNotes): a reference as its raised number, a
+   definition where it stands, smaller, its number before it */
+.vtx-document .md-note-ref {
+  font-size: 0.7em;
+  vertical-align: super;
+  line-height: 0;
+  color: var(--vtx-link);
+}
+.vtx-document p.md-note-definition {
+  font-size: 0.85em;
+}
+.vtx-sheet[data-class] .vtx-document > p.md-note-definition {
+  text-indent: 0;
+}
+.vtx-document .md-note-number {
+  font-size: 0.75em;
+  vertical-align: super;
+  line-height: 0;
+  padding-right: 0.3em;
+}
+/* a code line in a quote or a callout ("> ```" … "> ```") */
+.vtx-document p.md-quote-code {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.88em;
+  text-align: left;
+  white-space: pre-wrap;
+}
+/* (shown open: its triangle points down) */
+.vtx-document p.md-html-summary::before {
+  content: "\25BE\00A0";
+  font-weight: normal;
+}
 /* a heading's "#" marks while the caret is on it: hung to the left of its text, taking no room (the text does not move;
    out of the flow, not a zero-wide box: WebKit drew the caret before such a box at the line's left end) */
 .vtx-document .md-heading-mark {
@@ -834,18 +879,18 @@
 }
 
 /* sections: Mathcha's three numbered levels */
-.vtx-document h1,
-.vtx-document h2,
+.vtx-document :is(h1, p.md-setext-1),
+.vtx-document :is(h2, p.md-setext-2),
 .vtx-document h3 {
   margin: 0;
   padding: 0.5em 0 0.5em calc(var(--vtx-indent, 0) * 2em);
   font-weight: bold;
   line-height: 1.4;
 }
-.vtx-document h1 {
+.vtx-document :is(h1, p.md-setext-1) {
   font-size: 1.2em;
 }
-.vtx-document h2 {
+.vtx-document :is(h2, p.md-setext-2) {
   font-size: 1.1em;
 }
 .vtx-document h3 {
@@ -873,11 +918,11 @@
   transform: translateX(-100%);
 }
 /* room for the number inside the text area (both sides, so the text stays centred) */
-.vtx-document :is(h1, h2, h3)[data-align="center"] {
+.vtx-document :is(h1, h2, h3, p.md-setext-1, p.md-setext-2)[data-align="center"] {
   padding-left: calc(3em + var(--vtx-indent, 0) * 2em);
   padding-right: 3em;
 }
-.vtx-document :is(h1, h2, h3)[data-align="right"] {
+.vtx-document :is(h1, h2, h3, p.md-setext-1, p.md-setext-2)[data-align="right"] {
   padding-left: calc(3em + var(--vtx-indent, 0) * 2em);
 }
 
@@ -1653,8 +1698,8 @@
   font-family: var(--vtx-body-font);
   line-height: var(--vtx-line-height, 1.3);
 }
-.vtx-sheet .vtx-document h1,
-.vtx-sheet .vtx-document h2,
+.vtx-sheet .vtx-document :is(h1, p.md-setext-1),
+.vtx-sheet .vtx-document :is(h2, p.md-setext-2),
 .vtx-sheet .vtx-document h3 {
   line-height: var(--vtx-line-height, 1.3);
 }
@@ -3149,7 +3194,7 @@
    before (3.5ex / 3.25ex, none at a page's top) and after (2.3ex / 1.5ex); the number, then \quad. article: all left;
    ctexart: \section centred. Their \baselineskip: article's \Large 18/14.4, \large 14/12; ctex 1.2 x the size, both
    times the \linespread. */
-.vtx-sheet[data-class] .vtx-document :is(h1, h2, h3) {
+.vtx-sheet[data-class] .vtx-document :is(h1, h2, h3, p.md-setext-1, p.md-setext-2) {
   /* the skips are between baselines: the heading's taller line box takes its extra leading's share off them */
   --vtx-heading-shift: calc(0.3 * (2 * var(--vtx-heading-leading) + 1em - var(--vtx-baseline)));
   padding-top: 0;
@@ -3157,30 +3202,30 @@
   margin: calc(3.25 * var(--vtx-ex) + var(--vtx-heading-shift)) 0 calc(1.5 * var(--vtx-ex) - var(--vtx-heading-shift));
   line-height: calc(1.2 * var(--vtx-spread, 1));
 }
-.vtx-sheet[data-class] .vtx-document h1 {
+.vtx-sheet[data-class] .vtx-document :is(h1, p.md-setext-1) {
   margin: calc(3.5 * var(--vtx-ex) + var(--vtx-heading-shift)) 0 calc(2.3 * var(--vtx-ex) - var(--vtx-heading-shift));
   font-size: 1.44em;
 }
-.vtx-sheet[data-class] .vtx-document h2 {
+.vtx-sheet[data-class] .vtx-document :is(h2, p.md-setext-2) {
   font-size: 1.2em;
 }
-.vtx-sheet[data-class="article"] .vtx-document h1 {
+.vtx-sheet[data-class="article"] .vtx-document :is(h1, p.md-setext-1) {
   line-height: calc(1.25 * var(--vtx-spread, 1));
 }
-.vtx-sheet[data-class="article"] .vtx-document h2 {
+.vtx-sheet[data-class="article"] .vtx-document :is(h2, p.md-setext-2) {
   line-height: calc(14 / 12 * var(--vtx-spread, 1));
 }
-.vtx-sheet[data-class="ctexart"] .vtx-document h1 {
+.vtx-sheet[data-class="ctexart"] .vtx-document :is(h1, p.md-setext-1) {
   font-size: calc(15.056em / 10.539);
 }
-.vtx-sheet[data-class="ctexart"] .vtx-document h2 {
+.vtx-sheet[data-class="ctexart"] .vtx-document :is(h2, p.md-setext-2) {
   font-size: calc(12.045em / 10.539);
 }
 .vtx-sheet[data-class] .vtx-document :is(h1, h2, h3)[data-number]::before {
   content: attr(data-number);
   padding-right: 1em;
 }
-.vtx-sheet[data-class="ctexart"] .vtx-document h1:not([data-align]) {
+.vtx-sheet[data-class="ctexart"] .vtx-document :is(h1, p.md-setext-1):not([data-align]) {
   padding-right: 0;
   padding-left: calc(var(--vtx-indent, 0) * 2em);
   text-align: center;
@@ -3205,8 +3250,8 @@
 .vtx-sheet[data-class] .vtx-document > p * {
   text-indent: 0;
 }
-.vtx-sheet[data-class] .vtx-document > p:is([data-align="center"], [data-align="right"], [data-indent], .vtx-image-line),
-.vtx-sheet[data-class="article"] .vtx-document > :is(h1, h2, h3) + p,
+.vtx-sheet[data-class] .vtx-document > p:is([data-align="center"], [data-align="right"], [data-indent], .vtx-image-line, .md-setext-1, .md-setext-2),
+.vtx-sheet[data-class="article"] .vtx-document > :is(h1, h2, h3, p.md-setext-1, p.md-setext-2) + p,
 .vtx-sheet[data-class] .vtx-document > :is(h4, h5, h6) + p {
   text-indent: 0;
 }
@@ -3315,16 +3360,16 @@
 }
 /* a section at the document's top: its baseline \topskip (10pt) under the text area's top, as LaTeX puts a page's first
    line (the line box's half-leading and the font's ascent, about 0.85em with Times and SimSun, taken off) */
-.vtx-sheet[data-class] .vtx-document > :is(h1, h2, h3):not(:not(.vtx-page-command) ~ *) {
+.vtx-sheet[data-class] .vtx-document > :is(h1, h2, h3, p.md-setext-1, p.md-setext-2):not(:not(.vtx-page-command) ~ *) {
   margin-top: calc(10 * var(--vtx-pt, 1.333px) - (var(--vtx-heading-leading) + 0.85em));
 }
-.vtx-sheet[data-class] .vtx-document :is(h1, h2, h3) {
+.vtx-sheet[data-class] .vtx-document :is(h1, h2, h3, p.md-setext-1, p.md-setext-2) {
   --vtx-heading-leading: calc((1.2 * var(--vtx-spread, 1) - 1) / 2 * 1em);
 }
-.vtx-sheet[data-class="article"] .vtx-document h1 {
+.vtx-sheet[data-class="article"] .vtx-document :is(h1, p.md-setext-1) {
   --vtx-heading-leading: calc((1.25 * var(--vtx-spread, 1) - 1) / 2 * 1em);
 }
-.vtx-sheet[data-class="article"] .vtx-document h2 {
+.vtx-sheet[data-class="article"] .vtx-document :is(h2, p.md-setext-2) {
   --vtx-heading-leading: calc((14 / 12 * var(--vtx-spread, 1) - 1) / 2 * 1em);
 }
 /* lists (article's and ctexart's \@listi …): \leftmargin 25pt, 22pt, 18.7pt; the label right-aligned \labelsep (5pt)

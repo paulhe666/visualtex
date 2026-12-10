@@ -18,6 +18,7 @@ import { captionLabelLength } from "./figures.ts";
 import { parsePageCommand } from "./pageCommands.ts";
 import { CODE_LANGUAGES } from "./codeBlocks.ts";
 import { homeInLine, renumberLists } from "./sourceKeys.ts";
+import { emojiOf } from "./emoji.ts";
 import { copyState, frontMatterEnd, startState, stateKey, tokenizeLine, type LineFacts, type MarkdownState, type MarkdownToken } from "./cm5Markdown.ts";
 
 // ------------------------------------------------------------------------------------------------- a line's syntax
@@ -39,7 +40,7 @@ export interface SourceUnit {
   /** "line": the markers show while the selection is in the span's line */
   reveal?: "line";
   /** drawn after the span (a picture), or in its place while it is hidden (a line break for <br>) */
-  widget?: { kind: "image"; src: string; alt: string } | { kind: "break" };
+  widget?: { kind: "image"; src: string; alt: string; width?: string } | { kind: "break" } | { kind: "text"; text: string; className?: string };
 }
 
 /** The style of a stretch of the line's text. */
@@ -119,6 +120,12 @@ const SAFE_COLOR = /^(#[0-9a-f]{3,8}|[a-z]+|rgba?\([\d\s.,%]+\)|hsla?\([\d\s.,%a
 /** Pictures drawn from their address as it stands (a web address or data). */
 const SHOWN_PICTURE = /^(https?:\/\/|data:image\/)/i;
 const BARE_URL = /(?:https?:\/\/|www\.)[^\s<]*[^\s<?!.,:*_~)'"]/gi;
+
+/** An HTML attribute's value (quoted or not), or null. */
+function htmlAttr(attrs: string, name: string): string | null {
+  const m = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, "i").exec(attrs);
+  return m ? (m[1] ?? m[2] ?? m[3] ?? "") : null;
+}
 
 function tagColors(attrs: string): { color?: string; background?: string } {
   const style = /\bstyle\s*=\s*(["'])(.*?)\1/is.exec(attrs)?.[2] ?? "";
@@ -238,6 +245,15 @@ function spansOf(text: string, tokens: MarkdownToken[]): { units: SourceUnit[]; 
       units.push({ from, to, marks: [[from, to]], kind: "break", widget: { kind: "break" } });
       continue;
     }
+    // <img src="https://…">: the picture in place of the tag (its width kept), as a picture written in Markdown
+    if (tag === "img" && !m[1]) {
+      const src = htmlAttr(m[3], "src");
+      if (src && SHOWN_PICTURE.test(src)) {
+        const width = htmlAttr(m[3], "width");
+        units.push({ from, to, marks: [[from, to]], kind: "htmlimage", widget: { kind: "image", src, alt: htmlAttr(m[3], "alt") ?? "", ...(width ? { width } : {}) } });
+      }
+      continue;
+    }
     if (VOID_TAGS.has(tag) || /\/\s*$/.test(m[3])) continue;
     if (!m[1]) {
       tags.push({ tag, from, to, attrs: m[3] });
@@ -260,6 +276,12 @@ function spansOf(text: string, tokens: MarkdownToken[]): { units: SourceUnit[]; 
     const from = m.index!;
     if (literal(from)) continue;
     units.push({ from, to: from + m[0].length, marks: [[from, from + m[0].length]], kind: "comment" });
+  }
+  // emoji short codes (":smile:", GitHub's and Typora's): the emoji in their place while the selection is away
+  for (const m of text.matchAll(/:([a-z0-9_+-]+):/g)) {
+    const from = m.index!;
+    const emoji = literal(from) ? undefined : emojiOf(m[1]);
+    if (emoji) units.push({ from, to: from + m[0].length, marks: [[from, from + m[0].length]], kind: "emoji", widget: { kind: "text", text: emoji } });
   }
   // an internal link (Obsidian's "[[note]]", "[[note#heading|text]]"): its text shown as a link, the target and
   // brackets as its markers (an embed "![[...]]" stays as written)
@@ -352,6 +374,237 @@ function withReferences(syntax: BlockSyntax, definitions: Map<string, string>, k
     if (changed) read = { ...syntax, units, styles };
   }
   referenceReads.set(syntax, { key, read });
+  return read;
+}
+
+const crossReads = new WeakMap<BlockSyntax, Map<string, BlockSyntax>>();
+
+/** A line with facts its neighbours give it (crossLineReads), one object per line and facts (the drawing compares them). */
+function withFacts(syntax: BlockSyntax, extra: Partial<LineFacts>): BlockSyntax {
+  const key = JSON.stringify(extra);
+  let reads = crossReads.get(syntax);
+  if (!reads) crossReads.set(syntax, (reads = new Map()));
+  let read = reads.get(key);
+  if (!read) {
+    const facts = { ...syntax.facts, ...extra };
+    // code is code: no spans in it; an underline is no rule
+    read = extra.indentedCode || extra.htmlPre || extra.quoteCode || extra.quoteFence ? { ...syntax, facts, units: [], styles: [], heading: null } : { ...syntax, facts };
+    reads.set(key, read);
+  }
+  return read;
+}
+
+const SETEXT_UNDERLINE = /^ {0,3}(=+|-+)[ \t]*$/;
+
+/**
+ * What a line is by the lines next to it, as Obsidian's editor reads them (CommonMark's rules, kept apart from the
+ * line's own reading): a line of text underlined by "===" / "---" is a heading of level 1 / 2; lines indented four
+ * spaces after a blank line or a heading are code (spaces only: a tab is the document's indent, and typed Tab never
+ * makes code), unless a list is above them (its item's text goes on); a line of text right after a quote line goes
+ * on with the quote ("lazy").
+ */
+function crossLineReads(lines: SourceLine[]): void {
+  const extras: Array<Partial<LineFacts> | null> = lines.map(() => null);
+  const next = (i: number) => (i + 1 < lines.length && lines[i + 1].pos === lines[i].pos + lines[i].node.nodeSize ? i + 1 : -1);
+  const textLine = (f: LineFacts) => !f.blank && !f.header && !f.list && !f.quote && !f.hr && !f.codeBegin && !f.codeEnd && !f.codeInside && !f.frontMatter && !f.definition;
+  // indented code
+  let afterBreak = true;
+  let inCode = false;
+  let listAbove = false;
+  lines.forEach((line, i) => {
+    const f = line.syntax.facts;
+    const text = line.syntax.text;
+    const adjacentBefore = i > 0 && next(i - 1) === i;
+    if (!adjacentBefore) afterBreak = true;
+    const code = /^ {4}/.test(text) && !!text.trim() && !f.codeInside && !f.codeBegin && !f.codeEnd && !f.frontMatter && (inCode || (afterBreak && !listAbove));
+    if (code) extras[i] = { indentedCode: true };
+    inCode = code || (inCode && f.blank);
+    if (!f.blank) listAbove = !code && (!!f.list || (listAbove && /^\s/.test(text)));
+    afterBreak = f.blank || !!f.header;
+  });
+  // HTML blocks of the common kinds (README layouts): <details>, <div>, <p>, <center>, <pre> on lines of their own
+  // around other lines, each paired with its closing tag (an unclosed one is text): the tag lines are drawn as nothing,
+  // the lines of a centred or right-aligned <div> / <p> / <center> so aligned, <pre>'s lines as code; a <summary>
+  // line in bold, a line that is one <h1>…<h6> as a heading, a one-line <p align> / <div align> aligned
+  const BLOCK_OPEN = /^<(details|div|pre|center|p)(\s[^>]*)?>$/i;
+  const BLOCK_CLOSE = /^<\/(details|div|pre|center|p)>$/i;
+  const alignOf = (tag: string, attrs = "") => (tag.toLowerCase() === "center" ? "center" : /^(center|right)$/i.test(htmlAttr(attrs, "align") ?? "") ? htmlAttr(attrs, "align")!.toLowerCase() : null);
+  const htmlLine = (i: number) => {
+    const f = lines[i].syntax.facts;
+    return !(f.codeInside || f.codeBegin || f.codeEnd || f.frontMatter || extras[i]?.indentedCode);
+  };
+  const pairs = new Map<number, number>();
+  {
+    const open: Array<{ tag: string; at: number }> = [];
+    lines.forEach((line, i) => {
+      if (!htmlLine(i)) return;
+      const text = line.syntax.text.trim();
+      const o = BLOCK_OPEN.exec(text);
+      if (o) open.push({ tag: o[1].toLowerCase(), at: i });
+      const c = BLOCK_CLOSE.exec(text);
+      if (c) {
+        const k = open.map((x) => x.tag).lastIndexOf(c[1].toLowerCase());
+        if (k >= 0) {
+          pairs.set(open[k].at, i);
+          open.splice(k);
+        }
+      }
+    });
+  }
+  const blocks: Array<{ from: number; to: number; tag: string; align: string | null }> = [];
+  for (const [from, to] of pairs) {
+    const o = BLOCK_OPEN.exec(lines[from].syntax.text.trim())!;
+    blocks.push({ from, to, tag: o[1].toLowerCase(), align: alignOf(o[1], o[2]) });
+    extras[from] = { ...extras[from], htmlTag: true };
+    extras[to] = { ...extras[to], htmlTag: true };
+  }
+  lines.forEach((line, i) => {
+    if (!htmlLine(i) || extras[i]?.htmlTag) return;
+    const f = line.syntax.facts;
+    const text = line.syntax.text.trim();
+    const around = blocks.filter((b) => b.from < i && i < b.to).sort((a, b) => b.from - a.from);
+    const inner: Partial<LineFacts> = {};
+    if (around.some((b) => b.tag === "pre")) {
+      if (!f.blank) inner.htmlPre = true;
+    } else {
+      const align = around.find((b) => b.align)?.align;
+      if (align && !f.blank) inner.htmlAlign = align;
+      if (/^<summary\b[^>]*>.*<\/summary>$/i.test(text)) inner.htmlSummary = true;
+      const h = /^<h([1-6])\b[^>]*>.*<\/h\1>$/i.exec(text);
+      if (h) inner.htmlHeading = Number(h[1]);
+      const one = /^<(p|div)\b([^>]*)>.*<\/\1>$/is.exec(text);
+      const oneAlign = one ? alignOf(one[1], one[2]) : null;
+      if (oneAlign) inner.htmlAlign = oneAlign;
+    }
+    if (Object.keys(inner).length) extras[i] = { ...extras[i], ...inner };
+  });
+  // code runs (indented, or <pre>'s lines): their first and last lines
+  const isCode = (i: number) => !!(extras[i]?.indentedCode || extras[i]?.htmlPre);
+  lines.forEach((_line, i) => {
+    if (!isCode(i)) return;
+    const previous = i > 0 && next(i - 1) === i && isCode(i - 1);
+    const following = next(i) >= 0 && isCode(next(i));
+    extras[i] = { ...extras[i], ...(previous ? {} : { codeTop: true }), ...(following ? {} : { codeBottom: true }) };
+  });
+  // setext headings
+  lines.forEach((line, i) => {
+    const below = next(i);
+    if (below < 0 || extras[i] || extras[below] || !textLine(line.syntax.facts)) return;
+    const m = SETEXT_UNDERLINE.exec(lines[below].syntax.text);
+    if (!m || lines[below].syntax.facts.frontMatter || lines[below].syntax.facts.codeBegin) return;
+    extras[i] = { setext: m[1][0] === "=" ? 1 : 2 };
+    extras[below] = { setextUnderline: true, hr: false };
+  });
+  // lazy quote lines
+  let quote = 0;
+  lines.forEach((line, i) => {
+    const f = line.syntax.facts;
+    const adjacentBefore = i > 0 && next(i - 1) === i;
+    if (f.quote) quote = f.quote;
+    else if (quote && adjacentBefore && textLine(f) && !extras[i]) extras[i] = { lazyQuote: quote };
+    else quote = 0;
+  });
+  // a fenced code block in a quote or a callout ("> ```" … "> ```"): its lines code in the quote, its fences drawn as
+  // nothing; it ends with its closing fence or with the quote
+  let quoteFence: string | null = null;
+  lines.forEach((line, i) => {
+    const q = line.syntax.facts.quote ? /^(?:[ \t]*>)+[ \t]?(.*)$/.exec(line.syntax.text) : null;
+    if (!q) {
+      quoteFence = null;
+      return;
+    }
+    const body = q[1];
+    const mark = /^(`{3,}|~{3,})/.exec(body)?.[1];
+    if (quoteFence) {
+      const closes = !!mark && mark[0] === quoteFence[0] && mark.length >= quoteFence.length && !body.slice(mark.length).trim();
+      extras[i] = { ...extras[i], ...(closes ? { quoteFence: true } : { quoteCode: true }) };
+      if (closes) quoteFence = null;
+    } else if (mark && !body.slice(mark.length).includes(mark[0])) {
+      quoteFence = mark;
+      extras[i] = { ...extras[i], quoteFence: true };
+    }
+  });
+  // numbered lists count from their first item's number, as Markdown numbers them ("1. 1. 1." reads 1, 2, 3); a
+  // list goes on across blank lines, deeper items and their indented text, and ends at other text or another kind
+  // of item at its level
+  const counters = new Map<number, number>();
+  const dropFrom = (level: number) => [...counters.keys()].forEach((l) => l >= level && counters.delete(l));
+  lines.forEach((line, i) => {
+    const f = line.syntax.facts;
+    if (f.blank || extras[i]?.indentedCode || extras[i]?.quoteCode) return;
+    const read = f.list && !f.codeInside ? lineShape(line.syntax.text, true, !!f.quote) : null;
+    const shape = read?.list ?? null;
+    if (!shape) {
+      if (!(counters.size && /^\s/.test(line.syntax.text) && !f.header && !f.codeBegin)) counters.clear();
+      return;
+    }
+    // (a list in a quote counts apart from one outside it: its level is the quote's depth and its own)
+    const level = read!.quote * 100 + shape.level;
+    dropFrom(level + 0.001);
+    if (!shape.ordered) {
+      counters.delete(level);
+      return;
+    }
+    const written = parseInt(line.syntax.text.slice(shape.markerStart, shape.glyphEnd), 10);
+    const n = counters.has(level) ? counters.get(level)! + 1 : written;
+    counters.set(level, n);
+    if (n !== written) extras[i] = { ...extras[i], listNumber: n };
+  });
+  lines.forEach((line, i) => {
+    const extra = extras[i];
+    if (!extra) return;
+    lines[i] = { ...line, syntax: withFacts(line.syntax, extra) };
+    lastRead.set(line.node, lines[i].syntax);
+  });
+}
+
+const FOOTNOTE_DEFINITION = /^\[\^([^\]\s]+)\]:[ \t]?/;
+const noteReads = new WeakMap<BlockSyntax, { key: string; read: BlockSyntax }>();
+
+/**
+ * Footnotes the document's reading left as text (their definitions not the file's last rows, or a reference used
+ * twice: markdownFile.ts reads only those as footnotes): a reference "[^id]" drawn as its number, raised; a definition
+ * line "[^id]: text" where it stands, smaller, its number before the text (as Obsidian's editor shows them). Numbers
+ * by the order the references first come in.
+ */
+function withNotes(syntax: BlockSyntax, numbers: Map<string, number>, key: string): BlockSyntax {
+  const cached = noteReads.get(syntax);
+  if (cached && cached.key === key) return cached.read;
+  const { text } = syntax;
+  let read = syntax;
+  if (text.includes("[^")) {
+    let units = syntax.units.slice();
+    let styles = syntax.styles;
+    let tokens = syntax.tokens;
+    let changed = false;
+    let facts = syntax.facts;
+    const definition = FOOTNOTE_DEFINITION.exec(text);
+    const defined = definition ? numbers.get(definition[1]) : undefined;
+    if (definition && defined !== undefined) {
+      changed = true;
+      facts = { ...facts, noteDefinition: defined };
+      // the note's text read as a line of its own (the tokenizer reads "[^id]: word" as a link's address)
+      const at = definition[0].length;
+      const rest = tokenizeLine(text.slice(at), startState());
+      const body = makeSyntax(text.slice(at), rest.tokens, rest.facts);
+      const shift = (r: [number, number]): [number, number] => [r[0] + at, r[1] + at];
+      tokens = [{ from: 0, to: at, type: "" }, ...body.tokens.map((t) => ({ ...t, from: t.from + at, to: t.to + at }))];
+      units = body.units.map((u) => ({ ...u, from: u.from + at, to: u.to + at, marks: u.marks.map(shift), ...(u.plain ? { plain: u.plain.map(shift) } : {}), ...(u.text ? { text: shift(u.text) } : {}) }));
+      styles = body.styles.map((s) => ({ ...s, from: s.from + at, to: s.to + at }));
+      units.push({ from: 0, to: definition[0].length, marks: [[0, definition[0].length]], kind: "notedef", widget: { kind: "text", text: String(defined), className: "md-note-number" } });
+    }
+    const codeAt = (at: number) => units.some((u) => u.kind === "code" && at >= u.from && at < u.to);
+    for (const m of text.matchAll(/\[\^([^\]\s]+)\]/g)) {
+      const from = m.index!;
+      if ((definition && from === 0) || codeAt(from)) continue;
+      const n = numbers.get(m[1]);
+      if (n === undefined) continue;
+      changed = true;
+      units.push({ from, to: from + m[0].length, marks: [[from, from + m[0].length]], kind: "noteref", widget: { kind: "text", text: String(n), className: "md-note-ref" } });
+    }
+    if (changed) read = { ...syntax, facts, units, styles, tokens };
+  }
+  noteReads.set(syntax, { key, read });
   return read;
 }
 
@@ -476,7 +729,40 @@ function readDocument(doc: Node): DocumentLines {
       lines[i] = { ...line, syntax: read };
       lastRead.set(line.node, read);
     });
+    // (a table's cells name them too: README badges in a table)
+    others.forEach((other, k) => {
+      const read = withReferences(other.syntax, definitions, key, false);
+      if (read === other.syntax) return;
+      others[k] = { ...other, syntax: read };
+      lastRead.set(other.node, read);
+    });
   }
+  // footnotes left as text: numbered by their first references, where the document defines them
+  {
+    const defined = new Set<string>();
+    lines.forEach((line) => {
+      const f = line.syntax.facts;
+      const m = !f.codeInside && !f.codeBegin && !f.frontMatter ? FOOTNOTE_DEFINITION.exec(line.syntax.text) : null;
+      if (m) defined.add(m[1]);
+    });
+    if (defined.size) {
+      const numbers = new Map<string, number>();
+      for (const line of lines) {
+        if (line.syntax.facts.codeInside) continue;
+        for (const m of line.syntax.text.matchAll(/\[\^([^\]\s]+)\](?!:)/g)) if (defined.has(m[1]) && !numbers.has(m[1])) numbers.set(m[1], numbers.size + 1);
+      }
+      for (const label of defined) if (!numbers.has(label)) numbers.set(label, numbers.size + 1);
+      const key = [...numbers].map(([label, n]) => `${label}=${n}`).join(" ");
+      lines.forEach((line, i) => {
+        if (line.syntax.facts.codeInside || line.syntax.facts.frontMatter) return;
+        const read = withNotes(line.syntax, numbers, key);
+        if (read === line.syntax) return;
+        lines[i] = { ...line, syntax: read };
+        lastRead.set(line.node, read);
+      });
+    }
+  }
+  crossLineReads(lines);
   // fenced code blocks
   const code: CodeBlockRange[] = [];
   let first = -1;
@@ -549,7 +835,7 @@ function checkboxDOM(checked: boolean) {
   };
 }
 
-function pictureWidget(src: string, alt: string) {
+function pictureWidget(src: string, alt: string, width?: string) {
   return () => {
     const box = document.createElement("span");
     box.className = "md-picture";
@@ -557,6 +843,8 @@ function pictureWidget(src: string, alt: string) {
     const img = document.createElement("img");
     img.src = src;
     img.alt = alt;
+    // an <img>'s width: pixels or a share of the line
+    if (width && /^\d+(\.\d+)?(px|%)?$/.test(width)) img.style.width = /\d$/.test(width) ? `${width}px` : width;
     img.draggable = false;
     box.appendChild(img);
     return box;
@@ -564,6 +852,16 @@ function pictureWidget(src: string, alt: string) {
 }
 
 const lineBreakWidget = () => document.createElement("br");
+
+/** Text drawn in place of what is hidden (an emoji for its short code). */
+function textWidget(text: string, className = "md-replaced") {
+  return () => {
+    const span = document.createElement("span");
+    span.className = className;
+    span.textContent = text;
+    return span;
+  };
+}
 
 /** A zero-width character that keeps a line whose text is hidden one line high. */
 function lineHolder() {
@@ -732,13 +1030,38 @@ function lineDecorations(line: SourceLine, cx: LineContext): Decoration[] {
     if (facts.codeBegin) lineClasses.push("md-codeline-begin");
     if (facts.codeEnd) lineClasses.push("md-codeline-end");
   }
+  // code indented four spaces (or a <pre>'s lines): the code box, the four spaces out of the text while the
+  // selection is away
+  if (facts.indentedCode || facts.htmlPre) {
+    lineClasses.push("md-codeline");
+    if (facts.codeTop) lineClasses.push("md-codeline-begin");
+    if (facts.codeBottom) lineClasses.push("md-codeline-end");
+  }
+  // a line underlined as a heading, or one <h1>…<h6>: drawn as that heading (h3-h6 as a bold line)
+  const htmlLevel = facts.setext ?? facts.htmlHeading;
+  if (htmlLevel) lineClasses.push(htmlLevel <= 2 ? `md-setext-${htmlLevel}` : "md-html-heading");
+  // HTML: a <summary> line bold; a line aligned by its <div> / <p> / <center>
+  if (facts.htmlSummary) lineClasses.push("md-html-summary");
+  // a code line in a quote
+  if (facts.quoteCode) lineClasses.push("md-quote-code");
+  // a footnote's definition left as text: smaller, where it stands
+  if (facts.noteDefinition) lineClasses.push("md-note-definition");
+  if (facts.htmlAlign) lineStyle.push(`text-align:${facts.htmlAlign}`, "text-indent:0");
+  // a line going on with the quote above it: in the quote (its callout's), its text where the quote's starts
+  if (facts.lazyQuote) {
+    lineClasses.push("md-quoteline", `md-quote-${Math.min(facts.lazyQuote, 6)}`);
+    if (cx.inCallout) lineClasses.push("md-calloutline", `md-callout-${cx.inCallout}`);
+    lineStyle.push(`--md-q:${facts.lazyQuote}`, "--md-l1:0", "--md-sp:0", `padding-left:calc(var(--vtx-indent, 0) * 2em + ${facts.lazyQuote} * var(--vtx-step, 2em))`, "text-indent:0");
+  }
   // A quote's and a list item's text starts one step in for each level of a list or quote (Markdown's 2em, the
   // browsers' list indent: two characters in a Chinese document, where the body's first line starts), its lines
   // wrapping under it; the marks hang before it out of the line (a bullet or number just before the text, a number's
   // end where the others' do, as the browsers' list markers and LaTeX's labels; the ">"s, shown, just before the text
   // or the list's step). (The hanging indent was the marks' characters in "ch": an item's text started at 0.58
   // characters after "- ", 1 after "1.", its wrapped lines elsewhere again, a quote's at 1.6, 2026-11-22.)
-  const shape = facts.codeBegin || facts.codeInside || facts.codeEnd ? null : facts.list || facts.quote ? lineShape(text, !!facts.list, !!facts.quote) : null;
+  const shape = facts.codeBegin || facts.codeInside || facts.codeEnd || facts.indentedCode ? null : facts.list || facts.quote ? lineShape(text, !!facts.list && !facts.quoteCode && !facts.quoteFence, !!facts.quote) : null;
+  // a heading in a quote ("> ## Title"): drawn as that heading within the quote (h3-h6 as a bold line)
+  if (facts.quote && facts.header && !facts.quoteCode) lineClasses.push(facts.header <= 2 ? `md-setext-${facts.header}` : "md-html-heading");
   if (shape && (shape.list || shape.quote)) {
     const steps = shape.quote + (shape.list ? shape.list.level + 1 : 0);
     lineStyle.push(
@@ -756,6 +1079,11 @@ function lineDecorations(line: SourceLine, cx: LineContext): Decoration[] {
       // spaces follow it)
       if (shape.list.markerStart > shape.quoteEnd) out.push(Decoration.inline(start + shape.quoteEnd, start + shape.list.markerStart, { class: "md-list-indent" }));
       out.push(Decoration.inline(start + shape.list.markerStart, start + shape.list.glyphEnd, { class: "md-list-marker" }));
+      // the number the list counts to here, in place of the one written, while the selection is away
+      if (facts.listNumber && shape.list.ordered && !lineTouched) {
+        out.push(Decoration.inline(start + shape.list.markerStart, start + shape.list.glyphEnd - 1, { class: "md-hidden" }, { md: "hide" }));
+        out.push(Decoration.inline(start + shape.list.glyphEnd - 1, start + shape.list.glyphEnd, { class: "md-number-counted", "data-number": String(facts.listNumber) }));
+      }
       if (shape.list.markerEnd > shape.list.glyphEnd) out.push(Decoration.inline(start + shape.list.glyphEnd, start + shape.list.markerEnd, { class: "md-list-indent" }));
     }
     if (shape.quote) {
@@ -794,6 +1122,29 @@ function lineDecorations(line: SourceLine, cx: LineContext): Decoration[] {
     return out;
   }
   if (facts.codeInside) return out;
+  if (facts.indentedCode) {
+    if (!lineTouched) out.push(hide(start, start + 4));
+    return out;
+  }
+  if (facts.htmlPre || facts.quoteCode) return out;
+  // a fence in a quote: its "```" nothing while the selection is not in its line (the quote's border stays)
+  if (facts.quoteFence) {
+    const from = shape?.quoteEnd ?? 0;
+    if (!lineTouched && end > start + from) {
+      out.push(hide(start + from, end));
+      out.push(Decoration.widget(end, lineHolder, { side: 1, md: "holder", key: "holder" }));
+    }
+    return out;
+  }
+  // a heading's underline ("===", "---") or an HTML block's tag line: nothing while the selection is not in its
+  // line, which keeps its height
+  if (facts.setextUnderline || facts.htmlTag) {
+    if (!lineTouched && text.length) {
+      out.push(hide(start, end));
+      out.push(Decoration.widget(end, lineHolder, { side: 1, md: "holder", key: "holder" }));
+    }
+    return out;
+  }
   // a reference definition ("[id]: address"): nothing while the selection is not in its line, which keeps its height
   // (Up / Down stop on it, as on a code block's hidden fence); plain text while it is
   if (facts.definition) {
@@ -952,8 +1303,9 @@ function lineDecorations(line: SourceLine, cx: LineContext): Decoration[] {
       if (to > from) out.push(Decoration.inline(start + from, start + to, { class: shown ? "md-mark" : "md-mark md-hidden" }, { md: shown ? "mark" : "hide" }));
     }
     if (unit.widget?.kind === "break" && !shown) out.push(Decoration.widget(start + unit.to, lineBreakWidget, { side: -1, md: "widget", key: "break" }));
+    if (unit.widget?.kind === "text" && !shown) out.push(Decoration.widget(start + unit.to, textWidget(unit.widget.text, unit.widget.className), { side: -1, md: "widget", key: `text:${unit.widget.className ?? ""}:${unit.widget.text}` }));
     // "![id]" defined elsewhere: the picture in place of its text while the selection is away
-    if (unit.widget?.kind === "image" && !shown) out.push(Decoration.widget(start + unit.to, pictureWidget(unit.widget.src, unit.widget.alt), { side: -1, md: "widget", key: `image:${unit.widget.src}` }));
+    if (unit.widget?.kind === "image" && !shown) out.push(Decoration.widget(start + unit.to, pictureWidget(unit.widget.src, unit.widget.alt, unit.widget.width), { side: -1, md: "widget", key: `image:${unit.widget.src}:${unit.widget.width ?? ""}` }));
   }
   for (const style of syntax.styles) {
     if (style.kind === "color" || style.kind === "underline" || style.kind === "superscript" || style.kind === "subscript" || style.kind === "kbd" || (style.kind === "link" && !tokens.some((t) => t.from <= style.from && t.to >= style.to && (has(t, "link") || has(t, "url"))))) {
@@ -1004,7 +1356,7 @@ function calloutsOf(lines: SourceLine[]): { inside: Map<number, string>; starts:
     if (m && line.syntax.facts.quote) {
       current = m[1].toLowerCase();
       starts.set(i, { type: current, title: m[2] });
-    } else if (!line.syntax.facts.quote) current = null;
+    } else if (!line.syntax.facts.quote && !line.syntax.facts.lazyQuote) current = null;
     if (current) inside.set(i, current);
   });
   return { inside, starts };

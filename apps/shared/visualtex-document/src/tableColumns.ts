@@ -17,6 +17,21 @@ export interface TableColumn {
   block: boolean;
   /** a width set by dragging (pt), or null */
   width: number | null;
+  /** in a table wider than the line, a long column's share of \linewidth (it wraps), else absent */
+  share?: number;
+}
+
+/** The line the page sets a table in, in em of its text: the narrowest page's (article at 10pt: \linewidth 345pt). */
+const LINE_EM = 34;
+/** A column's \tabcolsep on both sides, in em. */
+const COLUMN_PAD_EM = 1.2;
+const WIDE = /[ᄀ-ᇿ⺀-꓏가-힣豈-﫿︰-﹏＀-｠￠-￦]|[\ud840-\ud87f]/;
+
+/** About how wide a text is set on one line, in em (a CJK character one, any other half). */
+function textEm(text: string): number {
+  let em = 0;
+  for (const ch of text) em += WIDE.test(ch) ? 1 : 0.5;
+  return em;
 }
 
 /** The narrowest a dragged column gets (pt). */
@@ -54,12 +69,38 @@ export function tableColumns(table: Node): TableColumn[] {
       }
     }
   });
+  // A table wider than the line (one cell per line in each column, as written in Markdown files from elsewhere): its
+  // long columns wrap (p{} columns), sharing what the short ones leave of \linewidth, so the page and the export set
+  // it within the line. Not a table with a column of blocks or a dragged width: those have their widths.
+  if (!columns.some((c) => c.block || c.width)) {
+    const natural = columns.map(() => 0);
+    for (let row = 0; row < map.height; row++) {
+      for (let col = 0; col < map.width; col++) {
+        const offset = map.map[row * map.width + col];
+        const rect = map.findCell(offset);
+        if (rect.left !== col || rect.top !== row || rect.right - rect.left !== 1) continue;
+        natural[col] = Math.max(natural[col], textEm(table.nodeAt(offset)!.textContent));
+      }
+    }
+    if (natural.reduce((sum, em) => sum + em + COLUMN_PAD_EM, 0) > LINE_EM) {
+      const fair = LINE_EM / columns.length;
+      const long = natural.map((em) => em > fair);
+      const room = LINE_EM - natural.reduce((sum, em, i) => (long[i] ? sum : sum + em), 0) - COLUMN_PAD_EM * columns.length;
+      const longEm = natural.reduce((sum, em, i) => (long[i] ? sum + em : sum), 0);
+      if (room > 0 && longEm > 0) {
+        natural.forEach((em, i) => {
+          if (long[i]) columns[i].share = Number(Math.max(0.08, (room * em) / longEm / LINE_EM).toFixed(3));
+        });
+      }
+    }
+  }
   return columns;
 }
 
 /** A p{} column's width: its set width (pt), or its share of \linewidth (a column of blocks). */
 export function columnWidth(column: TableColumn, columns: number): { pt: number } | { share: number } | null {
   if (column.width) return { pt: column.width };
+  if (column.share) return { share: column.share };
   if (column.block) return { share: Number((1 / Math.max(1, columns)).toFixed(3)) };
   return null;
 }

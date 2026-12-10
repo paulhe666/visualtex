@@ -137,8 +137,9 @@ function blockNormal(stream: StringStream, state: MarkdownState): string | null 
     return "hr";
   } else if (stream.eatSpace()) {
     return null;
-  } else if (firstTokenOnLine && state.indentation === 0 && (match = stream.match(atxHeaderRE)) && match[1].length <= 6) {
-    state.quote = 0;
+  } else if (((firstTokenOnLine && state.indentation === 0) || (state.quote && stream.pos === state.quoteEnd)) && (match = stream.match(atxHeaderRE)) && match[1].length <= 6) {
+    // (a heading may follow a quote's ">": "> ## In a quote")
+    if (stream.start !== state.quoteEnd) state.quote = 0;
     state.header = match[1].length;
     state.thisLine.header = true;
     state.formatting = "header";
@@ -148,12 +149,14 @@ function blockNormal(stream: StringStream, state: MarkdownState): string | null 
     state.quote = firstTokenOnLine ? 1 : state.quote + 1;
     state.formatting = "quote";
     stream.eatSpace();
+    state.quoteEnd = stream.pos;
     return getType(state);
-  } else if (firstTokenOnLine && (match = stream.match(listRE))) {
+  } else if ((firstTokenOnLine || (state.quote && stream.pos === state.quoteEnd)) && (match = stream.match(listRE))) {
+    // (a list item may follow a quote's ">": "> - item", a list in a quote or a callout)
     const listType = match[1] ? "ol" : "ul";
     state.indentation = state.indentation + stream.current().length;
     state.list = true;
-    state.quote = 0;
+    if (stream.start !== state.quoteEnd) state.quote = 0;
     state.listStack.push(state.indentation);
     if (stream.match(taskListRE, false)) state.taskList = true;
     state.f = state.inline;
@@ -531,6 +534,8 @@ export function startState(): MarkdownState {
     strikethroughAt: -1,
     highlightAt: -1,
     literal: null,
+    // where the line's quote markers end (a list item may start there)
+    quoteEnd: -1,
   };
 }
 
@@ -612,6 +617,29 @@ export interface LineFacts {
   frontMatter?: boolean;
   /** a reference definition "[id]: address" (set by the document's reading) */
   definition?: boolean;
+  /** set by the document's reading from the lines around (sourceMarkdown.ts crossLineReads): a line of code indented
+   *  four spaces (and the first / last of its run), a line underlined as a heading (its level) and its underline, a
+   *  line going on with the quote above it (its level) */
+  indentedCode?: boolean;
+  codeTop?: boolean;
+  codeBottom?: boolean;
+  setext?: number;
+  setextUnderline?: boolean;
+  lazyQuote?: number;
+  /** the number a numbered list counts to on this line when it is not the one written */
+  listNumber?: number;
+  /** HTML blocks (crossLineReads): a line that is a block's opening or closing tag, a line of <pre>, a line's
+   *  alignment from the block around it (or its own one-line <p align>), a <summary> line, an <h1>-<h6> line's level */
+  htmlTag?: boolean;
+  htmlPre?: boolean;
+  htmlAlign?: string;
+  htmlSummary?: boolean;
+  htmlHeading?: number;
+  /** a fenced code block in a quote (crossLineReads): a line of its code, a fence of it */
+  quoteCode?: boolean;
+  quoteFence?: boolean;
+  /** a footnote's definition left as text (its number) */
+  noteDefinition?: number;
 }
 
 /**
