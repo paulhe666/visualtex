@@ -1,7 +1,8 @@
 // The source editor's keys for lines, as Obsidian's (read from Obsidian 1.15, ~/claude/obsidian-study/FINDINGS.md
 // "Editing keys"): Enter continues a list item ("- ", "1. " counted on, "- [ ] ") or a quote ("> ") and ends an empty
-// one; Shift+Enter a new line indented under the item's text; Tab / Shift+Tab indent / outdent whole lines; and the
-// toolbar's list, quote, task and code block buttons as edits of the lines' text.
+// one; Shift+Enter a new line indented under the item's text; Tab / Shift+Tab indent / outdent whole lines (Tab with a
+// bare caret in a line that is no list item types a tab where the caret is); and the toolbar's list, quote, task and
+// code block buttons as edits of the lines' text.
 
 import { TextSelection, type Command, type EditorState, type Transaction } from "prosemirror-state";
 import type { Node } from "prosemirror-model";
@@ -174,6 +175,18 @@ function selectedLines(state: EditorState): number[] {
   }
   return out;
 }
+
+/** Tab with a bare caret in a line that is no list item: a tab at the caret, not before the line (a list item's line
+ *  moves as a whole, indentLines). Before a heading's "#" nothing (a tab there would make it text). */
+export const insertTabAtCaret: Command = (state, dispatch) => {
+  const line = caretLine(state);
+  if (!line) return false;
+  const m = LINE_PREFIX.exec(line.text);
+  if (m?.[3]) return false;
+  if (line.node.type.name === "heading" && line.ch <= (/^#{1,6}/.exec(line.text)?.[0].length ?? 0)) return false;
+  if (dispatch) dispatch(state.tr.insertText("\t").scrollIntoView());
+  return true;
+};
 
 /** Tab (Obsidian's indentMore): a tab before each line the selection takes, wherever the caret is in it. A heading
  *  stays as it is (a tab before its "#" would make it text). */

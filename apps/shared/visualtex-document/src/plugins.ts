@@ -50,7 +50,7 @@ import { looksLikeMarkdown, looksLikeMarkdownDocument, markdownSourceKey, markdo
 import { ALL_RULES, markdownEnter, markdownHeadingEnter, markdownInputPlugin, markdownKeymap, type InputMode, type MarkdownRuleSwitches } from "./markdownInput.ts";
 import { markdownRedo, markdownUndo, sliceWithoutMarkdownSyntax } from "./markdownLive.ts";
 import { blockSyntax, clearSourceFormat, inSourceCode, insertSourceLink, setSourceHeading, sourceLiveKey, sourceLivePlugin, toggleSourceFormat, toSourceSlice } from "./sourceMarkdown.ts";
-import { codeLineEnter, indentLines, outdentLines, sourceEnter, sourcePlainEnter, sourceShiftEnter } from "./sourceKeys.ts";
+import { codeLineEnter, indentLines, insertTabAtCaret, outdentLines, sourceEnter, sourcePlainEnter, sourceShiftEnter } from "./sourceKeys.ts";
 import { documentDragPlugin } from "./documentDrag.ts";
 import { latexToMarkdown, looksLikeLatexSource } from "./latexImport.ts";
 import { requestLink } from "./links.ts";
@@ -574,10 +574,10 @@ const listIndent = (delta: 1 | -1): Command => (state, dispatch, view) =>
   currentListKind(state) ? indent(delta)(state, dispatch, view) : false;
 
 /** Tab: a deeper section, the next table cell, a deeper list item, or a tab character (Mathcha); in the source editor
- *  a section's "#" one more. */
+ *  a tab at the caret, a list item or the selected lines one tab deeper. */
 const tabKey = (inputMode: () => InputMode): Command => (state, dispatch, view) =>
   inputMode() === "markdown"
-    ? chainCommands(goToCell(1), indentLines)(state, dispatch, view)
+    ? chainCommands(goToCell(1), insertTabAtCaret, indentLines)(state, dispatch, view)
     : sectionLevel(state)
       ? changeSectionLevel(1)(state, dispatch, view)
       : chainCommands(goToCell(1), listIndent(1), insertTabCharacter)(state, dispatch, view);
