@@ -163,9 +163,70 @@ internal static partial class WordEquationNumberFormat
                     return new EquationNumberFormatVariableSnapshot(exists: true, chosen);
             }
         }
-        return TryReadLegacyEquationNumberFormat(document, out var legacy)
-            ? new EquationNumberFormatVariableSnapshot(exists: true, legacy)
+        if (TryReadLegacyEquationNumberFormat(document, out var legacy))
+            return new EquationNumberFormatVariableSnapshot(exists: true, legacy);
+        // The format MathType keeps in the document (VisualTeX writes it there too when the format is set), when
+        // it is one VisualTeX can number by.
+        var mathType = EquationNumberFormat.IdOfPattern(ReadMathTypeFormatProperty(document));
+        return mathType is not null
+            ? new EquationNumberFormatVariableSnapshot(exists: true, mathType)
             : new EquationNumberFormatVariableSnapshot(exists: false, string.Empty);
+    }
+
+    /// <summary>The document's MathType equation number format (custom property MTEquationNumber2), or null.</summary>
+    internal static string? ReadMathTypeFormatProperty(Document document)
+    {
+        object? properties = null;
+        try
+        {
+            properties = document.CustomDocumentProperties;
+            dynamic all = properties;
+            foreach (dynamic property in all)
+            {
+                string name = property.Name;
+                if (!string.Equals(name, EquationNumberPattern.DocumentPropertyName, StringComparison.Ordinal)) continue;
+                return Convert.ToString((object)property.Value);
+            }
+            return null;
+        }
+        catch (Exception ignored)
+        {
+            IgnoredErrors.Ignore(ignored);
+            return null;
+        }
+        finally { Release(properties); }
+    }
+
+    /// <summary>
+    /// Writes the format where MathType reads it, as MathType's Format Equation Numbers dialog writes it
+    /// (MTEqnNumFormat.SetEqnNumFormat): MTEquationNumber2 = the format, MTCustomEquationNumber = "1" when the
+    /// dialog shows it as an Advanced format, otherwise no such property. MathType's own Insert Equation Number and
+    /// Format Equation Numbers then continue in it.
+    /// </summary>
+    internal static void WriteMathTypeFormatProperty(Document document, string formatId)
+    {
+        var pattern = EquationNumberFormat.Resolve(formatId).Pattern.Text;
+        var advanced = !EquationNumberPattern.MathTypeDialogShows(pattern).Simple;
+        object? properties = null;
+        try
+        {
+            properties = document.CustomDocumentProperties;
+            dynamic all = properties;
+            var remove = new List<dynamic>();
+            foreach (dynamic property in all)
+            {
+                string name = property.Name;
+                // MathType deletes every "MTEquationNumber2" chunk (name, name 1, name 2, ...) before writing
+                if (name.StartsWith(EquationNumberPattern.DocumentPropertyName, StringComparison.Ordinal)
+                    && name.Substring(EquationNumberPattern.DocumentPropertyName.Length).Trim().All(char.IsDigit)
+                    || string.Equals(name, EquationNumberPattern.CustomDocumentPropertyName, StringComparison.Ordinal))
+                    remove.Add(property);
+            }
+            foreach (var property in remove) property.Delete();
+            all.Add(EquationNumberPattern.DocumentPropertyName, false, 4, pattern);
+            if (advanced) all.Add(EquationNumberPattern.CustomDocumentPropertyName, false, 4, "1");
+        }
+        finally { Release(properties); }
     }
 
     internal static void RestoreEquationNumberFormatVariable(

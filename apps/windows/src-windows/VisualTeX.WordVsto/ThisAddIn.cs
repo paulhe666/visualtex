@@ -212,6 +212,12 @@ public interface IWordRibbonCallbacks
     [DispId(68)]
     void OnRepairDisplayFormulas(object control);
 
+    [DispId(69)]
+    void OnCustomEquationNumberFormat(Office.IRibbonControl control, bool pressed);
+
+    [DispId(70)]
+    string GetCustomNumberFormatLabel(Office.IRibbonControl control);
+
 }
 
 [ComVisible(true)]
@@ -264,6 +270,7 @@ public sealed partial class ThisAddIn : IDTExtensibility2, Office.IRibbonExtensi
               <toggleButton id="VisualTeX.WordVsto.NumberFormatHeading1Dash" label="按章编号（1-1）" tag="heading1-dash" getPressed="GetEquationNumberFormatPressed" onAction="OnEquationNumberFormatChanged" />
               <toggleButton id="VisualTeX.WordVsto.NumberFormatHeading2Dot" label="按节编号（1.1.1）" tag="heading2-dot" getPressed="GetEquationNumberFormatPressed" onAction="OnEquationNumberFormatChanged" />
               <toggleButton id="VisualTeX.WordVsto.NumberFormatHeading2Dash" label="按节编号（1.1-1）" tag="heading2-dash" getPressed="GetEquationNumberFormatPressed" onAction="OnEquationNumberFormatChanged" />
+              <toggleButton id="VisualTeX.WordVsto.NumberFormatCustom" getLabel="GetCustomNumberFormatLabel" tag="custom" getPressed="GetEquationNumberFormatPressed" onAction="OnCustomEquationNumberFormat" />
             </menu>
             <button id="VisualTeX.WordVsto.InsertReference" label="插入公式引用" screentip="引用带编号公式" supertip="分别从当前文档的 VisualTeX、Word OMML 或 MathType 带编号公式中选择目标；各格式沿用各自的原生编号与引用结构。" imageMso="HyperlinkInsert" onAction="OnInsertEquationReference" />
           </box>
@@ -846,10 +853,58 @@ public sealed partial class ThisAddIn : IDTExtensibility2, Office.IRibbonExtensi
                     ?? EquationNumberFormat.ContinuousId;
                 _cachedEquationNumberFormatId = current;
             }
+            if (string.Equals(control?.Tag, "custom", StringComparison.Ordinal))
+                return current.StartsWith(EquationNumberFormat.CustomPrefix, StringComparison.Ordinal);
             return string.Equals(current, control?.Tag, StringComparison.Ordinal);
         }
         catch { return false; }
     }
+
+    // "Custom...", or "Custom (（1-1）)..." while the document has a custom format.
+    public string GetCustomNumberFormatLabel(Office.IRibbonControl control)
+    {
+        try
+        {
+            var current = _cachedEquationNumberFormatId ?? _formulaService?.GetEquationNumberFormatId();
+            var format = EquationNumberFormat.Resolve(current);
+            if (format.IsCustom)
+                return OfficePluginLanguage.Text("自定义（", "Custom (") + format.Pattern.Format(1, 1, 1)
+                    + OfficePluginLanguage.Text("）…", ")…");
+        }
+        catch (Exception ignored) { IgnoredErrors.Ignore(ignored); }
+        return OfficePluginLanguage.Text("自定义…", "Custom…");
+    }
+
+    // The custom format box, opened with the document's format as MathType writes it; OK sets the format typed.
+    public void OnCustomEquationNumberFormat(Office.IRibbonControl control, bool pressed)
+    {
+        string? chosen = null;
+        try
+        {
+            var current = _formulaService?.GetEquationNumberFormatId();
+            using var dialog = new CustomNumberFormatDialog(EquationNumberFormat.Resolve(current).Pattern.Text);
+            Window? window = null;
+            System.Windows.Forms.DialogResult result;
+            try
+            {
+                window = _application?.ActiveWindow;
+                result = window is null
+                    ? dialog.ShowDialog()
+                    : dialog.ShowDialog(new NativeWindowOwner(new IntPtr(window.Hwnd)));
+            }
+            catch (COMException)
+            {
+                result = dialog.ShowDialog();
+            }
+            finally { ReleaseComObject(window); }
+            if (result == System.Windows.Forms.DialogResult.OK) chosen = dialog.Format;
+        }
+        catch (Exception ignored) { IgnoredErrors.Ignore(ignored); }
+        InvalidateEquationNumberFormatControls();
+        if (chosen is not null)
+            _ = SetEquationNumberFormatAsync(EquationNumberFormat.CustomPrefix + chosen);
+    }
+
     public void OnEquationNumberFormatChanged(
         Office.IRibbonControl control,
         bool pressed)
@@ -1407,6 +1462,7 @@ public sealed partial class ThisAddIn : IDTExtensibility2, Office.IRibbonExtensi
             ui.InvalidateControl("VisualTeX.WordVsto.NumberFormatHeading1Dash");
             ui.InvalidateControl("VisualTeX.WordVsto.NumberFormatHeading2Dot");
             ui.InvalidateControl("VisualTeX.WordVsto.NumberFormatHeading2Dash");
+            ui.InvalidateControl("VisualTeX.WordVsto.NumberFormatCustom");
         }
         catch (Exception ignored) { IgnoredErrors.Ignore(ignored); }
     }

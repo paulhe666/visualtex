@@ -510,8 +510,8 @@ fn write_tool_definitions() -> Vec<Value> {
         write_tool("update_equation_numbers", "Update equation numbers (Word)",
             "Renumbers equations and refreshes references.", json!({}), &[], false),
         write_tool("set_equation_number_format", "Set the equation number format (Word)",
-            "Sets how equations are numbered: continuous (1), by chapter (1.1 / 1-1) or by section (1.1.1 / 1.1-1).",
-            json!({ "format_id": { "type": "string", "enum": ["continuous", "heading1-dot", "heading1-dash", "heading2-dot", "heading2-dash"] } }),
+            "Sets how equations are numbered: continuous (1), by chapter (1.1 / 1-1), by section (1.1.1 / 1.1-1), or a custom format for VisualTeX and MathType numbers written as MathType writes it after custom: (#C chapter, #S section, #E equation, each followed by 1, I, i, A or a; any other text is kept, e.g. custom:（#C1-#E1） for full-width brackets). Word equations take the preset of the same chapter/section level.",
+            json!({ "format_id": { "type": "string", "description": "continuous, heading1-dot, heading1-dash, heading2-dot, heading2-dash, or custom:<format>" } }),
             &["format_id"], false),
         write_tool("repair_display_formulas", "Repair display formulas (Word)",
             "Puts back every display formula whose line indents, cleared formatting, a style or exact line spacing \

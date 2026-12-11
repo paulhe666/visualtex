@@ -234,7 +234,7 @@ public sealed partial class ThisAddIn
 
             case "insert_equation_reference":
             {
-                var number = OfficeAutomationText.RequiredString(arguments, "number").Trim().Trim('(', ')', ' ');
+                var number = EquationNumberPattern.WithoutBrackets(OfficeAutomationText.RequiredString(arguments, "number"));
                 var source = OfficeAutomationText.String(arguments, "source");
                 var location = OfficeAutomationText.Element(arguments, "location");
                 await dispatcher.InvokeAsync(() => service.AutomationPlaceInsertion(key, location)).ConfigureAwait(false);
@@ -327,7 +327,7 @@ public sealed partial class ThisAddIn
                 })
                 .ToList();
             TraceReferenceMetrics(metrics, "listed");
-            static string Bare(string? text) => (text ?? string.Empty).Trim().Trim('(', ')', ' ');
+            static string Bare(string? text) => EquationNumberPattern.WithoutBrackets(text);
             var matches = targets.Where(target => Bare(target.NumberText) == number).ToList();
             if (matches.Count != 1)
             {

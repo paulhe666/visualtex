@@ -91,18 +91,24 @@ internal sealed class EquationNumberFormat
     public const string Heading1DashId = "heading1-dash";
     public const string Heading2DotId = "heading2-dot";
     public const string Heading2DashId = "heading2-dash";
+    /// <summary>A custom format's id: this prefix and the format as MathType writes it, e.g. custom:（#C1-#E1）.</summary>
+    public const string CustomPrefix = "custom:";
 
     private EquationNumberFormat(
         string id,
         string displayName,
         int headingLevel,
-        string separator)
+        string separator,
+        string pattern)
     {
         Id = id;
         DisplayName = displayName;
         HeadingLevel = headingLevel;
         Separator = separator;
+        _pattern = pattern;
     }
+
+    private readonly string _pattern;
 
     public string Id { get; }
     public string DisplayName { get; }
@@ -110,14 +116,71 @@ internal sealed class EquationNumberFormat
     public string Separator { get; }
     public bool UsesHeading => HeadingLevel > 0;
 
-    public static EquationNumberFormat Resolve(string? id) => id switch
+    public bool IsCustom => Id.StartsWith(CustomPrefix, StringComparison.Ordinal);
+
+    /// <summary>
+    /// The format as MathType writes it (MTEquationNumber2): what the VisualTeX and MathType numbers show. The five
+    /// presets are MathType formats of their own; at heading level 2 the chapter and section stay joined by '.'.
+    /// Word's own equations take only HeadingLevel and Separator (a custom format: the preset of its level).
+    /// </summary>
+    public EquationNumberPattern Pattern => EquationNumberPattern.Parse(_pattern);
+
+    private static readonly (string Id, string Pattern)[] PresetPatterns =
     {
-        Heading1DotId => new EquationNumberFormat(Heading1DotId, OfficePluginLanguage.Text("按章编号（1.1）", "By chapter (1.1)"), 1, "."),
-        Heading1DashId => new EquationNumberFormat(Heading1DashId, OfficePluginLanguage.Text("按章编号（1-1）", "By chapter (1-1)"), 1, "-"),
-        Heading2DotId => new EquationNumberFormat(Heading2DotId, OfficePluginLanguage.Text("按节编号（1.1.1）", "By section (1.1.1)"), 2, "."),
-        Heading2DashId => new EquationNumberFormat(Heading2DashId, OfficePluginLanguage.Text("按节编号（1.1-1）", "By section (1.1-1)"), 2, "-"),
-        _ => new EquationNumberFormat(ContinuousId, OfficePluginLanguage.Text("全文连续编号（1）", "Continuous (1)"), 0, string.Empty),
+        (ContinuousId, "(#E1)"),
+        (Heading1DotId, "(#C1.#E1)"),
+        (Heading1DashId, "(#C1-#E1)"),
+        (Heading2DotId, "(#C1.#S1.#E1)"),
+        (Heading2DashId, "(#C1.#S1-#E1)"),
     };
+
+    /// <summary>The id of a MathType format: a preset's when it is one, else a custom id; null when it cannot be one.</summary>
+    public static string? IdOfPattern(string? pattern)
+    {
+        if (string.IsNullOrEmpty(pattern)) return null;
+        foreach (var preset in PresetPatterns)
+            if (string.Equals(preset.Pattern, pattern, StringComparison.Ordinal)) return preset.Id;
+        return EquationNumberPattern.Problem(pattern) is null ? CustomPrefix + pattern : null;
+    }
+
+    public static EquationNumberFormat Resolve(string? id)
+    {
+        if (id is not null && id.StartsWith(CustomPrefix, StringComparison.Ordinal))
+        {
+            var text = id.Substring(CustomPrefix.Length);
+            var presetId = IdOfPattern(text);
+            if (presetId is not null && !presetId.StartsWith(CustomPrefix, StringComparison.Ordinal)) return Resolve(presetId);
+            if (presetId is null) return Resolve(ContinuousId);
+            var pattern = EquationNumberPattern.Parse(text);
+            var preview = pattern.Format(1, 1, 1);
+            return new EquationNumberFormat(id, OfficePluginLanguage.Text("自定义（" + preview + "）", "Custom (" + preview + ")"),
+                pattern.HeadingLevel, WordSeparator(pattern), text);
+        }
+        return id switch
+        {
+            Heading1DotId => new EquationNumberFormat(Heading1DotId, OfficePluginLanguage.Text("按章编号（1.1）", "By chapter (1.1)"), 1, ".", "(#C1.#E1)"),
+            Heading1DashId => new EquationNumberFormat(Heading1DashId, OfficePluginLanguage.Text("按章编号（1-1）", "By chapter (1-1)"), 1, "-", "(#C1-#E1)"),
+            Heading2DotId => new EquationNumberFormat(Heading2DotId, OfficePluginLanguage.Text("按节编号（1.1.1）", "By section (1.1.1)"), 2, ".", "(#C1.#S1.#E1)"),
+            Heading2DashId => new EquationNumberFormat(Heading2DashId, OfficePluginLanguage.Text("按节编号（1.1-1）", "By section (1.1-1)"), 2, "-", "(#C1.#S1-#E1)"),
+            _ => new EquationNumberFormat(ContinuousId, OfficePluginLanguage.Text("全文连续编号（1）", "Continuous (1)"), 0, string.Empty, "(#E1)"),
+        };
+    }
+
+    // The separator Word's own equations use under a custom format: a dash when the custom format separates the
+    // equation number with one (- – — －), else a full stop.
+    private static string WordSeparator(EquationNumberPattern pattern)
+    {
+        if (pattern.HeadingLevel == 0) return string.Empty;
+        var segments = pattern.Segments;
+        for (var index = 1; index < segments.Count; index++)
+        {
+            if (segments[index].Part != 'E') continue;
+            var before = segments[index - 1];
+            if (before.IsNumber) return ".";
+            return before.Text.IndexOfAny(new[] { '-', '–', '—', '－' }) >= 0 ? "-" : ".";
+        }
+        return ".";
+    }
 }
 
 internal sealed class ResolvedEquationHeadingScope

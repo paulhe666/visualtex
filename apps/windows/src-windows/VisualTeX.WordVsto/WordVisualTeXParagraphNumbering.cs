@@ -842,12 +842,8 @@ internal static partial class WordVisualTeXParagraphNumbering
                     out placeRef)
                 || placeRef is null)
                 return string.Empty;
-            return ReadVisibleNumberText(
-                    document,
-                    placeRef)
-                .Trim()
-                .Trim('(', ')')
-                .Trim();
+            // the number without its opening and closing text ((1-1) -> 1-1, （1-1） -> 1-1), read from its own code
+            return BareNumber(placeRef, ReadVisibleNumberText(document, placeRef));
         }
         finally
         {
@@ -905,7 +901,7 @@ internal static partial class WordVisualTeXParagraphNumbering
                 document.Range(
                     insertionPosition,
                     insertionPosition);
-            insertion.InsertAfter(")");
+            insertion.InsertAfter(ClosingText(plan));
 
             Release(outerCode);
             outerCode =
@@ -1082,6 +1078,24 @@ internal static partial class WordVisualTeXParagraphNumbering
 
         plan.Segments = BuildSegments(plan);
         return plan;
+    }
+
+    /// <summary>
+    /// A format change of another heading level, written in place (WordNumberFormatInPlace): the paragraph's hidden
+    /// chapter/section state for the target format and the heading number found for it, copied from an earlier
+    /// formula's state of the same kind when there is one, and evaluated later by the change's single field pass.
+    /// </summary>
+    internal static void RewriteHeadingStateInPlace(
+        Document document, Range hostRange, EquationNumberFormat format, string? numberText, BodyFieldCopies copies)
+    {
+        if (!format.UsesHeading)
+        {
+            RemoveHeadingStateFields(document, hostRange);
+            return;
+        }
+        var plan = PrepareNumberPlan(format, numberText);
+        var signature = BodyFieldCopies.FormatSignature(document, hostRange.Start - 1);
+        RebuildHeadingStateFields(document, hostRange, plan, deferEvaluation: true, copies, signature);
     }
 
     private static void RebuildHeadingStateFields(
@@ -1313,59 +1327,62 @@ internal static partial class WordVisualTeXParagraphNumbering
                         ? $"SEQ {SequenceName} \\s {format.HeadingLevel} \\h \\* MERGEFORMAT"
                         : $"SEQ {SequenceName} \\h \\* MERGEFORMAT",
             });
-        result.Add(
-            new NumberSegment
+        // Then the format's literal text and numbers, in its order (the five presets: (, chapter, ., section,
+        // separator, equation; a custom format: as typed, e.g. （#C1-#E1）). The format's closing text (its last
+        // literal, ')' for the presets) is materialized before these reverse-inserted segments.
+        var segments = format.Pattern.Segments;
+        for (var index = 0; index < segments.Count - 1; index++)
+        {
+            var segment = segments[index];
+            if (!segment.IsNumber)
             {
-                IsField = false,
-                Value = "(",
-            });
-
-        if (format.HeadingLevel >= 1)
-        {
-            result.Add(
-                new NumberSegment
-                {
-                    IsField = true,
-                    Value =
-                        $"SEQ {ChapterSequenceName} \\c \\* ARABIC \\* MERGEFORMAT",
-                });
+                result.Add(new NumberSegment { IsField = false, Value = segment.Text });
+                continue;
+            }
+            var name = segment.Part switch { 'C' => ChapterSequenceName, 'S' => SectionSequenceName, _ => SequenceName };
+            var style = segment.Style switch { 'I' => "ROMAN", 'i' => "roman", 'A' => "ALPHABETIC", 'a' => "alphabetic", _ => "ARABIC" };
+            result.Add(new NumberSegment { IsField = true, Value = $"SEQ {name} \\c \\* {style} \\* MERGEFORMAT" });
         }
-        if (format.HeadingLevel >= 2)
-        {
-            result.Add(
-                new NumberSegment
-                {
-                    IsField = false,
-                    Value = ".",
-                });
-            result.Add(
-                new NumberSegment
-                {
-                    IsField = true,
-                    Value =
-                        $"SEQ {SectionSequenceName} \\c \\* ARABIC \\* MERGEFORMAT",
-                });
-        }
-        if (format.UsesHeading)
-        {
-            result.Add(
-                new NumberSegment
-                {
-                    IsField = false,
-                    Value = format.Separator,
-                });
-        }
-
-        result.Add(
-            new NumberSegment
-            {
-                IsField = true,
-                Value =
-                    $"SEQ {SequenceName} \\c \\* ARABIC \\* MERGEFORMAT",
-            });
-
-        // The final ')' is materialized before these reverse-inserted segments.
         return result;
+    }
+
+    // The literal text a VisualTeX number ends with: ')' for the presets.
+    private static string ClosingText(ResolvedNumberPlan plan) => plan.Format.Pattern.Closing;
+
+    // A shown number without the literal text its VisualTeXPlaceRef code holds before its first number field and
+    // after its last ('(' and ')' for the presets, a custom format's brackets otherwise).
+    internal static string BareNumber(Field placeRef, string shown)
+    {
+        Range? code = null;
+        try
+        {
+            code = placeRef.Code;
+            var text = code.Text ?? string.Empty;
+            var literals = new List<string>();
+            var literal = new StringBuilder();
+            for (var index = 0; index < text.Length;)
+            {
+                if (text[index] != '\u0013') { literal.Append(text[index]); index++; continue; }
+                var end = text.IndexOf('\u0015', index + 1);
+                if (end < 0) break;
+                literals.Add(literal.ToString());
+                literal.Clear();
+                index = end + 1;
+            }
+            literals.Add(literal.ToString());
+            // literals[0]: the macro and its switches; [1]: before the first shown number (after the hidden increment)
+            var opening = literals.Count > 2 ? literals[1] : string.Empty;
+            var closing = literals[literals.Count - 1].Trim();
+            var bare = (shown ?? string.Empty).Trim();
+            if (opening.Length > 0 && bare.StartsWith(opening, StringComparison.Ordinal)) bare = bare.Substring(opening.Length);
+            if (closing.Length > 0 && bare.EndsWith(closing, StringComparison.Ordinal)) bare = bare.Substring(0, bare.Length - closing.Length);
+            return bare.Trim();
+        }
+        catch (COMException)
+        {
+            return (shown ?? string.Empty).Trim().Trim('(', ')').Trim();
+        }
+        finally { Release(code); }
     }
 
     // The numbers behind a change (an inserted or removed number) in one Word pass instead of one Field.Update per
