@@ -818,7 +818,8 @@ Public Function VTImageSequenceInstruction( _
     ByVal documentObject As Document, _
     Optional ByVal hiddenIncrement As Boolean = False, _
     Optional ByVal currentValue As Boolean = False, _
-    Optional ByVal restartAtOne As Boolean = False) As String
+    Optional ByVal restartAtOne As Boolean = False, _
+    Optional ByVal numberStyle As String = "") As String
     Dim instruction As String
     instruction = "SEQ " & VT_WORD_IMAGE_SEQUENCE_NAME
     If currentValue Then
@@ -829,7 +830,9 @@ Public Function VTImageSequenceInstruction( _
     If hiddenIncrement Then
         instruction = instruction & " \h"
     Else
-        instruction = instruction & " \* ARABIC"
+        ' The equation number style of a custom format (VTImageEquationNumberStyle).
+        If Len(numberStyle) = 0 Then numberStyle = VTImageEquationNumberStyle(documentObject)
+        instruction = instruction & " \* " & VTNumberStyleSwitchWord(numberStyle)
     End If
     VTImageSequenceInstruction = instruction
 End Function
@@ -852,10 +855,53 @@ Public Function VTImageSequenceField( _
     Next candidate
 End Function
 
+' Where a picture number's hidden increment SEQ field ends, -1 when unknown.
+' Measured on Word for Mac (16.10x): the field has no result separator, its
+' end mark is the character at Code.End (Range.Text gives nothing for it) and
+' Word reports its empty result at Code.End + 1, so Result.End + 1 is one
+' character too far. A field given a separator (WPS does so when its
+' instruction is changed in place) reports its result there too: the
+' character after the instruction is then a field mark as well, unless the
+' number's own field starts there.
+Private Function VTHiddenSequenceFieldEnd( _
+    ByVal hiddenField As Field, ByVal numberField As Field) As Long
+
+    Dim codeEnd As Long
+
+    VTHiddenSequenceFieldEnd = -1
+    If hiddenField Is Nothing Or numberField Is Nothing Then Exit Function
+    codeEnd = hiddenField.Code.End
+    If hiddenField.Result.Start <> codeEnd + 1 Then Exit Function
+    VTHiddenSequenceFieldEnd = codeEnd + 1
+    If codeEnd + 1 < VTEquationFieldStart(numberField) Then
+        If Len(hiddenField.Code.Document.Range(codeEnd + 1, codeEnd + 2).Text) = 0 Then _
+            VTHiddenSequenceFieldEnd = codeEnd + 2
+    End If
+End Function
+
+' The label text around the current-value SEQ field of a VTImageNumberLabel.
+Private Sub VTSplitImageNumberLabel( _
+    ByVal labelText As String, ByRef beforeText As String, ByRef afterText As String)
+
+    Dim slot As Long
+
+    slot = InStr(1, labelText, VTNumberSlot(), vbBinaryCompare)
+    If slot = 0 Then
+        Err.Raise vbObjectError + 7605, "VisualTeX", _
+            "The image Equation number label has no place for its number."
+    End If
+    beforeText = Left$(labelText, slot - 1)
+    afterText = Mid$(labelText, slot + 1)
+End Sub
+
+' True when the picture's number is exactly the one VTCreateCanonicalImagePlaceRef
+' writes for labelText: the hidden increment (with or without \r 1), the text
+' before the number, the current value in the document's number style, the
+' text after it.
 Private Function VTImagePlaceRefIsCanonical( _
     ByVal placeRef As Field, _
     ByVal expectedRestartAtOne As Boolean, _
-    ByVal expectedPrefixText As String) As Boolean
+    ByVal labelText As String) As Boolean
     Dim candidate As Field
     Dim codeText As String
     Dim sequenceCount As Long
@@ -863,9 +909,15 @@ Private Function VTImagePlaceRefIsCanonical( _
     Dim currentCount As Long
     Dim prefixRange As Range
     Dim numberField As Field
+    Dim hiddenField As Field
+    Dim documentObject As Document
+    Dim beforeText As String
+    Dim afterText As String
     If Not VTIsImagePlaceRef(placeRef) Then Exit Function
+    VTSplitImageNumberLabel labelText, beforeText, afterText
     codeText = placeRef.Code.Text
-    If Len(codeText) = 0 Or Right$(codeText, 1) <> ")" Then Exit Function
+    If Len(codeText) < Len(afterText) Or _
+       Right$(codeText, Len(afterText)) <> afterText Then Exit Function
     For Each candidate In placeRef.Code.Fields
         If candidate.Type = wdFieldSequence Then
             If StrComp(VTSequenceIdentifierFromFieldCode(candidate.Code.Text), _
@@ -873,6 +925,7 @@ Private Function VTImagePlaceRefIsCanonical( _
             sequenceCount = sequenceCount + 1
             If VTEquationSequenceFieldHasSwitch(candidate, "h") Then
                 hiddenCount = hiddenCount + 1
+                Set hiddenField = candidate
                 If Not VTEquationSequenceFieldIsCompatible( _
                    candidate, VT_WORD_IMAGE_SEQUENCE_NAME, True, False, _
                    expectedRestartAtOne) Then Exit Function
@@ -890,22 +943,41 @@ Private Function VTImagePlaceRefIsCanonical( _
         End If
     Next candidate
     If sequenceCount <> 2 Or hiddenCount <> 1 Or currentCount <> 1 Then Exit Function
-    Set prefixRange = VTImageNumberPrefixRange(placeRef, numberField)
-    If prefixRange Is Nothing Then Exit Function
-    prefixRange.TextRetrievalMode.IncludeFieldCodes = False
-    If StrComp(prefixRange.Text, expectedPrefixText, _
-       vbBinaryCompare) <> 0 Then Exit Function
+    Set documentObject = placeRef.Code.Document
+    If StrComp(VTSequenceInstructionStyle(numberField.Code.Text), _
+       VTImageEquationNumberStyle(documentObject), vbBinaryCompare) <> 0 Then Exit Function
+    ' Read character ranges directly: Range.Find is view-sensitive inside a
+    ' MACROBUTTON code range on Word for Mac (VTImageNumberPrefixRange). The
+    ' text is measured from the number field and the end of the instruction:
+    ' Word reports the hidden increment's (empty) result past its end mark.
+    If VTEquationFieldStart(hiddenField) >= _
+       VTEquationFieldStart(numberField) - Len(beforeText) Then Exit Function
+    If VTHiddenSequenceFieldEnd(hiddenField, numberField) >= 0 And _
+       VTHiddenSequenceFieldEnd(hiddenField, numberField) <> _
+       VTEquationFieldStart(numberField) - Len(beforeText) Then Exit Function
+    Set prefixRange = documentObject.Range( _
+        VTEquationFieldStart(numberField) - Len(beforeText), VTEquationFieldStart(numberField))
+    If StrComp(prefixRange.Text, beforeText, vbBinaryCompare) <> 0 Then Exit Function
+    If placeRef.Code.End - Len(afterText) < numberField.Result.End Then Exit Function
+    If StrComp(documentObject.Range(placeRef.Code.End - Len(afterText), _
+       placeRef.Code.End).Text, afterText, vbBinaryCompare) <> 0 Then Exit Function
     ' Update Numbers and format changes rewrite a number whose separator Word
     ' draws in the East Asian font (written before VTUnbiasNumberSeparators).
     If VTNumberSeparatorIsBiased(prefixRange) Then Exit Function
     VTImagePlaceRefIsCanonical = True
 End Function
 
+' A picture's number in its paragraph, labelText from VTImageNumberLabel:
+' MACROBUTTON VisualTeXPlaceRef with the hidden increment SEQ (\r 1 when it
+' starts its chapter), the text before the number, the current-value SEQ in
+' the document's number style (or numberStyle: a number prepared in a hidden
+' document for this one) and the text after it.
 Public Function VTCreateCanonicalImagePlaceRef( _
     ByVal documentObject As Document, _
     ByVal insertionPosition As Long, _
     ByVal restartAtOne As Boolean, _
-    ByVal prefixText As String) As Field
+    ByVal labelText As String, _
+    Optional ByVal numberStyle As String = "") As Field
     Dim insertion As Range
     Dim codeRange As Range
     Dim placeRef As Field
@@ -913,7 +985,14 @@ Public Function VTCreateCanonicalImagePlaceRef( _
     Dim increment As Field
     Dim nativeCodeText As String
     Dim completedCodeText As String
+    Dim beforeText As String
+    Dim afterText As String
 
+    VTSplitImageNumberLabel labelText, beforeText, afterText
+    If Len(afterText) = 0 Then
+        Err.Raise vbObjectError + 7605, "VisualTeX", _
+            "An image Equation number must end with text."
+    End If
     Set insertion = documentObject.Range(insertionPosition, insertionPosition)
     Set placeRef = documentObject.Fields.Add( _
         Range:=insertion, Type:=wdFieldMacroButton, _
@@ -921,10 +1000,11 @@ Public Function VTCreateCanonicalImagePlaceRef( _
     placeRef.ShowCodes = True
 
     ' Word creates the required separator after the MACROBUTTON instruction.
-    ' Make the real terminal punctuation the first label character inserted at
-    ' Code.End, then build every preceding segment in reverse at that fixed
-    ' interior position. The native separator remains before the label and the
-    ' completed field therefore ends at ')' with no synthetic trailing space.
+    ' Make the real terminal text the first label text inserted at Code.End,
+    ' then build every preceding segment in reverse at that fixed interior
+    ' position. The native separator remains before the label and the
+    ' completed field therefore ends at the closing text with no synthetic
+    ' trailing space.
     Set codeRange = placeRef.Code.Duplicate
     nativeCodeText = codeRange.Text
     If Len(nativeCodeText) = 0 Or _
@@ -935,26 +1015,26 @@ Public Function VTCreateCanonicalImagePlaceRef( _
     End If
     insertionPosition = codeRange.End
     Set insertion = documentObject.Range(insertionPosition, insertionPosition)
-    insertion.InsertAfter ")"
+    insertion.InsertAfter afterText
+    VTUnbiasNumberSeparators documentObject, _
+        insertionPosition, insertionPosition + Len(afterText)
 
     Set codeRange = placeRef.Code.Duplicate
     If insertionPosition <= codeRange.Start Or _
        insertionPosition >= codeRange.End Then
         Err.Raise vbObjectError + 7605, "VisualTeX", _
-            "Word did not retain the image-number closing parenthesis inside MACROBUTTON."
+            "Word did not retain the image-number closing text inside MACROBUTTON."
     End If
 
     Set insertion = documentObject.Range(insertionPosition, insertionPosition)
     Set numberField = VTInsertFieldBefore(insertion, _
-        VTImageSequenceInstruction(documentObject, False, True, False))
-    If Len(prefixText) > 0 Then
+        VTImageSequenceInstruction(documentObject, False, True, False, numberStyle))
+    If Len(beforeText) > 0 Then
         Set insertion = documentObject.Range(insertionPosition, insertionPosition)
-        insertion.Text = prefixText
+        insertion.Text = beforeText
         VTUnbiasNumberSeparators documentObject, _
-            insertionPosition, insertionPosition + Len(prefixText)
+            insertionPosition, insertionPosition + Len(beforeText)
     End If
-    Set insertion = documentObject.Range(insertionPosition, insertionPosition)
-    insertion.Text = "("
     Set insertion = documentObject.Range(insertionPosition, insertionPosition)
     Set increment = VTInsertFieldBefore(insertion, _
         VTImageSequenceInstruction(documentObject, True, False, restartAtOne))
@@ -964,7 +1044,8 @@ Public Function VTCreateCanonicalImagePlaceRef( _
     numberField.ShowCodes = False
     On Error GoTo 0
     completedCodeText = placeRef.Code.Text
-    If Len(completedCodeText) = 0 Or Right$(completedCodeText, 1) <> ")" Then
+    If Len(completedCodeText) < Len(afterText) Or _
+       Right$(completedCodeText, Len(afterText)) <> afterText Then
         Err.Raise vbObjectError + 7605, "VisualTeX", _
             "Word left trailing whitespace after the image Equation number."
     End If
@@ -1025,17 +1106,68 @@ Public Function VTTryImageNumberPrefixText( _
     VTTryImageNumberPrefixText = True
 End Function
 
+' The bare number of a picture's number: between the document's opening and
+' closing text (VTImageNumberBrackets; "(" and ")" for a preset), "2.1-3" in
+' "(2.1-3)", "2-3" in a custom format's "(2-3)" in full-width brackets: from
+' after the last opening text before the current-value SEQ field to the
+' closing text that ends the instruction. A number written in another form:
+' from after its last "(" to its SEQ field's end.
 Public Function VTCurrentImageNumberRange(ByVal placeRef As Field) As Range
     Dim codeRange As Range
     Dim prefixRange As Range
     Dim numberField As Field
+    Dim documentObject As Document
+    Dim opening As String
+    Dim closing As String
+    Dim bareStart As Long
+    Dim bareEnd As Long
+    Dim position As Long
+    Dim labelStart As Long
     If Not VTIsImagePlaceRef(placeRef) Then Exit Function
     Set numberField = VTImageSequenceField(placeRef, False)
     If numberField Is Nothing Then Exit Function
-    Set prefixRange = VTImageNumberPrefixRange(placeRef, numberField)
-    If prefixRange Is Nothing Then Exit Function
+    Set documentObject = placeRef.Code.Document
+    VTImageNumberBrackets documentObject, opening, closing
+    labelStart = VTHiddenSequenceFieldEnd(VTImageSequenceField(placeRef, True), numberField)
+    If Len(closing) > 0 And _
+       placeRef.Code.End - Len(closing) >= numberField.Result.End Then
+        If StrComp(documentObject.Range(placeRef.Code.End - Len(closing), _
+           placeRef.Code.End).Text, closing, vbBinaryCompare) = 0 Then
+            If labelStart >= 0 And labelStart <= VTEquationFieldStart(numberField) Then
+                ' The label starts right after the hidden increment.
+                If StrComp(documentObject.Range(labelStart, labelStart + Len(opening)).Text, _
+                   opening, vbBinaryCompare) = 0 Then
+                    bareStart = labelStart + Len(opening)
+                    bareEnd = placeRef.Code.End - Len(closing)
+                End If
+            ElseIf Len(opening) > 0 Then
+                For position = VTEquationFieldStart(numberField) - Len(opening) To _
+                    placeRef.Code.Start Step -1
+                    If StrComp(documentObject.Range(position, position + Len(opening)).Text, _
+                       opening, vbBinaryCompare) = 0 Then
+                        bareStart = position + Len(opening)
+                        bareEnd = placeRef.Code.End - Len(closing)
+                        Exit For
+                    End If
+                Next position
+            End If
+        End If
+    End If
+    If bareEnd = 0 Then
+        Set prefixRange = VTImageNumberPrefixRange(placeRef, numberField)
+        If Not prefixRange Is Nothing Then
+            bareStart = prefixRange.Start
+            bareEnd = numberField.Result.End
+        ElseIf labelStart >= 0 And labelStart <= VTEquationFieldStart(numberField) Then
+            ' Written in a format the document no longer names: the whole label.
+            bareStart = labelStart
+            bareEnd = placeRef.Code.End
+        Else
+            Exit Function
+        End If
+    End If
     Set codeRange = placeRef.Code.Duplicate
-    codeRange.SetRange Start:=prefixRange.Start, End:=numberField.Result.End
+    codeRange.SetRange Start:=bareStart, End:=bareEnd
     codeRange.TextRetrievalMode.IncludeFieldCodes = False
     Set VTCurrentImageNumberRange = codeRange
 End Function
@@ -1188,8 +1320,6 @@ Public Function VTWriteSingleParagraphImageNumber( _
             headingPrefix = VTEquationHeadingPrefix( _
                 formulaShape.Range, VTEquationNumberingMode(doc))
         End If
-        prefixText = headingPrefix & _
-            VTEquationNumberingDisplaySeparator(doc)
         If restartResolved Then
             restartAtOne = restartAtOneOverride
         Else
@@ -1197,6 +1327,8 @@ Public Function VTWriteSingleParagraphImageNumber( _
                 formulaShape.Range, True)
         End If
     End If
+    ' The whole visible number, its SEQ field's place marked (VTImageNumberLabel).
+    prefixText = VTImageNumberLabel(doc, headingPrefix)
     Set paragraphRange = formulaShape.Range.Paragraphs(1).Range.Duplicate
     If VTRangeIsWithinTable(paragraphRange) Then
         Err.Raise vbObjectError + 7605, "VisualTeX", _
@@ -1287,6 +1419,7 @@ Public Function VTWriteSingleParagraphImageNumber( _
         End If
         suffix.Text = vbTab
         Set insertion = doc.Range(suffix.End, suffix.End)
+        VTRecordCustomNumbering doc
         If placeRefTemplate Is Nothing Then
             Set placeRef = VTCreateCanonicalImagePlaceRef( _
                 doc, insertion.Start, restartAtOne, prefixText)

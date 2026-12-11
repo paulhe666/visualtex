@@ -1076,6 +1076,10 @@ Public Sub VTWordRibbonNumberingFormatSectionDash(ByVal control As IRibbonContro
     VTApplyEquationNumberingFormatPreset 4
 End Sub
 
+Public Sub VTWordRibbonNumberingFormatCustom(ByVal control As IRibbonControl)
+    VTPromptCustomEquationNumberingFormat
+End Sub
+
 Public Sub VTWordRibbonOpen(ByVal control As IRibbonControl)
     VisualTeX_OpenApplication
 End Sub
@@ -1151,8 +1155,8 @@ Public Sub VTWordRibbonCrossReferenceMenuContent( _
     ' Both kinds in one pass over the document's equations and fields.
     VTCollectNumberTargets ActiveDocument, nativeTargets, imageTargets
     VTWordPerformanceMark "xref-targets-collected"
-    nativeItems = VTNumberTargetItems(nativeTargets)
-    imageItems = VTNumberTargetItems(imageTargets)
+    nativeItems = VTNumberTargetItems(nativeTargets, VT_WORD_REFERENCE_KIND_NATIVE)
+    imageItems = VTNumberTargetItems(imageTargets, VT_WORD_REFERENCE_KIND_IMAGE)
     VTWordPerformanceMark "xref-items"
     hasNativeItems = IsArray(nativeItems)
     hasImageItems = IsArray(imageItems)

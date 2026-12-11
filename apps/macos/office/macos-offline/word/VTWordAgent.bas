@@ -754,18 +754,34 @@ End Function
 
 Public Function VTAgentSetNumberFormat() As String
     Dim preset As Integer
+    Dim formatId As String
+    Dim pattern As String
 
-    Select Case VTAgentString("format_id")
+    formatId = VTAgentString("format_id")
+    preset = -1
+    Select Case formatId
         Case "continuous": preset = 0
         Case "heading1-dot": preset = 1
         Case "heading1-dash": preset = 2
         Case "heading2-dot": preset = 3
         Case "heading2-dash": preset = 4
         Case Else
-            Err.Raise vbObjectError + 7911, "VisualTeX", "invalid_arguments|Unknown format_id " & VTAgentString("format_id") & "."
+            ' custom:<format as MathType writes it>, e.g. custom:(#C1-#E1)
+            If Left$(formatId, 7) <> "custom:" Then
+                Err.Raise vbObjectError + 7911, "VisualTeX", "invalid_arguments|Unknown format_id " & formatId & "."
+            End If
+            pattern = Mid$(formatId, 8)
+            If Len(VTNumberPatternProblem(pattern)) > 0 Then
+                Err.Raise vbObjectError + 7911, "VisualTeX", "invalid_arguments|" & VTNumberPatternProblem(pattern)
+            End If
+            preset = VTNumberPatternPresetIndex(pattern)
     End Select
     Call VTAgentWritableDocument
-    VTApplyEquationNumberingFormatPreset preset
+    If preset >= 0 Then
+        VTApplyEquationNumberingFormatPreset preset
+    Else
+        VTApplyEquationNumberingFormatPattern pattern
+    End If
     VTAgentSetNumberFormat = VTAgentDone("")
 End Function
 
@@ -795,9 +811,14 @@ Public Function VTAgentInsertReference() As String
     Dim targets(1 To 2) As Collection
     Dim matchKindIndex As Long
     Dim itemText As String
+    Dim itemLabel As String
+    Dim matchLabel As String
+    Dim opening As String
+    Dim closing As String
 
     VTWordPerformanceStartLocal "xref-agent"
-    wanted = "(" & Trim$(Replace$(Replace$(VTAgentString("number"), "(", ""), ")", "")) & ")"
+    ' The number without its brackets, of any kind ("(2-1)", a custom format's full-width ones).
+    wanted = VTComparableEquationNumberText(VTWithoutNumberBrackets(VTAgentString("number")))
     source = VTAgentString("source")
     Set documentObject = VTAgentWritableDocument()
     VTAgentPlaceInsertion documentObject
@@ -813,11 +834,14 @@ Public Function VTAgentInsertReference() As String
     VTCollectNumberTargets documentObject, targets(1), targets(2)
     For kindIndex = 1 To 2
         For itemIndex = 1 To targets(kindIndex).Count
-            itemText = "(" & Trim$(targets(kindIndex)(itemIndex).Text) & ")"
+            itemText = VTComparableEquationNumberText(VTWithoutNumberBrackets(targets(kindIndex)(itemIndex).Text))
+            VTNumberTargetBrackets targets(kindIndex)(itemIndex), kinds(kindIndex), opening, closing
+            itemLabel = opening & Trim$(targets(kindIndex)(itemIndex).Text) & closing
             If Len(available) > 0 Then available = available & ", "
-            available = available & itemText & " " & sources(kindIndex)
+            available = available & itemLabel & " " & sources(kindIndex)
             If itemText = wanted And (Len(source) = 0 Or source = sources(kindIndex)) Then
                 matches = matches + 1
+                matchLabel = itemLabel
                 matchKind = kinds(kindIndex)
                 matchKindIndex = kindIndex
                 matchIndex = itemIndex
@@ -826,10 +850,10 @@ Public Function VTAgentInsertReference() As String
     Next kindIndex
     If matches = 0 Then
         If Len(available) = 0 Then available = "none"
-        Err.Raise vbObjectError + 7915, "VisualTeX", "formula_not_found|No numbered equation " & wanted & _
+        Err.Raise vbObjectError + 7915, "VisualTeX", "formula_not_found|No numbered equation " & VTAgentString("number") & _
             " in this document. Numbered equations: " & available & "."
     ElseIf matches > 1 Then
-        Err.Raise vbObjectError + 7915, "VisualTeX", "invalid_arguments|Several numbered equations are " & wanted & _
+        Err.Raise vbObjectError + 7915, "VisualTeX", "invalid_arguments|Several numbered equations are " & VTAgentString("number") & _
             "; give source to choose one. Numbered equations: " & available & "."
     End If
     VTWordPerformanceMark "xref-agent-matched"
@@ -839,7 +863,29 @@ Public Function VTAgentInsertReference() As String
     insertedRange.Select
     VTWordPerformanceMark "xref-agent-inserted"
     VTWordPerformanceFlush VTNewUuidV4(), 0, "", "/word-vba-xref-performance.txt"
-    VTAgentInsertReference = VTAgentDone("Inserted a reference to equation " & wanted & ".")
+    VTAgentInsertReference = VTAgentDone("Inserted a reference to equation " & matchLabel & ".")
+End Function
+
+' A number given by name without its brackets, of any kind (Windows EquationNumberPattern.WithoutBrackets).
+Private Function VTWithoutNumberBrackets(ByVal text As String) As String
+    Dim brackets As String
+
+    ' ()[]{}<> and the full-width and CJK brackets U+FF08 U+FF09 U+3010 U+3011 U+3014 U+3015 U+FF3B U+FF3D
+    ' U+FF5B U+FF5D U+3008 U+3009 U+300A U+300B U+300C U+300D U+300E U+300F.
+    brackets = "()[]{}<>" & ChrW(&HFF08&) & ChrW(&HFF09&) & ChrW(&H3010&) & ChrW(&H3011&) & _
+        ChrW(&H3014&) & ChrW(&H3015&) & ChrW(&HFF3B&) & ChrW(&HFF3D&) & ChrW(&HFF5B&) & ChrW(&HFF5D&) & _
+        ChrW(&H3008&) & ChrW(&H3009&) & ChrW(&H300A&) & ChrW(&H300B&) & ChrW(&H300C&) & ChrW(&H300D&) & _
+        ChrW(&H300E&) & ChrW(&H300F&)
+    text = VTV2TrimSpaces(text)
+    Do While Len(text) > 0
+        If InStr(1, brackets, Left$(text, 1), vbBinaryCompare) = 0 Then Exit Do
+        text = Mid$(text, 2)
+    Loop
+    Do While Len(text) > 0
+        If InStr(1, brackets, Right$(text, 1), vbBinaryCompare) = 0 Then Exit Do
+        text = Left$(text, Len(text) - 1)
+    Loop
+    VTWithoutNumberBrackets = VTV2TrimSpaces(text)
 End Function
 
 ' Redraw, restore and conversion of many formulas: the Ribbon's commands, which open VisualTeX's progress

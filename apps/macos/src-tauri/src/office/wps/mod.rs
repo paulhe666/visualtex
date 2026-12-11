@@ -4,6 +4,7 @@
 //! and document state.
 
 pub(crate) mod bridge;
+pub(crate) mod number_pattern;
 pub(crate) mod numbering;
 pub mod installer;
 #[cfg(target_os = "macos")]

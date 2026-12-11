@@ -278,6 +278,44 @@ Public Function VTCaptureBodyEquationReferenceBindings( _
     Set VTCaptureBodyEquationReferenceBindings = bindings
 End Function
 
+"' A body reference's field with the brackets written around it: the brackets
+' of the document's custom format (VTImageNumberBrackets), or ( and ).
+Private Sub VTReferenceBracketSpan( _
+    ByVal documentObject As Document, _
+    ByRef fieldStart As Long, _
+    ByRef fieldEnd As Long)
+
+    Dim opening As String
+    Dim closing As String
+    Dim pass As Long
+
+    VTImageNumberBrackets documentObject, opening, closing
+    For pass = 1 To 2
+        If pass = 2 Then
+            opening = "("
+            closing = ")"
+        End If
+        If Len(opening) > 0 And fieldStart >= Len(opening) Then
+            If documentObject.Range(Start:=fieldStart - Len(opening), _
+               End:=fieldStart).Text = opening Then
+                fieldStart = fieldStart - Len(opening)
+                Exit For
+            End If
+        End If
+    Next pass
+    VTImageNumberBrackets documentObject, opening, closing
+    For pass = 1 To 2
+        If pass = 2 Then closing = ")"
+        If Len(closing) > 0 And fieldEnd + Len(closing) <= documentObject.Content.End - 1 Then
+            If documentObject.Range(Start:=fieldEnd, _
+               End:=fieldEnd + Len(closing)).Text = closing Then
+                fieldEnd = fieldEnd + Len(closing)
+                Exit For
+            End If
+        End If
+    Next pass
+End Sub
+
 Private Sub VTReplaceBodyReferenceTargetWithDeletedMarker( _
     ByVal documentObject As Document, _
     ByVal targetBookmarkName As String)
@@ -294,18 +332,7 @@ Private Sub VTReplaceBodyReferenceTargetWithDeletedMarker( _
         If VTIsBodyReferenceField(candidateField, targetBookmarkName) Then
             fieldStart = VTEquationFieldStart(candidateField)
             fieldEnd = VTEquationFieldEnd(candidateField)
-            If fieldStart > 0 Then
-                If documentObject.Range( _
-                   Start:=fieldStart - 1, End:=fieldStart).Text = "(" Then
-                    fieldStart = fieldStart - 1
-                End If
-            End If
-            If fieldEnd < documentObject.Content.End - 1 Then
-                If documentObject.Range( _
-                   Start:=fieldEnd, End:=fieldEnd + 1).Text = ")" Then
-                    fieldEnd = fieldEnd + 1
-                End If
-            End If
+            VTReferenceBracketSpan documentObject, fieldStart, fieldEnd
             Set replacementRange = documentObject.Range( _
                 Start:=fieldStart, End:=fieldEnd)
             replacementRange.Text = "(deleted equation)"
@@ -330,8 +357,10 @@ Private Sub VTRepairBodyReferenceFieldsForTarget( _
     Dim visibleRange As Range
     Dim fieldStart As Long
     Dim fieldEnd As Long
-    Dim hasOpenParenthesis As Boolean
-    Dim hasCloseParenthesis As Boolean
+    Dim spanStart As Long
+    Dim spanEnd As Long
+    Dim openingLength As Long
+    Dim closingLength As Long
     Dim fieldIndex As Long
 
     If documentObject Is Nothing Or Len(targetBookmarkName) = 0 Or _
@@ -344,16 +373,11 @@ Private Sub VTRepairBodyReferenceFieldsForTarget( _
             On Error GoTo 0
             fieldStart = VTEquationFieldStart(candidateField)
             fieldEnd = VTEquationFieldEnd(candidateField)
-            hasOpenParenthesis = False
-            hasCloseParenthesis = False
-            If fieldStart > 0 Then
-                hasOpenParenthesis = (documentObject.Range( _
-                    Start:=fieldStart - 1, End:=fieldStart).Text = "(")
-            End If
-            If fieldEnd < documentObject.Content.End - 1 Then
-                hasCloseParenthesis = (documentObject.Range( _
-                    Start:=fieldEnd, End:=fieldEnd + 1).Text = ")")
-            End If
+            spanStart = fieldStart
+            spanEnd = fieldEnd
+            VTReferenceBracketSpan documentObject, spanStart, spanEnd
+            openingLength = fieldStart - spanStart
+            closingLength = spanEnd - fieldEnd
             If Trim$(candidateField.Result.Text) <> expectedNumber Then
                 Set fieldRange = documentObject.Range( _
                     Start:=fieldStart, End:=fieldEnd)
@@ -370,9 +394,8 @@ Private Sub VTRepairBodyReferenceFieldsForTarget( _
                 Set repairedField = candidateField
             End If
             Set visibleRange = documentObject.Range( _
-                Start:=IIf(hasOpenParenthesis, fieldStart - 1, fieldStart), _
-                End:=VTEquationFieldEnd(repairedField) + _
-                    IIf(hasCloseParenthesis, 1, 0))
+                Start:=fieldStart - openingLength, _
+                End:=VTEquationFieldEnd(repairedField) + closingLength)
             VTFormatBodyEquationReference _
                 documentObject, repairedField, visibleRange
             If Trim$(repairedField.Result.Text) <> expectedNumber Then
@@ -461,18 +484,7 @@ Public Sub VTReplaceDeletedEquationBodyReferences( _
         If VTIsBodyReferenceField(candidateField, , sequenceBookmarkName) Then
             fieldStart = VTEquationFieldStart(candidateField)
             fieldEnd = VTEquationFieldEnd(candidateField)
-            If fieldStart > 0 Then
-                If documentObject.Range( _
-                   Start:=fieldStart - 1, End:=fieldStart).Text = "(" Then
-                    fieldStart = fieldStart - 1
-                End If
-            End If
-            If fieldEnd < documentObject.Content.End - 1 Then
-                If documentObject.Range( _
-                   Start:=fieldEnd, End:=fieldEnd + 1).Text = ")" Then
-                    fieldEnd = fieldEnd + 1
-                End If
-            End If
+            VTReferenceBracketSpan documentObject, fieldStart, fieldEnd
             Set replacementRange = documentObject.Range( _
                 Start:=fieldStart, End:=fieldEnd)
             replacementRange.Text = "(deleted equation)"
@@ -508,21 +520,58 @@ Public Function VTEquationNumberCrossReferenceItems( _
     ByVal documentObject As Document, _
     Optional ByVal referenceKind As String = "") As Variant
     VTEquationNumberCrossReferenceItems = VTNumberTargetItems( _
-        VTCurrentNumberTargets(documentObject, referenceKind))
+        VTCurrentNumberTargets(documentObject, referenceKind), referenceKind)
 End Function
 
-' The labels of a list of numbers ("(3)"), or Empty for none.
-Public Function VTNumberTargetItems(ByVal targets As Collection) As Variant
+' The labels of a list of numbers ("(3)", a picture's number in the brackets
+' of a custom format), or Empty for none.
+Public Function VTNumberTargetItems( _
+    ByVal targets As Collection, _
+    Optional ByVal referenceKind As String = "") As Variant
     Dim index As Long
     Dim items() As String
+    Dim opening As String
+    Dim closing As String
     If targets Is Nothing Then Exit Function
     If targets.Count = 0 Then Exit Function
     ReDim items(1 To targets.Count)
     For index = 1 To targets.Count
-        items(index) = "(" & Trim$(targets(index).Text) & ")"
+        VTNumberTargetBrackets targets(index), referenceKind, opening, closing
+        items(index) = opening & Trim$(targets(index).Text) & closing
     Next index
     VTNumberTargetItems = items
 End Function
+
+' The text around a reference to a number: the brackets of the document's
+' custom format for a picture's number (VTImageNumberBrackets), else ( ).
+' referenceKind "" tells the kind from the number's place.
+Public Sub VTNumberTargetBrackets( _
+    ByVal source As Range, _
+    ByVal referenceKind As String, _
+    ByRef opening As String, _
+    ByRef closing As String)
+
+    Dim candidate As Field
+
+    opening = "("
+    closing = ")"
+    If source Is Nothing Then Exit Sub
+    referenceKind = LCase$(Trim$(referenceKind))
+    If referenceKind = VT_WORD_REFERENCE_KIND_NATIVE Then Exit Sub
+    If referenceKind <> VT_WORD_REFERENCE_KIND_IMAGE Then
+        For Each candidate In source.Paragraphs(1).Range.Fields
+            If VTIsImagePlaceRef(candidate) Then
+                If VTEquationFieldStart(candidate) <= source.Start And _
+                   VTEquationFieldEnd(candidate) >= source.End Then
+                    referenceKind = VT_WORD_REFERENCE_KIND_IMAGE
+                    Exit For
+                End If
+            End If
+        Next candidate
+        If referenceKind <> VT_WORD_REFERENCE_KIND_IMAGE Then Exit Sub
+    End If
+    VTImageNumberBrackets source.Document, opening, closing
+End Sub
 
 Public Function VTResolveEquationReferenceInsertionRange( _
     ByVal requestedRange As Range) As Range
@@ -596,6 +645,8 @@ Public Function VTInsertEquationNumberReferenceAtRange( _
     Dim reference As Field
     Dim bookmarkName As String
     Dim start As Long
+    Dim opening As String
+    Dim closing As String
     If targetRange Is Nothing Then Err.Raise vbObjectError + 7547
     Set doc = targetRange.Document
     If knownTargets Is Nothing Then
@@ -607,21 +658,22 @@ Public Function VTInsertEquationNumberReferenceAtRange( _
     VTWordPerformanceNote "xref-targets", CStr(targets.Count)
     If itemIndex < 1 Or itemIndex > targets.Count Then Err.Raise vbObjectError + 7547, , "Number target index=" & CStr(itemIndex) & "; count=" & CStr(targets.Count)
     Set source = targets(itemIndex)
+    VTNumberTargetBrackets source, referenceKind, opening, closing
     bookmarkName = "_Ref" & Replace$(VTNewUuidV4(), "-", "")
     doc.Bookmarks.Add Name:=bookmarkName, Range:=source
     VTWordPerformanceMark "xref-bookmark-added"
     Set insertion = VTResolveEquationReferenceInsertionRange(targetRange)
     VTWordPerformanceMark "xref-range-resolved"
     start = insertion.Start
-    insertion.Text = "()"
-    Set insertion = doc.Range(start + 1, start + 1)
+    insertion.Text = opening & closing
+    Set insertion = doc.Range(start + Len(opening), start + Len(opening))
     VTWordPerformanceMark "xref-text-inserted"
     Set reference = doc.Fields.Add(Range:=insertion, Type:=wdFieldRef, _
         Text:=bookmarkName & " \h", PreserveFormatting:=False)
     VTWordPerformanceMark "xref-field-added"
     reference.Update
     VTWordPerformanceMark "xref-field-updated"
-    Set insertion = doc.Range(start, VTEquationFieldEnd(reference) + 1)
+    Set insertion = doc.Range(start, VTEquationFieldEnd(reference) + Len(closing))
     VTFormatBodyEquationReference doc, reference, insertion
     VTWordPerformanceMark "xref-formatted"
     Set VTInsertEquationNumberReferenceAtRange = insertion

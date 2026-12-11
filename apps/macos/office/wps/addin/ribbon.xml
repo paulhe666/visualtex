@@ -42,6 +42,7 @@
                 <button id="vtxNumberingChapterDash" label="按章编号 (2-1)" onAction="OnVisualTeXAction" />
                 <button id="vtxNumberingSectionDot" label="按节编号 (2.3.1)" onAction="OnVisualTeXAction" />
                 <button id="vtxNumberingSectionDash" label="按节编号 (2.3-1)" onAction="OnVisualTeXAction" />
+                <button id="vtxNumberingCustom" label="自定义…" onAction="OnVisualTeXAction" />
               </menu>
               <dynamicMenu id="vtxCrossReference" label="插入公式引用" screentip="插入公式引用" supertip="列出当前文档中带编号的公式；点击一个，在光标处插入随编号自动更新的引用。" imageMso="CrossReference" getContent="OnVisualTeXMenuContent" invalidateContentOnDrop="true" />
             </box>

@@ -515,10 +515,22 @@ Public Function VTWordConvertNativeBookmarkToImageFast( _
         VTRestoreImageNumberBookmarks candidate, numberBookmarks
         Set visibleNumberField = VTImageSequenceField( _
             VTImagePlaceRef(candidate.Range), False)
-        If visibleNumberField Is Nothing Or _
-           VTComparableEquationNumberText( _
-               VTCurrentImageNumberRange( _
-                   VTImagePlaceRef(candidate.Range)).Text) <> _
+        If visibleNumberField Is Nothing Then
+            Err.Raise vbObjectError + 7422, "VisualTeX", _
+                "The converted image did not preserve its Equation ordinal."
+        End If
+        ' A custom format writes the picture's number in its own form (the
+        ' equation's number keeps the preset of its level): compare ordinals.
+        If Len(VTEquationNumberingPattern(targetDocument)) > 0 Then
+            If StrComp(Trim$(visibleNumberField.Result.Text), VTFormatPatternNumber( _
+               VTLastIntegerInText(preservedNumberText), _
+               VTImageEquationNumberStyle(targetDocument)), vbBinaryCompare) <> 0 Then
+                Err.Raise vbObjectError + 7422, "VisualTeX", _
+                    "The converted image did not preserve its Equation ordinal."
+            End If
+        ElseIf VTComparableEquationNumberText( _
+           VTCurrentImageNumberRange( _
+               VTImagePlaceRef(candidate.Range)).Text) <> _
            VTComparableEquationNumberText(preservedNumberText) Then
             Err.Raise vbObjectError + 7422, "VisualTeX", _
                 "The converted image did not preserve its Equation ordinal."

@@ -466,7 +466,10 @@
     writeVariables(doc, payload.variables);
     deleteBookmark(doc, payload.ownerBookmark);
     doc.Bookmarks.Add(payload.ownerBookmark, shape.Range);
-    if (numbering) shape = writeImageNumber(doc, payload, numbering);
+    if (numbering) {
+      shape = writeImageNumber(doc, payload, numbering);
+      recordCustomNumbering(doc, numbering);
+    }
     return shape.Range;
   }
 
@@ -877,8 +880,81 @@
       equations: equationFacts(doc),
       images: imageFacts(doc),
       modeVariable: chosen ? chosen.mode : variableValue(doc, "VT_EquationNumberingMode"),
-      separatorVariable: chosen ? chosen.separator : variableValue(doc, "VT_EquationNumberingSeparator")
+      separatorVariable: chosen ? chosen.separator : variableValue(doc, "VT_EquationNumberingSeparator"),
+      patternVariable: chosen && chosen.pattern ? chosen.pattern : null,
+      mathTypeFormat: mathTypeFormat(doc)
     };
+  }
+
+  /* ---- custom number formats (MathType's MTEquationNumber2) -------------------
+     MathType keeps a document's equation number format in the custom document
+     property MTEquationNumber2: #C, #S and #E followed by 1, I, i, A or a are
+     the chapter, section and equation numbers, every other character is text.
+     VisualTeX reads it (office::wps::number_pattern) and writes it when the
+     format is chosen; pictures take a custom format, equations the preset of
+     its level. */
+  var MATHTYPE_FORMAT_PROPERTY = "MTEquationNumber2";
+  var MATHTYPE_CUSTOM_PROPERTY = "MTCustomEquationNumber";
+  var NUMBER_SLOT = "\uFFFC";
+
+  function mathTypeFormat(doc) {
+    var value = safe(function () { return doc.CustomDocumentProperties.Item(MATHTYPE_FORMAT_PROPERTY).Value; }, null);
+    return value === null || value === undefined ? null : String(value);
+  }
+
+  /* MTEqnNumFormat.SetEqnNumFormat: every MTEquationNumber2 chunk and
+     MTCustomEquationNumber removed, the format written, and the custom flag
+     for a format MathType's dialog shows as Advanced. */
+  function writeMathTypeFormat(doc, format, advanced) {
+    if (!format) return;
+    var properties = doc.CustomDocumentProperties;
+    var names = [];
+    for (var index = 1; index <= properties.Count; index++) {
+      var name = String(safe(function () { return properties.Item(index).Name; }, "") || "");
+      var suffix = name.slice(MATHTYPE_FORMAT_PROPERTY.length).trim();
+      if ((name.indexOf(MATHTYPE_FORMAT_PROPERTY) === 0 && /^\d*$/.test(suffix)) || name === MATHTYPE_CUSTOM_PROPERTY) names.push(name);
+    }
+    names.forEach(function (name) { safe(function () { properties.Item(name).Delete(); }); });
+    properties.Add(MATHTYPE_FORMAT_PROPERTY, false, 4, format);
+    if (advanced) properties.Add(MATHTYPE_CUSTOM_PROPERTY, false, 4, "1");
+  }
+
+  /* A number written in a custom format the document does not record yet
+     (the user's default): kept for the session and written where MathType
+     reads it, so the document's numbers stay readable as written
+     (VTRecordCustomNumbering). */
+  function recordCustomNumbering(doc, numbering) {
+    var style = numbering && numbering.style;
+    if (!style || !style.pattern) return;
+    chosenStyles[documentKey(doc)] = style;
+    if (mathTypeFormat(doc) !== style.pattern) {
+      safe(function () { writeMathTypeFormat(doc, style.pattern, numbering.mathTypeAdvanced); });
+    }
+  }
+
+  /* The text before a format's first number and after its last: a picture
+     number's and a reference's brackets. */
+  function patternBrackets(pattern) {
+    var tokens = /#[CSE][1IiAa]/g;
+    var first = -1;
+    var last = -1;
+    var match;
+    while ((match = tokens.exec(pattern))) {
+      if (first < 0) first = match.index;
+      last = match.index + 3;
+    }
+    if (first < 0) return { opening: "(", closing: ")" };
+    return { opening: pattern.slice(0, first), closing: pattern.slice(last) };
+  }
+
+  /* The brackets of the document's picture numbers: its custom format's
+     (chosen in this session, else MathType's property when it is not a
+     preset), else ( and ). */
+  function documentBrackets(doc) {
+    var chosen = chosenStyles[documentKey(doc)];
+    var pattern = chosen ? chosen.pattern : mathTypeFormat(doc);
+    if (!pattern || /^\(#C1(\.#S1)?[.-]#E1\)$|^\(#E1\)$/.test(pattern)) return { opening: "(", closing: ")" };
+    return patternBrackets(pattern);
   }
 
   /* Removes the \r switch of the equation at equationStart: the new number
@@ -1400,10 +1476,12 @@
 
   /* A tab and the picture's number as Word writes it
      (VTCreateCanonicalImagePlaceRef): MACROBUTTON VisualTeXPlaceRef whose
-     instruction holds the hidden increment SEQ, "(", the prefix, the
-     current-value SEQ and ")", with VT_R_ on the whole field and VT_N_ on the
-     visible number. Fields.Add cannot make it: WPS gives every field it adds
-     a result, and Word ends a MACROBUTTON at its instruction. */
+     instruction holds the hidden increment SEQ, the label's text before the
+     number ("(", the prefix; a custom format's text), the current-value SEQ
+     and the text after it (")"), with VT_R_ on the whole field and VT_N_ on
+     the number between the label's opening and closing text. Fields.Add
+     cannot make it: WPS gives every field it adds a result, and Word ends a
+     MACROBUTTON at its instruction. */
   function imageNumberXml(compactId, numbering, fontName, fontSize) {
     var font = xmlText(fontName);
     var halfPoints = Math.round(Number(fontSize) * 2);
@@ -1416,18 +1494,38 @@
     function run(content) { return "<w:r>" + properties + content + "</w:r>"; }
     function fieldChar(type) { return run("<w:fldChar w:fldCharType=\"" + type + "\"/>"); }
     function instruction(text) { return run("<w:instrText xml:space=\"preserve\">" + xmlText(text) + "</w:instrText>"); }
+    var label = imageNumberLabel(numbering.plan);
+    function text(value) { return value ? instruction(value) : ""; }
     return run("<w:tab/>") +
       "<w:bookmarkStart w:id=\"1\" w:name=\"VT_R_" + compactId + "\"/>" +
       fieldChar("begin") + instruction(" MACROBUTTON " + IMAGE_PLACE_REF + " ") +
       fieldChar("begin") + instruction(" " + numbering.increment + " ") + fieldChar("end") +
-      instruction("(") +
+      text(label.opening) +
       "<w:bookmarkStart w:id=\"2\" w:name=\"VT_N_" + compactId + "\"/>" +
-      (numbering.plan.prefixText ? instruction(numbering.plan.prefixText) : "") +
+      text(label.before) +
       fieldChar("begin") + instruction(" " + numbering.current + " ") + fieldChar("separate") +
       instruction("1") + fieldChar("end") +
+      text(label.after) +
       "<w:bookmarkEnd w:id=\"2\"/>" +
-      instruction(")") + fieldChar("end") +
+      text(label.closing) + fieldChar("end") +
       "<w:bookmarkEnd w:id=\"1\"/>";
+  }
+
+  /* A planned label (office::wps::numbering::ImagePlan) in four pieces: the
+     opening text, the text between it and the number, the text between the
+     number and the closing text, the closing text. */
+  function imageNumberLabel(plan) {
+    var label = String(plan.label || "(" + (plan.prefixText || "") + NUMBER_SLOT + ")");
+    var opening = plan.label ? String(plan.opening || "") : "(";
+    var closing = plan.label ? String(plan.closing || "") : ")";
+    var slot = label.indexOf(NUMBER_SLOT);
+    var before = label.slice(0, slot);
+    var after = label.slice(slot + 1);
+    return {
+      opening: opening, closing: closing,
+      before: before.slice(opening.length), after: after.slice(0, after.length - closing.length),
+      whole: { before: before, after: after }
+    };
   }
 
   /* The picture's number in Word's layout: a numbered paragraph with a tab
@@ -1586,11 +1684,11 @@
       var field = nested.Item(index);
       if (isImagePlaceRef(field)) continue;
       var code = fieldCode(field);
-      if (fieldType(field) === WD_FIELD_SEQUENCE && /\\h\b/i.test(code)) hidden.push(code);
+      if (fieldType(field) === WD_FIELD_SEQUENCE && /\\h\b/i.test(code)) hidden.push(field);
       else if (isImageNumberField(field)) current.push(field);
       else others++;
     }
-    fact.incrementInstruction = hidden[0] || "";
+    fact.incrementInstruction = hidden.length ? fieldCode(hidden[0]) : "";
     if (current.length) {
       fact.currentInstruction = fieldCode(current[0]);
       var target = imageNumberTarget(doc, placeRef);
@@ -1598,8 +1696,16 @@
         fact.prefixText = String(doc.Range(target.start, current[0].Code.Start - 1).Text || "");
       }
     }
-    fact.wellFormed = hidden.length === 1 && current.length === 1 && others === 0 &&
-      /\)\s*$/.test(fieldCode(placeRef));
+    fact.wellFormed = hidden.length === 1 && current.length === 1 && others === 0;
+    if (fact.wellFormed) {
+      /* The label's text around the number (VTImagePlaceRefIsCanonical). */
+      var labelStart = hiddenFieldEnd(doc, hidden[0], current[0]);
+      var numberStart = current[0].Code.Start - 1;
+      var numberEnd = fieldRange(doc, current[0]).End;
+      fact.labelBefore = labelStart <= numberStart ? String(doc.Range(labelStart, numberStart).Text || "") : "";
+      /* A format never ends in a space; WPS may count one after the text. */
+      fact.labelAfter = String(doc.Range(numberEnd, placeRef.Code.End).Text || "").replace(/\s+$/, "");
+    }
     return fact;
   }
 
@@ -1621,7 +1727,8 @@
       equations: numberedEquationFacts(doc),
       images: numberedImageFacts(doc),
       modeVariable: variableValue(doc, NUMBERING_VARIABLES[0]),
-      separatorVariable: variableValue(doc, NUMBERING_VARIABLES[1])
+      separatorVariable: variableValue(doc, NUMBERING_VARIABLES[1]),
+      mathTypeFormat: mathTypeFormat(doc)
     };
   }
 
@@ -1818,7 +1925,7 @@
     deleteBookmark(doc, "VT_R_" + compactId);
     var paragraphs = doc.Paragraphs.Count;
     var afterPicture = shape.Range.End;
-    var numbering = { plan: { prefixText: item.prefixText }, increment: item.increment, current: item.current };
+    var numbering = { plan: item, increment: item.increment, current: item.current };
     doc.Range(afterPicture, afterPicture).InsertXML(paragraphPackage(
       imageNumberXml(compactId, numbering, numberFontName(format.formulaLetterFont), format.fontSizePt)));
     var fullNumber = bookmarkRange(doc, "VT_R_" + compactId);
@@ -1872,12 +1979,58 @@
   }
 
   /* A picture's number brought into the style where it stands: the hidden
-     SEQ's switches and the prefix text change in place. Deleting a number's
-     fields makes WPS update every SEQ field of the sequence and give each
-     hidden one a result, so a well-formed number is never rebuilt. */
+     SEQ's switches and the label's text around the number change in place.
+     Deleting a number's fields makes WPS update every SEQ field of the
+     sequence and give each hidden one a result, so a well-formed number is
+     never rebuilt. */
   function updateImageNumberInPlace(doc, shape, formulaId, item) {
-    var placeRef = placeRefOf(shape);
-    if (!placeRef) return false;
+    var fields = imageNumberFields(placeRefOf(shape));
+    if (!fields) return false;
+    var placeRef = fields.placeRef;
+    var whole = fieldRange(doc, placeRef);
+    var names = numberBookmarks(doc, whole.Start, whole.End);
+    if (fieldCode(fields.hidden).trim() !== item.increment) fields.hidden.Code.Text = " " + item.increment + " ";
+    if (fieldCode(fields.current).trim() !== item.current) fields.current.Code.Text = " " + item.current + " ";
+    var label = imageNumberLabel(item);
+    /* The text after the number first: the positions before it still hold. */
+    fields = imageNumberFields(placeRefOf(shape));
+    if (!fields) return false;
+    var after = doc.Range(fieldRange(doc, fields.current).End, fields.placeRef.Code.End);
+    if (String(after.Text || "") !== label.whole.after) after.Text = label.whole.after;
+    fields = imageNumberFields(placeRefOf(shape));
+    if (!fields) return false;
+    var labelStart = hiddenFieldEnd(doc, fields.hidden, fields.current);
+    var before = doc.Range(labelStart, fields.current.Code.Start - 1);
+    if (String(before.Text || "") !== label.whole.before) before.Text = label.whole.before;
+    fields = imageNumberFields(placeRefOf(shape));
+    if (!fields) return false;
+    var target = {
+      start: hiddenFieldEnd(doc, fields.hidden, fields.current) + label.opening.length,
+      end: fields.placeRef.Code.End - label.closing.length
+    };
+    var compactId = String(formulaId).replace(/-/g, "");
+    deleteBookmark(doc, "VT_N_" + compactId);
+    doc.Bookmarks.Add("VT_N_" + compactId, doc.Range(target.start, target.end));
+    restoreBookmarks(doc, names, target);
+    return true;
+  }
+
+  /* Where a picture number's hidden increment SEQ field ends. WPS reports its
+     empty result just after the instruction either way, but the field has no
+     result separator when it was written from XML and one after its
+     instruction was changed in place: then the character after the
+     instruction is a field mark (no text) too, unless the number's own field
+     starts there. */
+  function hiddenFieldEnd(doc, hidden, current) {
+    var codeEnd = hidden.Code.End;
+    var next = String(safe(function () { return doc.Range(codeEnd + 1, codeEnd + 2).Text; }, "x") || "");
+    return next === "" && codeEnd + 1 < current.Code.Start - 1 ? codeEnd + 2 : codeEnd + 1;
+  }
+
+  /* A picture's MACROBUTTON with its hidden increment and its current-value
+     SEQ field, or null. */
+  function imageNumberFields(placeRef) {
+    if (!placeRef) return null;
     var hidden = null;
     var current = null;
     var nested = placeRef.Code.Fields;
@@ -1887,21 +2040,7 @@
       if (isImageNumberField(field)) current = field;
       else if (fieldType(field) === WD_FIELD_SEQUENCE && /\\h\b/i.test(fieldCode(field))) hidden = field;
     }
-    if (!hidden || !current) return false;
-    var whole = fieldRange(doc, placeRef);
-    var names = numberBookmarks(doc, whole.Start, whole.End);
-    if (fieldCode(hidden).trim() !== item.increment) hidden.Code.Text = " " + item.increment + " ";
-    if (fieldCode(current).trim() !== item.current) current.Code.Text = " " + item.current + " ";
-    var target = imageNumberTarget(doc, placeRefOf(shape));
-    if (!target) return false;
-    var prefix = doc.Range(target.start, currentFieldOf(shape).Code.Start - 1);
-    if (String(prefix.Text || "") !== item.prefixText) prefix.Text = item.prefixText;
-    target = imageNumberTarget(doc, placeRefOf(shape));
-    var compactId = String(formulaId).replace(/-/g, "");
-    deleteBookmark(doc, "VT_N_" + compactId);
-    doc.Bookmarks.Add("VT_N_" + compactId, doc.Range(target.start, target.end));
-    restoreBookmarks(doc, names, target);
-    return true;
+    return hidden && current ? { placeRef: placeRef, hidden: hidden, current: current } : null;
   }
 
   function currentFieldOf(shape) {
@@ -2042,6 +2181,7 @@
     if (style) {
       body.mode = style.mode;
       body.separator = style.separator;
+      if (style.pattern) body.pattern = style.pattern;
     }
     var unnumberedStarts = {};
     facts.equations.forEach(function (fact) { if (fact.unnumbered) unnumberedStarts[fact.start] = true; });
@@ -2083,7 +2223,13 @@
       var current = findDocument(key);
       if (!current) throw new Error("The document was closed before its numbers were written");
       NUMBERING_VARIABLES.forEach(function (name) { deleteVariable(current, name); });
-      return applyRestyle(current, facts, prepared, options.undoLabel || "VisualTeX 更新公式编号");
+      var summary = applyRestyle(current, facts, prepared, options.undoLabel || "VisualTeX 更新公式编号");
+      /* A chosen format goes where MathType reads it, so MathType's own
+         numbers continue in it (VTWriteMathTypeNumberFormat). */
+      if (options.chosen && prepared.result.mathTypeFormat) {
+        safe(function () { writeMathTypeFormat(current, prepared.result.mathTypeFormat, prepared.result.mathTypeAdvanced); });
+      }
+      return summary;
     });
   }
 
@@ -2203,6 +2349,7 @@
     if (style) {
       body.mode = style.mode;
       body.separator = style.separator;
+      if (style.pattern) body.pattern = style.pattern;
     }
     return Promise.all([call("POST", "/numbers/restyle", body, 30000), checkFormulaFonts(doc)]).then(function (answers) {
       var result = answers[0];
@@ -2281,19 +2428,81 @@
   }
 
   /* "编号格式" (VTApplyEquationNumberingFormatPreset): the chosen format is
-     the default for new documents and this document's style from now on. */
-  function applyNumberingFormat(mode, separator) {
+     the default for new documents and this document's style from now on. A
+     custom format (pattern) decides mode and separator itself. */
+  function applyNumberingFormat(mode, separator, pattern) {
     var style = { mode: mode, separator: mode === "sequence" ? "." : separator };
-    call("POST", "/numbering/preference", style, 10000).catch(function (error) {
-      log("numbering preference not saved: " + error.message);
-    });
-    chosenStyles[documentKey(app().ActiveDocument)] = style;
+    if (pattern) style.pattern = pattern;
+    var key = documentKey(app().ActiveDocument);
+    if (!pattern) chosenStyles[key] = style;
     return renumberDocument({ chosen: style }).then(function (summary) {
+      call("POST", "/numbering/preference", chosenStyles[key] || style, 10000).catch(function (error) {
+        log("numbering preference not saved: " + error.message);
+      });
       safe(function () { app().StatusBar = "VisualTeX: 已更新 " + summary.total + " 个公式编号"; });
       if (summary.failures.length) notify("VisualTeX 有 " + summary.failures.length + " 个编号未能更新：" + summary.failures[0]);
     }).catch(function (error) {
       notify("VisualTeX 更改编号格式失败：" + error.message);
     });
+  }
+
+  /* "自定义…": the format typed as MathType writes it, asked again with the
+     reason VisualTeX gives while it cannot be used. */
+  function promptCustomNumberingFormat() {
+    var doc = safe(function () { return app().ActiveDocument; }, null);
+    if (!doc) {
+      notify("请先打开一个 WPS 文字文档。");
+      return null;
+    }
+    var chosen = chosenStyles[documentKey(doc)];
+    var value = chosen ? chosen.pattern || presetPattern(chosen) : mathTypeFormat(doc) || "(#E1)";
+    var legend = "#C 章号   #S 节号   #E 公式号，后接 1、I、i、A 或 a";
+    function ask(problem) {
+      return askUser(legend + (problem ? "\n\n" + problem : ""), value).then(function (answer) {
+        if (!answer) return null;
+        value = answer;
+        var style = { mode: "sequence", separator: ".", pattern: value };
+        var key = documentKey(app().ActiveDocument);
+        return renumberDocument({ chosen: style }).then(function (summary) {
+          call("POST", "/numbering/preference", chosenStyles[key] || style, 10000).catch(function (error) {
+            log("numbering preference not saved: " + error.message);
+          });
+          safe(function () { app().StatusBar = "VisualTeX: 已更新 " + summary.total + " 个公式编号"; });
+          if (summary.failures.length) notify("VisualTeX 有 " + summary.failures.length + " 个编号未能更新：" + summary.failures[0]);
+        }, function (error) {
+          return ask(error && error.message || String(error));
+        });
+      }).catch(function (error) {
+        notify("VisualTeX 更改编号格式失败：" + (error && error.message || error));
+      });
+    }
+    return ask("");
+  }
+
+  /* A preset as MathType writes it ("(#C1-#E1)"). */
+  function presetPattern(style) {
+    var separator = style.separator === "-" ? "-" : ".";
+    if (style.mode === "chapter") return "(#C1" + separator + "#E1)";
+    if (style.mode === "section") return "(#C1.#S1" + separator + "#E1)";
+    return "(#E1)";
+  }
+
+  /* A line of text from the user: WPS's prompt() answers null without
+     showing anything, so VisualTeX shows the box (/ask-text). */
+  function askUser(message, value) {
+    if (host && typeof host.prompt === "function") return Promise.resolve(host.prompt(String(message), String(value || "")));
+    return call("POST", "/ask-text", { title: "自定义编号格式", prompt: String(message), defaultText: String(value || ""),
+      ok: "确定", cancel: "取消" }, 660000).then(function (answer) { return answer.text || null; });
+  }
+
+  /* A number given by name without its brackets, of any kind ("(2-1)", a
+     custom format's full-width ones). */
+  function withoutNumberBrackets(text) {
+    var brackets = "()[]{}<>\uFF08\uFF09\u3010\u3011\u3014\u3015\uFF3B\uFF3D\uFF5B\uFF5D\u3008\u3009\u300A\u300B\u300C\u300D\u300E\u300F";
+    var value = String(text || "").trim();
+    while (value && brackets.indexOf(value.charAt(0)) >= 0) value = value.slice(1);
+    while (value && brackets.indexOf(value.charAt(value.length - 1)) >= 0) value = value.slice(0, -1);
+    return value.trim().replace(/[\u2010\u2011\u2212]/g, "-");
   }
 
   /* ---- batch numbering ("批量编号", VTNumberDisplayFormulas) ------------------
@@ -2408,7 +2617,8 @@
       formulaLetterFont: format.formulaLetterFont, fontSizePt: format.fontSizePt,
       heightPoints: Number(shape.Height), inkCenterYRatio: ratio >= 0 && ratio <= 1 ? ratio : 0.5
     };
-    var numbering = { plan: { prefixText: item.prefixText, nextRestart: null }, increment: item.increment, current: item.current };
+    var numbering = { plan: { prefixText: item.prefixText, label: item.label, opening: item.opening, closing: item.closing,
+      nextRestart: null }, increment: item.increment, current: item.current };
     shape = writeImageNumber(doc, payload, numbering);
     if (references.length) {
       var target = imageNumberTarget(doc, placeRefOf(shape));
@@ -3931,13 +4141,29 @@
     return { start: start, end: end };
   }
 
-  /* The visible number of a numbered picture: from after "(" to the end of
-     its current-value SEQ result (VTCurrentImageNumberRange). */
+  /* The number of a numbered picture between its label's opening and closing
+     text (the document's brackets, documentBrackets), or for a number written
+     in another form from after its last "(" to the end of its current-value
+     SEQ result (VTCurrentImageNumberRange). */
   function imageNumberTarget(doc, placeRef) {
-    var fields = placeRef.Code.Fields;
-    var current = null;
-    for (var index = 1; index <= fields.Count; index++) {
-      if (isImageNumberField(fields.Item(index))) current = fields.Item(index);
+    var fields = imageNumberFields(placeRef);
+    if (fields) {
+      var brackets = documentBrackets(doc);
+      var labelStart = hiddenFieldEnd(doc, fields.hidden, fields.current);
+      var codeEnd = placeRef.Code.End;
+      var numberEnd = fieldRange(doc, fields.current).End;
+      if (brackets.closing && labelStart <= fields.current.Code.Start - 1 && codeEnd - brackets.closing.length >= numberEnd &&
+        String(doc.Range(labelStart, labelStart + brackets.opening.length).Text || "") === brackets.opening &&
+        String(doc.Range(codeEnd - brackets.closing.length, codeEnd).Text || "") === brackets.closing) {
+        return { start: labelStart + brackets.opening.length, end: codeEnd - brackets.closing.length };
+      }
+    }
+    var current = fields ? fields.current : null;
+    if (!current) {
+      var all = placeRef.Code.Fields;
+      for (var index = 1; index <= all.Count; index++) {
+        if (isImageNumberField(all.Item(index))) current = all.Item(index);
+      }
     }
     if (!current) return null;
     var fieldStart = current.Code.Start - 1;
@@ -3946,6 +4172,8 @@
         return { start: position + 1, end: fieldRange(doc, current).End };
       }
     }
+    /* Written in a format the document no longer names: the whole label. */
+    if (fields) return { start: hiddenFieldEnd(doc, fields.hidden, fields.current), end: placeRef.Code.End };
     return null;
   }
 
@@ -3978,10 +4206,25 @@
     });
   }
 
+  /* The brackets around a reference to a number: a custom format's for a
+     picture's number, ( and ) otherwise. */
+  function referenceBrackets(doc, kind) {
+    return kind === "image" ? documentBrackets(doc) : { opening: "(", closing: ")" };
+  }
+
+  function targetLabel(doc, target, kind) {
+    var brackets = referenceBrackets(doc, kind);
+    return brackets.opening + targetText(doc, target) + brackets.closing;
+  }
+
+  function targetText(doc, target) {
+    return String(doc.Range(target.start, target.end).Text).replace(/[\r\n\t\x07\x13\x14\x15]/g, " ").trim();
+  }
+
   function referenceItemsXml(doc, targets, kind, label) {
     var xml = "<menu id=\"vtxRef_" + kind + "\" label=\"" + xmlText(label) + "\">";
     targets.forEach(function (target, index) {
-      var text = "(" + String(doc.Range(target.start, target.end).Text).replace(/[\r\n\t\x07\x13\x14\x15]/g, " ").trim() + ")";
+      var text = targetLabel(doc, target, kind);
       if (text.length > 180) text = text.slice(0, 177) + "...";
       xml += "<button id=\"vtxRef_" + kind + "_" + index + "\" label=\"" + xmlText(text) +
         "\" onAction=\"OnVisualTeXAction\" />";
@@ -4010,9 +4253,9 @@
     return xml + "</menu>";
   }
 
-  /* "(" REF _Ref… \h ")" at the selection, the bookmark on the number; the
-     reference looks like body text at the Normal style's size
-     (VTFormatBodyEquationReference). */
+  /* "(" REF _Ref… \h ")" at the selection (a picture's number in its custom
+     format's brackets), the bookmark on the number; the reference looks like
+     body text at the Normal style's size (VTFormatBodyEquationReference). */
   function insertReference(kind, index) {
     var menu = referenceMenu;
     referenceMenu = null;
@@ -4023,10 +4266,12 @@
       var name = "_Ref" + newUuid().replace(/-/g, "");
       doc.Bookmarks.Add(name, doc.Range(target.start, target.end));
       var start = menu.start;
-      doc.Range(start, menu.end).Text = "()";
-      var field = doc.Fields.Add(doc.Range(start + 1, start + 1), WD_FIELD_REF, name + " \\h", false);
+      var brackets = referenceBrackets(doc, kind);
+      doc.Range(start, menu.end).Text = brackets.opening + brackets.closing;
+      var at = start + brackets.opening.length;
+      var field = doc.Fields.Add(doc.Range(at, at), WD_FIELD_REF, name + " \\h", false);
       safe(function () { field.Update(); });
-      var end = field.Result.End + 2;
+      var end = field.Result.End + 1 + brackets.closing.length;
       var reference = doc.Range(start, end);
       var size = normalStyleFontSize(doc);
       [field.Result, reference].forEach(function (range) {
@@ -4651,19 +4896,25 @@
     },
 
     set_equation_number_format: function (args) {
-      var style = NUMBER_FORMATS[args.format_id];
+      var formatId = String(args.format_id || "");
+      /* custom:<format as MathType writes it>, e.g. custom:(#C1-#E1) */
+      var style = formatId.indexOf("custom:") === 0 ? { mode: "sequence", separator: ".", pattern: formatId.slice(7) }
+        : NUMBER_FORMATS[formatId];
       if (!style) agentFail("invalid_arguments", "Unknown format_id " + args.format_id + ".");
       var doc = agentWritable(args);
-      call("POST", "/numbering/preference", style, 10000).catch(function (error) {
-        log("numbering preference not saved: " + error.message);
+      return renumberDocument({ doc: doc, chosen: style }).then(function () {
+        call("POST", "/numbering/preference", chosenStyles[documentKey(doc)] || style, 10000).catch(function (error) {
+          log("numbering preference not saved: " + error.message);
+        });
+        return agentDone("");
+      }, function (error) {
+        agentFail("invalid_arguments", error && error.message || String(error));
       });
-      chosenStyles[documentKey(doc)] = style;
-      return renumberDocument({ doc: doc, chosen: style }).then(function () { return agentDone(""); });
     },
 
     /* The ribbon's equation-reference menu with the equation named by its number. */
     insert_equation_reference: function (args) {
-      var wanted = "(" + String(args.number || "").replace(/[()]/g, "").trim() + ")";
+      var wanted = withoutNumberBrackets(args.number);
       var doc = agentWritable(args);
       agentPlaceInsertion(doc, args);
       var targets = { omml: numberTargets(doc, "omml"), image: numberTargets(doc, "image") };
@@ -4672,23 +4923,24 @@
       var matches = [];
       ["omml", "image"].forEach(function (kind) {
         targets[kind].forEach(function (target, index) {
-          var text = "(" + String(doc.Range(target.start, target.end).Text).replace(/[\r\n\t\x07\x13\x14\x15]/g, " ").trim() + ")";
-          available.push(text + " " + sources[kind]);
-          if (text === wanted && (!args.source || args.source === sources[kind])) matches.push({ kind: kind, index: index });
+          var text = withoutNumberBrackets(targetText(doc, target));
+          var shown = targetLabel(doc, target, kind);
+          available.push(shown + " " + sources[kind]);
+          if (text === wanted && (!args.source || args.source === sources[kind])) matches.push({ kind: kind, index: index, shown: shown });
         });
       });
       if (!matches.length) {
-        agentFail("formula_not_found", "No numbered equation " + wanted + " in this document. Numbered equations: " +
+        agentFail("formula_not_found", "No numbered equation " + args.number + " in this document. Numbered equations: " +
           (available.join(", ") || "none") + ".");
       }
       if (matches.length > 1) {
-        agentFail("invalid_arguments", "Several numbered equations are " + wanted +
+        agentFail("invalid_arguments", "Several numbered equations are " + args.number +
           "; give source to choose one. Numbered equations: " + available.join(", ") + ".");
       }
       var selection = app().ActiveWindow.Selection;
       referenceMenu = { docKey: documentKey(doc), start: selection.Start, end: selection.End, targets: targets };
       insertReference(matches[0].kind, matches[0].index);
-      return agentDone("Inserted a reference to equation " + wanted + ".");
+      return agentDone("Inserted a reference to equation " + matches[0].shown + ".");
     },
 
     begin_insert: function (args) {
@@ -4809,6 +5061,7 @@
     vtxNumberingChapterDash: function () { applyNumberingFormat("chapter", "-"); },
     vtxNumberingSectionDot: function () { applyNumberingFormat("section", "."); },
     vtxNumberingSectionDash: function () { applyNumberingFormat("section", "-"); },
+    vtxNumberingCustom: promptCustomNumberingFormat,
     vtxNumberSelection: function () { numberDisplayFormulas(false); },
     vtxNumberDocument: function () { numberDisplayFormulas(true); },
     vtxRestoreSelectionOmml: function () { restoreEquationsToLatex(false); },
