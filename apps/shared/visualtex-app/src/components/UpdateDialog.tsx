@@ -28,7 +28,7 @@ import {
 const QQ_GROUP_NUMBER = VISUALTEX_QQ_GROUP_NUMBER;
 const QQ_GROUP_IMAGE_URL = VISUALTEX_QQ_GROUP_QR_DATA_URL;
 
-/** In-app installation (Windows): the dialog downloads and installs instead of opening the release page. */
+/** In-app installation (desktop apps): the dialog downloads and installs instead of opening the release page. */
 export interface UpdateDialogInstall {
   status: NativeUpdateStatus | null;
   /** Office programs to close before the installer runs */

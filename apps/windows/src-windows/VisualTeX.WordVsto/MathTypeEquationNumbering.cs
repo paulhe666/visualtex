@@ -284,23 +284,7 @@ internal static class MathTypeEquationNumbering
                 CollectPlaceRefParagraphStartsForValidation(document));
 
             var paragraphCountBefore = ReadDocumentParagraphCount(document);
-            foreach (var counter in CreateSectionCounterPlans(
-                         document,
-                         EquationNumberFormat.Resolve(prepared.FormatId))
-                     .OrderByDescending(item => item.Start))
-            {
-                Range? range = null;
-                try
-                {
-                    range = document.Range(counter.Start, counter.Start + counter.Before.Length);
-                    if (range.Text != counter.Before)
-                        throw new InvalidDataException("MathType section counter moved before its format update.");
-                    range.Text = counter.After;
-                    if (range.Text != counter.After)
-                        throw new InvalidDataException("Word did not retain the requested MathType section counter.");
-                }
-                finally { Release(range); }
-            }
+            RefreshSectionCounters(document, EquationNumberFormat.Resolve(prepared.FormatId));
             UpdateEquationNumbers(document);
             if (ReadDocumentParagraphCount(document) != paragraphCountBefore)
                 throw new InvalidDataException("MathType number-format rewrite changed the document paragraph count.");
@@ -309,6 +293,39 @@ internal static class MathTypeEquationNumbering
             return prepared.Count;
         }
     }
+
+    /// <summary>
+    /// Each MathType chapter/section break's equation counter restarts (\r) or continues (\c) as the format's
+    /// level asks: the rest of the break, its chapter/section state, formatting and bookmarks stay.
+    /// </summary>
+    internal static void RefreshSectionCounters(Document document, EquationNumberFormat format)
+    {
+        foreach (var counter in CreateSectionCounterPlans(document, format).OrderByDescending(item => item.Start))
+        {
+            Range? range = null;
+            try
+            {
+                range = document.Range(counter.Start, counter.Start + counter.Before.Length);
+                if (range.Text != counter.Before)
+                    throw new InvalidDataException("MathType section counter moved before its format update.");
+                range.Text = counter.After;
+                if (range.Text != counter.After)
+                    throw new InvalidDataException("Word did not retain the requested MathType section counter.");
+            }
+            finally { Release(range); }
+        }
+    }
+
+    /// <summary>
+    /// One MathType number in the target format, staged outside the undo record from an existing number's own
+    /// field package (its formatting kept): the source of the number fields a level change adds in place.
+    /// </summary>
+    internal static PreparedNumberFormatRewrite PreparePrototype(
+        Document document, Field number, EquationNumberPattern pattern, string formatId) =>
+        new(document, formatId, new[]
+        {
+            CreatePlaceRefRewritePlan(document, number, MathTypeWordOpenXml.CreateNumberTemplate(pattern)),
+        });
 
     private sealed class SectionCounterPlan
     {

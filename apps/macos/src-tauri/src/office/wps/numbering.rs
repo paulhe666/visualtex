@@ -8,6 +8,7 @@
 //! so a number made in WPS is the number Word would have made, and Word keeps
 //! it when it renumbers the document.
 
+use super::number_pattern;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -74,18 +75,60 @@ pub(crate) struct NumberingFacts {
     pub mode_variable: Option<String>,
     #[serde(default)]
     pub separator_variable: Option<String>,
+    /// The custom format chosen for the document in this WPS session, with
+    /// the mode and separator variables.
+    #[serde(default)]
+    pub pattern_variable: Option<String>,
+    /// The format MathType keeps in the document (MTEquationNumber2).
+    #[serde(default)]
+    pub math_type_format: Option<String>,
 }
 
-/// The document's numbering style: mode and separator ("." or "-").
+/// The document's numbering style: mode and separator ("." or "-"), and a
+/// custom format for the picture numbers ("" for a preset; Word's own
+/// equations then take the mode and separator of its level).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub(crate) struct NumberingStyle {
     pub mode: String,
     pub separator: String,
+    pub pattern: String,
 }
 
 impl NumberingStyle {
-    fn sequence() -> Self {
-        Self { mode: MODE_SEQUENCE.to_string(), separator: ".".to_string() }
+    pub(crate) fn sequence() -> Self {
+        Self::preset(MODE_SEQUENCE, ".")
+    }
+
+    pub(crate) fn preset(mode: &str, separator: &str) -> Self {
+        let separator = if mode == MODE_SEQUENCE || separator != "-" { "." } else { "-" };
+        Self { mode: mode.to_string(), separator: separator.to_string(), pattern: String::new() }
+    }
+
+    /// A MathType format: the preset it is, else a custom format with the
+    /// mode and separator of its level; None when it cannot be one.
+    pub(crate) fn from_pattern(pattern: &str) -> Option<Self> {
+        if let Some((mode, separator)) = number_pattern::preset_of(pattern) {
+            return Some(Self::preset(mode, separator));
+        }
+        if number_pattern::problem(pattern).is_some() {
+            return None;
+        }
+        let mode = match number_pattern::heading_level(pattern) {
+            1 => MODE_CHAPTER,
+            2 => MODE_SECTION,
+            _ => MODE_SEQUENCE,
+        };
+        let separator = if mode == MODE_SEQUENCE { "." } else { number_pattern::word_separator(pattern) };
+        Some(Self { mode: mode.to_string(), separator: separator.to_string(), pattern: pattern.to_string() })
+    }
+
+    /// The format as MathType writes it: the custom one or the preset's own.
+    pub(crate) fn math_type_format(&self) -> String {
+        if self.pattern.is_empty() {
+            number_pattern::preset_pattern(&self.mode, &self.separator)
+        } else {
+            self.pattern.clone()
+        }
     }
 
     /// VTV2DocumentFormat: heading level 0 (continuous), 1 (chapter) or 2
@@ -132,6 +175,13 @@ pub(crate) struct EquationPlan {
 pub(crate) struct ImagePlan {
     /// Heading prefix and display separator ("0.0‐"), "" when continuous.
     pub prefix_text: String,
+    /// The whole visible number, number_pattern::NUMBER_SLOT where its
+    /// current-value SEQ field goes ("(0.0‐\u{FFFC})", a custom format's text).
+    pub label: String,
+    /// The text of the label around its bare number ("(" and ")"), where a
+    /// reference's brackets come from.
+    pub opening: String,
+    pub closing: String,
     /// The hidden increment SEQ restarts at 1 (first in its chapter/section).
     pub restart_at_one: bool,
     /// The next numbered image formula whose restart changes, with the value it
@@ -523,7 +573,7 @@ fn style_from_prefix(prefix: &str) -> Option<NumberingStyle> {
         return None;
     }
     let mode = if body.contains('.') { MODE_SECTION } else { MODE_CHAPTER };
-    Some(NumberingStyle { mode: mode.to_string(), separator: separator.to_string() })
+    Some(NumberingStyle::preset(mode, &separator.to_string()))
 }
 
 /// The visible prefix of a number: the text before its ordinal digits.
@@ -531,24 +581,26 @@ fn number_prefix(number_text: &str) -> &str {
     number_text.trim_end_matches(|c: char| c.is_ascii_digit())
 }
 
-/// VTResolveEquationNumberingUncached for a WPS document: the earlier
-/// versions' document variables, else the style the document's first numbered
-/// equation shows (Word reads image numbers through their VT_R_ bookmark, whose
-/// text never ends in a digit, so pictures do not decide it there either),
-/// else the user's default ("mode|separator", VisualTeXNumberingPreference.txt),
-/// else continuous numbering.
+/// VTResolveEquationNumberingUncached for a WPS document: the style chosen
+/// in this session or the earlier versions' document variables, else the
+/// format MathType keeps in the document (MTEquationNumber2), else the style
+/// the document's first numbered equation shows (Word reads image numbers
+/// through their VT_R_ bookmark, whose text never ends in a digit, so pictures
+/// do not decide it there either), else the user's default ("mode|separator"
+/// or "mode|separator|custom format", VisualTeXNumberingPreference.txt), else
+/// continuous numbering.
 pub(crate) fn numbering_style(facts: &NumberingFacts, preference: Option<&str>) -> NumberingStyle {
     if let Some(mode) = facts.mode_variable.as_deref().map(|mode| mode.trim().to_ascii_lowercase()) {
         if [MODE_SEQUENCE, MODE_CHAPTER, MODE_SECTION].contains(&mode.as_str()) {
-            let separator = if mode != MODE_SEQUENCE
-                && facts.separator_variable.as_deref().map(str::trim) == Some("-")
-            {
-                "-"
-            } else {
-                "."
-            };
-            return NumberingStyle { mode, separator: separator.to_string() };
+            if let Some(style) = facts.pattern_variable.as_deref().and_then(NumberingStyle::from_pattern) {
+                return style;
+            }
+            let separator = facts.separator_variable.as_deref().map(str::trim).unwrap_or(".");
+            return NumberingStyle::preset(&mode, separator);
         }
+    }
+    if let Some(style) = facts.math_type_format.as_deref().and_then(NumberingStyle::from_pattern) {
+        return style;
     }
     let first = facts
         .equations
@@ -560,14 +612,20 @@ pub(crate) fn numbering_style(facts: &NumberingFacts, preference: Option<&str>) 
         return style;
     }
     if let Some(line) = preference {
-        let mut fields = line.trim().split('|');
-        if let (Some(mode), Some(separator), None) = (fields.next(), fields.next(), fields.next()) {
+        // The custom format may itself hold "|".
+        let mut fields = line.splitn(3, '|');
+        if let (Some(mode), Some(separator)) = (fields.next(), fields.next()) {
             let mode = mode.trim().to_ascii_lowercase();
             let separator = separator.trim();
+            let custom = fields.next().map(|pattern| pattern.trim_end_matches(['\r', '\n']));
             match mode.as_str() {
-                MODE_SEQUENCE => return NumberingStyle::sequence(),
-                MODE_CHAPTER | MODE_SECTION if separator == "." || separator == "-" => {
-                    return NumberingStyle { mode, separator: separator.to_string() };
+                MODE_SEQUENCE | MODE_CHAPTER | MODE_SECTION
+                    if mode == MODE_SEQUENCE || separator == "." || separator == "-" =>
+                {
+                    if let Some(style) = custom.and_then(NumberingStyle::from_pattern) {
+                        return style;
+                    }
+                    return NumberingStyle::preset(&mode, separator);
                 }
                 _ => {}
             }
@@ -682,10 +740,14 @@ pub(crate) fn plan_image(facts: &NumberingFacts, style: &NumberingStyle) -> Imag
     let (level, _) = style.level_and_separator();
     let headings = headings_up_to(&facts.headings, level.max(1));
     let mut prefix_text = String::new();
+    let mut heading_prefix = String::new();
     if level > 0 {
         let (number_text, _, _) = heading_scope(&headings, position, level);
         prefix_text = format!("{number_text}{}", image_display_separator(style));
+        heading_prefix = number_text;
     }
+    let label = image_label(style, &heading_prefix);
+    let (opening, closing) = image_brackets(style);
     let mut images: Vec<&ImageFact> = facts.images.iter().collect();
     images.sort_by_key(|image| image.start);
     let previous = images.iter().filter(|image| image.start < position).map(|image| image.start).last();
@@ -700,7 +762,33 @@ pub(crate) fn plan_image(facts: &NumberingFacts, style: &NumberingStyle) -> Imag
     } else {
         None
     };
-    ImagePlan { prefix_text, restart_at_one, next_restart }
+    ImagePlan { prefix_text, label, opening, closing, restart_at_one, next_restart }
+}
+
+/// The text around a picture's bare number: the custom format's opening and
+/// closing text, ( and ) for a preset (VTImageNumberBrackets).
+pub(crate) fn image_brackets(style: &NumberingStyle) -> (String, String) {
+    if style.pattern.is_empty() {
+        ("(".to_string(), ")".to_string())
+    } else {
+        number_pattern::brackets(&style.pattern)
+    }
+}
+
+/// VTImageNumberLabel: a picture's whole visible number for its chapter or
+/// section number ("3", "3.2", "" when continuous), NUMBER_SLOT where its
+/// current-value SEQ field goes: "(3‐\u{FFFC})" in a preset, the custom
+/// format's text with its chapter and section numbers otherwise.
+pub(crate) fn image_label(style: &NumberingStyle, heading_prefix: &str) -> String {
+    if !style.pattern.is_empty() {
+        return number_pattern::label(&style.pattern, heading_prefix);
+    }
+    let (level, _) = style.level_and_separator();
+    if level > 0 {
+        format!("({heading_prefix}{}{})", image_display_separator(style), number_pattern::NUMBER_SLOT)
+    } else {
+        format!("({})", number_pattern::NUMBER_SLOT)
+    }
 }
 
 /// VTImageSequenceInstruction: the hidden increment ("SEQ VisualTeXEquation
@@ -714,8 +802,11 @@ pub(crate) fn image_increment_instruction(restart_at_one: bool) -> String {
     }
 }
 
-pub(crate) fn image_current_instruction() -> String {
-    format!("SEQ {IMAGE_SEQUENCE_NAME} \\c \\* ARABIC")
+/// The visible current value in the equation number style of the document's
+/// custom format (ARABIC for a preset).
+pub(crate) fn image_current_instruction(style: &NumberingStyle) -> String {
+    let number_style = if style.pattern.is_empty() { '1' } else { number_pattern::equation_style(&style.pattern) };
+    format!("SEQ {IMAGE_SEQUENCE_NAME} \\c \\* {}", number_pattern::switch_word(number_style))
 }
 
 // ---- every number in the document's style (VTUpdateEquationNumbersCore) ------
@@ -762,8 +853,13 @@ pub(crate) struct NumberedImageFact {
     /// The text between "(" and the current-value SEQ field.
     #[serde(default)]
     pub prefix_text: String,
-    /// One hidden increment and one current-value SEQ, no other field, and
-    /// ")" closing the MACROBUTTON's text.
+    /// The MACROBUTTON's text between the hidden increment and the
+    /// current-value SEQ field ("(2‐"), and after that field (")").
+    #[serde(default)]
+    pub label_before: String,
+    #[serde(default)]
+    pub label_after: String,
+    /// One hidden increment and one current-value SEQ, no other field.
     #[serde(default)]
     pub well_formed: bool,
     /// A display picture "批量编号" numbers now.
@@ -784,6 +880,10 @@ pub(crate) struct RestyleFacts {
     pub mode_variable: Option<String>,
     #[serde(default)]
     pub separator_variable: Option<String>,
+    #[serde(default)]
+    pub pattern_variable: Option<String>,
+    #[serde(default)]
+    pub math_type_format: Option<String>,
 }
 
 impl RestyleFacts {
@@ -804,6 +904,8 @@ impl RestyleFacts {
             images: Vec::new(),
             mode_variable: self.mode_variable.clone(),
             separator_variable: self.separator_variable.clone(),
+            pattern_variable: self.pattern_variable.clone(),
+            math_type_format: self.math_type_format.clone(),
         }
     }
 }
@@ -823,6 +925,10 @@ pub(crate) struct ImageRestyle {
     pub start: i64,
     pub changed: bool,
     pub prefix_text: String,
+    /// The whole visible number (ImagePlan::label) and its brackets.
+    pub label: String,
+    pub opening: String,
+    pub closing: String,
     pub restart_at_one: bool,
     pub increment: String,
     pub current: String,
@@ -975,28 +1081,38 @@ pub(crate) fn restyle_images(facts: &RestyleFacts, style: &NumberingStyle) -> Ve
     images.sort_by_key(|image| image.start);
     let mut previous: Option<i64> = None;
     let mut result = Vec::new();
+    let number_style = if style.pattern.is_empty() { '1' } else { number_pattern::equation_style(&style.pattern) };
+    let (opening, closing) = image_brackets(style);
     for image in images {
-        let (prefix_text, restart_at_one) = if level > 0 {
+        let (prefix_text, heading_prefix, restart_at_one) = if level > 0 {
             let (number_text, _, _) = heading_scope(&headings, image.start, level);
             (
                 format!("{number_text}{}", image_display_separator(style)),
+                number_text,
                 image_starts_scope(previous, image.start, &headings, level),
             )
         } else {
-            (String::new(), false)
+            (String::new(), String::new(), false)
         };
         previous = Some(image.start);
+        let label = image_label(style, &heading_prefix);
+        let (before, after) = number_pattern::split_label(&label);
         let canonical = !image.unnumbered
             && image.well_formed
             && image_sequence_compatible(&image.increment_instruction, true, false, restart_at_one)
             && image_sequence_compatible(&image.current_instruction, false, true, false)
-            && image.prefix_text == prefix_text;
+            && number_pattern::instruction_style(&image.current_instruction) == Some(number_style)
+            && image.label_before == before
+            && image.label_after == after;
         result.push(ImageRestyle {
             start: image.start,
             changed: !canonical,
             increment: image_increment_instruction(restart_at_one),
-            current: image_current_instruction(),
+            current: image_current_instruction(style),
             prefix_text,
+            label,
+            opening: opening.clone(),
+            closing: closing.clone(),
             restart_at_one,
         });
     }
@@ -1057,7 +1173,7 @@ mod tests {
         assert_eq!(numbering_style(&facts, None), NumberingStyle::sequence());
         assert_eq!(
             numbering_style(&facts, Some("section|-")),
-            NumberingStyle { mode: MODE_SECTION.into(), separator: "-".into() }
+            NumberingStyle::preset(MODE_SECTION, "-")
         );
         // Numbered pictures do not decide the style (Word reads none from them).
         facts.images.push(ImageFact { start: 10, increment_instruction: image_increment_instruction(true) });
@@ -1065,10 +1181,70 @@ mod tests {
         facts.equations.push(equation(50, " SEQ Equation \\s 1 \\* ARABIC ", "2.4"));
         assert_eq!(
             numbering_style(&facts, Some("section|-")),
-            NumberingStyle { mode: MODE_CHAPTER.into(), separator: ".".into() }
+            NumberingStyle::preset(MODE_CHAPTER, ".")
         );
         facts.mode_variable = Some("sequence".into());
         assert_eq!(numbering_style(&facts, None), NumberingStyle::sequence());
+    }
+
+    #[test]
+    fn a_custom_format_comes_from_the_session_the_document_or_the_preference() {
+        let full_width = "\u{FF08}#C1-#E1\u{FF09}";
+        let mut facts = NumberingFacts { position: 0, ..Default::default() };
+        // The user's default may carry a custom format, which may hold "|".
+        let style = numbering_style(&facts, Some(&format!("chapter|-|{full_width}")));
+        assert_eq!(style, NumberingStyle { mode: MODE_CHAPTER.into(), separator: "-".into(), pattern: full_width.into() });
+        assert_eq!(numbering_style(&facts, Some("chapter|-|[#C1|#E1]")).pattern, "[#C1|#E1]");
+        // A preset written as a format is the preset; a format MathType shows otherwise is not used.
+        assert_eq!(numbering_style(&facts, Some("chapter|.|(#C1-#E1)")), NumberingStyle::preset(MODE_CHAPTER, "-"));
+        assert_eq!(numbering_style(&facts, Some("chapter|.|(#E1.#C1)")), NumberingStyle::preset(MODE_CHAPTER, "."));
+        // MTEquationNumber2 wins over the numbers and the preference.
+        facts.equations.push(equation(50, " SEQ Equation \\s 1 \\* ARABIC ", "2.4"));
+        facts.math_type_format = Some("(#CI.#S1-#Ea)".into());
+        let style = numbering_style(&facts, Some("sequence|."));
+        assert_eq!((style.mode.as_str(), style.separator.as_str(), style.pattern.as_str()), (MODE_SECTION, "-", "(#CI.#S1-#Ea)"));
+        // The style chosen in this session wins over all of them.
+        facts.mode_variable = Some("chapter".into());
+        facts.separator_variable = Some("-".into());
+        facts.pattern_variable = Some(full_width.into());
+        assert_eq!(numbering_style(&facts, None).pattern, full_width);
+        facts.pattern_variable = None;
+        assert_eq!(numbering_style(&facts, None), NumberingStyle::preset(MODE_CHAPTER, "-"));
+    }
+
+    #[test]
+    fn custom_picture_numbers_follow_the_format() {
+        let style = NumberingStyle::from_pattern("\u{5F0F}(#CI.#S1-#Ea)").unwrap();
+        let facts = NumberingFacts {
+            position: 500,
+            headings: vec![heading(100, 1, "", false, "One"), heading(200, 1, "", false, "Two"), heading(300, 2, "", false, "Two A")],
+            ..Default::default()
+        };
+        let plan = plan_image(&facts, &style);
+        assert_eq!(plan.label, "\u{5F0F}(II.1-\u{FFFC})");
+        assert_eq!(image_current_instruction(&style), "SEQ VisualTeXEquation \\c \\* alphabetic");
+        let image = |start: i64, before: &str, current: &str| NumberedImageFact {
+            start,
+            increment_instruction: image_increment_instruction(true),
+            current_instruction: current.to_string(),
+            label_before: before.to_string(),
+            label_after: ")".to_string(),
+            well_formed: true,
+            ..Default::default()
+        };
+        let restyle = RestyleFacts {
+            headings: facts.headings.clone(),
+            images: vec![
+                image(150, "\u{5F0F}(I.0-", &image_current_instruction(&style)),
+                image(350, "\u{5F0F}(II.1-", " SEQ VisualTeXEquation \\c \\* ARABIC "),
+                image(360, "(2.1\u{2010}", &image_current_instruction(&style)),
+            ],
+            ..Default::default()
+        };
+        let result = restyle_images(&restyle, &style);
+        assert_eq!(result.iter().map(|item| item.changed).collect::<Vec<_>>(), vec![false, true, true]);
+        assert_eq!(result[1].label, "\u{5F0F}(II.1-\u{FFFC})");
+        assert_eq!(result[1].current, "SEQ VisualTeXEquation \\c \\* alphabetic");
     }
 
     #[test]
@@ -1108,7 +1284,7 @@ mod tests {
 
     #[test]
     fn section_numbers_use_the_heading_scope() {
-        let style = NumberingStyle { mode: MODE_SECTION.into(), separator: "-".into() };
+        let style = NumberingStyle::preset(MODE_SECTION, "-");
         // Before any heading: the literal "0.0".
         let facts = NumberingFacts { position: 5, headings: vec![heading(50, 1, "", false, "Intro")], ..Default::default() };
         let plan = plan_equation(&facts, &style);
@@ -1140,12 +1316,12 @@ mod tests {
 
     #[test]
     fn image_numbers_restart_per_chapter_and_fix_the_next_one() {
-        let style = NumberingStyle { mode: MODE_CHAPTER.into(), separator: "-".into() };
+        let style = NumberingStyle::preset(MODE_CHAPTER, "-");
         let image = |start: i64, restart: bool| ImageFact { start, increment_instruction: image_increment_instruction(restart) };
         // First image of the document: restart, prefix "0" + U+2010.
         let facts = NumberingFacts { position: 10, ..Default::default() };
         let plan = plan_image(&facts, &style);
-        assert_eq!(plan, ImagePlan { prefix_text: "0\u{2010}".into(), restart_at_one: true, next_restart: None });
+        assert_eq!(plan, ImagePlan { prefix_text: "0\u{2010}".into(), label: "(0\u{2010}\u{FFFC})".into(), opening: "(".into(), closing: ")".into(), restart_at_one: true, next_restart: None });
         // Before the first image of a chapter: it restarts, the old first stops.
         let facts = NumberingFacts {
             position: 120,
@@ -1159,8 +1335,8 @@ mod tests {
         assert_eq!(plan.next_restart, Some(NextImageRestart { start: 150, restart_at_one: false }));
         // Continuous numbering never restarts.
         let plan = plan_image(&facts, &NumberingStyle::sequence());
-        assert_eq!(plan, ImagePlan { prefix_text: String::new(), restart_at_one: false, next_restart: None });
-        assert_eq!(image_current_instruction(), "SEQ VisualTeXEquation \\c \\* ARABIC");
+        assert_eq!(plan, ImagePlan { prefix_text: String::new(), label: "(\u{FFFC})".into(), opening: "(".into(), closing: ")".into(), restart_at_one: false, next_restart: None });
+        assert_eq!(image_current_instruction(&NumberingStyle::sequence()), "SEQ VisualTeXEquation \\c \\* ARABIC");
     }
 
     fn numbered(start: i64, instruction: &str, number: &str) -> NumberedEquationFact {
@@ -1177,7 +1353,7 @@ mod tests {
 
     #[test]
     fn restyle_writes_older_reference_numbers_anew_with_the_document_label() {
-        let chapter = NumberingStyle { mode: MODE_CHAPTER.into(), separator: "-".into() };
+        let chapter = NumberingStyle::preset(MODE_CHAPTER, "-");
         let mut legacy = numbered(300, "", "(1)");
         legacy.legacy = true;
         let facts = RestyleFacts {
@@ -1193,7 +1369,7 @@ mod tests {
 
     #[test]
     fn restyle_keeps_numbers_in_style_and_rewrites_the_others() {
-        let section = NumberingStyle { mode: MODE_SECTION.into(), separator: "-".into() };
+        let section = NumberingStyle::preset(MODE_SECTION, "-");
         let facts = RestyleFacts {
             headings: vec![heading(100, 1, "", false, "One"), heading(200, 2, "", false, "Sub")],
             equations: vec![
@@ -1213,7 +1389,7 @@ mod tests {
         assert_eq!(result[2].plan.initial, 2);
         assert_eq!(result[2].plan.restart, None);
         // Changing to chapter numbers with a dot rewrites all three.
-        let chapter = NumberingStyle { mode: MODE_CHAPTER.into(), separator: ".".into() };
+        let chapter = NumberingStyle::preset(MODE_CHAPTER, ".");
         let result = restyle_equations(&facts, &chapter);
         assert!(result.iter().all(|item| item.changed));
         assert_eq!(
@@ -1234,7 +1410,7 @@ mod tests {
 
     #[test]
     fn batch_numbering_plans_new_numbers_among_the_existing_ones() {
-        let section = NumberingStyle { mode: MODE_SECTION.into(), separator: "-".into() };
+        let section = NumberingStyle::preset(MODE_SECTION, "-");
         let mut new_first = numbered(120, "", "");
         new_first.unnumbered = true;
         let mut new_second = numbered(300, "", "");
@@ -1264,7 +1440,7 @@ mod tests {
 
     #[test]
     fn restyle_reads_automatic_chapter_numbers_from_styleref() {
-        let chapter = NumberingStyle { mode: MODE_CHAPTER.into(), separator: "-".into() };
+        let chapter = NumberingStyle::preset(MODE_CHAPTER, "-");
         let mut equation = numbered(150, " SEQ Equation \\r 1 \\s 1 \\* ARABIC \\* MERGEFORMAT ", "2-1");
         equation.style_refs = vec![" STYLEREF 1 \\s ".into()];
         let facts = RestyleFacts {
@@ -1284,12 +1460,14 @@ mod tests {
 
     #[test]
     fn restyle_images_restart_after_headings_and_check_the_place_reference() {
-        let style = NumberingStyle { mode: MODE_CHAPTER.into(), separator: "-".into() };
+        let style = NumberingStyle::preset(MODE_CHAPTER, "-");
         let image = |start: i64, restart: bool, prefix: &str| NumberedImageFact {
             start,
             increment_instruction: image_increment_instruction(restart),
-            current_instruction: image_current_instruction(),
+            current_instruction: image_current_instruction(&NumberingStyle::sequence()),
             prefix_text: prefix.to_string(),
+            label_before: format!("({prefix}"),
+            label_after: ")".to_string(),
             well_formed: true,
             unnumbered: false,
         };
@@ -1309,7 +1487,7 @@ mod tests {
         assert_eq!(result[2].increment, "SEQ VisualTeXEquation \\h");
         assert_eq!(result[3].prefix_text, "2\u{2010}");
         // A section dot style changes every prefix.
-        let section = NumberingStyle { mode: MODE_SECTION.into(), separator: ".".into() };
+        let section = NumberingStyle::preset(MODE_SECTION, ".");
         let result = restyle_images(&facts, &section);
         assert_eq!(result[1].prefix_text, "1.0.");
         assert!(result.iter().all(|item| item.changed));

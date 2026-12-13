@@ -1,9 +1,10 @@
 // The formula input method's shortcut pressed while the main window's document has the keyboard (the backend's event
-// visualtex-formula-shortcut, documentFormulaShortcut.ts): the formula opens at the caret and is typed in English (the
-// backend asked: anywhere_own_formula_input english true) until no formula is open (english false), an arrow from one
-// formula into the next keeping it; the window losing the keyboard gives the input method back too. With no system-wide
-// shortcut taking them first, the same keys pressed in the window do the same; the shortcut can be removed in Settings,
-// and a chord another program holds is reported in plain words with the shortcut that stays.
+// visualtex-formula-shortcut, documentFormulaShortcut.ts): the formula opens at the caret. The input method follows the
+// caret (documentFormulaShortcut.ts followFormulaInputMethod): going into a formula asks the backend for English
+// (anywhere_own_formula_input english true), going back to the body text for Chinese (english false), whichever way the
+// formula was entered (the shortcut, "$$", an arrow), every time; the window getting the keyboard back counts as going
+// there. With no system-wide shortcut taking them first, the same keys pressed in the window do the same; the shortcut
+// can be removed in Settings, and a chord another program holds is reported in plain words with the shortcut that stays.
 import assert from "node:assert/strict";
 import { withAppBrowser } from "../testing/browser_test_runtime.mjs";
 
@@ -103,52 +104,81 @@ const session = (run, { bindings = null, mTaken = false } = {}) => withAppBrowse
   await run({ evaluate, key, clickEndOf, state, shortcut, chord });
 }, { windowSize: "1100,900" });
 
-// the inline shortcut: English while the formula is open, back after Right leaves it
+// the calls since `mark` (the body text the clicks put the caret in may already have asked for Chinese)
+const since = (state, mark) => state.calls.slice(mark);
+
+// the inline shortcut: English when the formula opens, Chinese after Right leaves it
 await session(async (t) => {
   await t.clickEndOf(0);
   const before = await t.state();
   assert.ok(before.listening, `the document listens for the shortcut (${JSON.stringify(before)})`);
+  const mark = before.calls.length;
   await t.shortcut(false);
   const opened = await t.state();
   console.log("inline shortcut:", JSON.stringify(opened));
   assert.equal(opened.open, 1, "the formula opened");
   assert.equal(opened.inline, 1, "an inline formula");
-  assert.deepEqual(opened.calls, ["english"], "English asked for");
+  assert.deepEqual(since(opened, mark), ["english"], "English asked for");
   await t.key("ArrowRight", "ArrowRight", 39);
   await sleep(500);
   const left = await t.state();
   console.log("after Right:", JSON.stringify(left));
   assert.equal(left.open, 0, "the formula was left");
-  assert.deepEqual(left.calls, ["english", "back"], "the input method given back");
+  assert.deepEqual(since(left, mark), ["english", "back"], "Chinese asked for in the body text");
 });
 
-// the display shortcut, then the window loses the keyboard: given back with the formula still open
+// the display shortcut, then the window loses the keyboard (nothing switched) and gets it back (English again: the
+// caret is in the formula)
 await session(async (t) => {
   await t.clickEndOf(0);
+  const mark = (await t.state()).calls.length;
   await t.shortcut(true);
   const opened = await t.state();
   console.log("display shortcut:", JSON.stringify(opened));
   assert.equal(opened.display, 1, "a display formula");
-  assert.deepEqual(opened.calls, ["english"], "English asked for");
-  await t.evaluate(`window.dispatchEvent(new Event("blur"))`);
+  assert.deepEqual(since(opened, mark), ["english"], "English asked for");
+  await t.evaluate(`document.hasFocus = () => false; window.dispatchEvent(new Event("blur"))`);
   await sleep(300);
   const blurred = await t.state();
   console.log("after blur:", JSON.stringify(blurred));
-  assert.deepEqual(blurred.calls, ["english", "back"], "the input method given back");
+  assert.deepEqual(since(blurred, mark), ["english"], "nothing switched while the window does not have the keyboard");
+  await t.evaluate(`document.hasFocus = () => true; window.dispatchEvent(new Event("focus"))`);
+  await sleep(300);
+  const back = await t.state();
+  console.log("after focus:", JSON.stringify(back));
+  assert.deepEqual(since(back, mark), ["english", "english"], "English again with the keyboard back in the formula");
 });
 
-// typing "$$" asks for nothing; the shortcut in the open formula does nothing
+// a formula typed with "$$" is typed in English too; leaving it asks for Chinese, and going back into it with an arrow
+// asks for English again (each time, not only the first); the shortcut in the open formula makes no second one
 await session(async (t) => {
   await t.clickEndOf(0);
+  const mark = (await t.state()).calls.length;
   for (let i = 0; i < 2; i += 1) await t.key("$", "Digit4", 52, 8);
   await sleep(900);
   const typed = await t.state();
   console.log("typed $$:", JSON.stringify(typed));
   assert.equal(typed.open, 1, "the typed formula opened");
+  assert.deepEqual(since(typed, mark), ["english"], "English for a formula typed with dollars");
   await t.shortcut(false);
   const again = await t.state();
   assert.equal(again.inline, 1, "no second formula");
-  assert.deepEqual(again.calls, [], "no English for a formula typed with dollars, nor for the shortcut in it");
+  await t.key("x", "KeyX", 88);
+  await t.key("ArrowRight", "ArrowRight", 39);
+  await sleep(500);
+  const left = await t.state();
+  console.log("after Right:", JSON.stringify(left));
+  assert.equal(left.open, 0, "the formula was left");
+  await t.key("ArrowLeft", "ArrowLeft", 37);
+  await sleep(500);
+  const reentered = await t.state();
+  console.log("after Left:", JSON.stringify(reentered));
+  assert.equal(reentered.open, 1, "the formula entered again");
+  await t.key("ArrowRight", "ArrowRight", 39);
+  await sleep(500);
+  const leftAgain = await t.state();
+  console.log("after Right again:", JSON.stringify(leftAgain));
+  assert.deepEqual(since(leftAgain, mark), ["english", "back", "english", "back"], "English in the formula, Chinese in the body text, every time");
 });
 
 // the keys themselves (no system-wide shortcut took them): Ctrl+Alt+M an inline formula, Ctrl+Alt+Shift+M a display one
@@ -208,4 +238,4 @@ await session(async (t) => {
   assert.equal(cleared.unset, "未设置", "shown as not set");
 }, { mTaken: true, bindings: { "anywhere-toggle": { code: "F1", key: "F1", ctrlKey: true, altKey: true, shiftKey: false, metaKey: false } } });
 
-console.log("shortcut formulas typed in English until left; keys, removal and refusal: passed");
+console.log("the input method follows the caret: English in formulas, Chinese in the body text; keys, removal and refusal: passed");

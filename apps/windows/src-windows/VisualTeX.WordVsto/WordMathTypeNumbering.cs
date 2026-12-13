@@ -1409,7 +1409,10 @@ internal static class WordMathTypeNumbering
         var parts = (scope.NumberText ?? string.Empty).Split(new[] { '.' }, StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length == 0 || !int.TryParse(parts[0], System.Globalization.NumberStyles.Integer,
                 System.Globalization.CultureInfo.InvariantCulture, out var chapter)) return null;
-        var section = 0;
+        // A chapter break sets the section to 1 as MathType's own Insert Next Chapter Break does (MTSecNum:
+        // InsertNextChapterBreak, sectionNumber "1"): with section 0 MathType's Insert Equation Number stops at its
+        // "an equation chapter/section break must be created" prompt. A by-chapter number does not show it.
+        var section = format.HeadingLevel >= 2 ? 0 : 1;
         if (format.HeadingLevel >= 2 && parts.Length >= 2
             && !int.TryParse(parts[1], System.Globalization.NumberStyles.Integer,
                 System.Globalization.CultureInfo.InvariantCulture, out section)) return null;

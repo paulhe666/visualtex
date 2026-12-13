@@ -75,21 +75,40 @@ internal sealed partial class WordFormulaService
             var resolvedFormat =
                 EquationNumberFormat.Resolve(
                     formatId).Id;
-            using var mathTypePlan =
-                MathTypeEquationNumbering
+            var targetPattern = EquationNumberFormat.Resolve(resolvedFormat).Pattern;
+            // Numbers that keep their order of numbers take the new format in place (literal text and style
+            // switches only) and are evaluated in one pass; otherwise every number is rebuilt as before.
+            using var inPlace = WordNumberFormatInPlace.Prepare(document, targetPattern, resolvedFormat);
+            var mathTypeInPlace = inPlace.MathType;
+            var visualTeXInPlace = inPlace.VisualTeX;
+            WordDoubleClickHook.TraceMessage(
+                $"[format-in-place] target={targetPattern.Text} mathType={(mathTypeInPlace is null ? "rebuild" : mathTypeInPlace.Count.ToString())} visualTeX={(visualTeXInPlace is null ? "rebuild" : visualTeXInPlace.Count.ToString())}");
+            using var mathTypePlan = mathTypeInPlace is null
+                ? MathTypeEquationNumbering
                     .PrepareEquationNumberFormat(
                         document,
-                        resolvedFormat);
+                        resolvedFormat)
+                : null;
             // The same prepared native section paragraph can be retargeted to
             // each resolved chapter/section by the existing field writer. Build
             // it before Undo; creating/editing another Word document mid-record
             // silently ends the target record even when no XML is read there.
-            using var mathTypeSection = mathTypePlan.Count > 0
+            using var mathTypeSection = (mathTypePlan is { Count: > 0 } || mathTypeInPlace is { HasStructural: true })
                 && EquationNumberFormat.Resolve(resolvedFormat).UsesHeading
                 ? new MathTypeSectionStaging(document, CreateMathTypeSectionFlatOpc(0, 0))
                 : null;
-            using var nativeNumbers = WordNativeNumberingAdoptionPlan.Prepare(
-                document, numberFormat: resolvedFormat);
+            // Word's own numbered equations: a change of separator only is written in place; otherwise every
+            // numbered equation is planned and rewritten.
+            using var ommlInPlace = WordOmmlNumberFormatInPlace.Prepare(
+                document, EquationNumberFormat.Resolve(resolvedFormat));
+            // ... a change of level replaces each number by a prepared one, found and valued without the equation
+            // object model; otherwise every numbered equation is planned and rewritten.
+            using var ommlLevel = ommlInPlace is null
+                ? WordOmmlNumberLevelInPlace.Prepare(document, EquationNumberFormat.Resolve(resolvedFormat))
+                : null;
+            using var nativeNumbers = ommlInPlace is null && ommlLevel is null
+                ? WordNativeNumberingAdoptionPlan.Prepare(document, numberFormat: resolvedFormat)
+                : null;
             var hasVisualTeXNumbers = WordNumberingFieldCollection.HasVisualTeXNumbering(document);
 
             selection = _application.Selection;
@@ -107,7 +126,21 @@ internal sealed partial class WordFormulaService
                     () =>
                     {
                         var count = 0;
-                        if (mathTypePlan.ParagraphStarts.Count > 0)
+                        if (mathTypeInPlace is not null)
+                        {
+                            count += WordNumberFormatInPlace.Apply(document, mathTypeInPlace);
+                            if (mathTypeInPlace.HasStructural)
+                            {
+                                // a level change: MathType's own chapter/section breaks at the headings, and each
+                                // break's equation counter restarting or continuing, as the rebuild path does
+                                EnsureExistingMathTypeHeadingScopes(
+                                    document, resolvedFormat, mathTypeInPlace.ParagraphStarts.Distinct().ToArray(),
+                                    mathTypeSection?.Paragraph);
+                                MathTypeEquationNumbering.RefreshSectionCounters(
+                                    document, EquationNumberFormat.Resolve(resolvedFormat));
+                            }
+                        }
+                        else if (mathTypePlan!.ParagraphStarts.Count > 0)
                         {
                             count +=
                                 MathTypeEquationNumbering
@@ -131,16 +164,42 @@ internal sealed partial class WordFormulaService
                             originalSelection);
 
                         WordEquationNumberFormat.RestoreEquationNumberFormatForConversion(document, resolvedFormat);
-                        nativeNumbers.Apply();
-                        count += nativeNumbers.Count;
+                        if (ommlInPlace is not null)
+                            count += WordOmmlNumberFormatInPlace.Apply(document, ommlInPlace);
+                        else if (ommlLevel is not null)
+                        {
+                            count += WordOmmlNumberLevelInPlace.Apply(document, ommlLevel);
+                            if (ommlLevel.HasReferences)
+                                WordEquationReferenceFields.UpdateReferences(document);
+                        }
+                        else
+                        {
+                            nativeNumbers!.Apply();
+                            count += nativeNumbers.Count;
+                        }
                         // Native number ownership/serialization was prepared
                         // outside Undo. Do not build an unrelated all-OMath/OLE
                         // document index merely to discover that there are no VT
                         // numbered objects. Existing VT layouts keep their own
                         // family-specific writer and validation when present.
-                        if (hasVisualTeXNumbers)
+                        if (hasVisualTeXNumbers && visualTeXInPlace is not null)
+                            count += WordNumberFormatInPlace.Apply(document, visualTeXInPlace);
+                        else if (hasVisualTeXNumbers)
                             count += WordFormulaNumberingKernel.RefreshCanonicalNumbers(
                                 document, resolvedFormat, kindFilter: WordFormulaHostKind.VisualTeX);
+                        // Numbers written in place: every number field in one Word pass, then the references.
+                        if ((mathTypeInPlace is { Count: > 0 }) || (hasVisualTeXNumbers && visualTeXInPlace is { Count: > 0 }))
+                        {
+                            var clock = System.Diagnostics.Stopwatch.StartNew();
+                            WordNumberingFieldCollection.BulkUpdate(document);
+                            WordDoubleClickHook.TraceMessage($"[format-in-place] bulk update {clock.ElapsedMilliseconds} ms");
+                            if (inPlace.HasReferences)
+                                WordEquationReferenceFields.UpdateReferences(document);
+                            WordDoubleClickHook.TraceMessage($"[format-in-place] references {clock.ElapsedMilliseconds} ms");
+                        }
+                        else if (ommlInPlace is { Edits.Count: > 0, HasReferences: true })
+                            // a reference to a Word equation shows its number, separator included
+                            WordEquationReferenceFields.UpdateReferences(document);
 
                         Release(tracking);
                         tracking = null;
@@ -164,8 +223,12 @@ internal sealed partial class WordFormulaService
                             .RestoreEquationNumberFormatVariable(
                                 document,
                                 formatVariable),
-                    verifyRollback: nativeNumbers.VerifyRollback);
+                    verifyRollback: nativeNumbers is null ? null : nativeNumbers.VerifyRollback);
 
+            // MathType's Insert Equation Number and Format Equation Numbers continue in the format (they read it
+            // from the document). A custom document property is not part of Word's undo.
+            try { WordEquationNumberFormat.WriteMathTypeFormatProperty(document, resolvedFormat); }
+            catch (Exception error) { WordDoubleClickHook.TraceMessage("[format] MTEquationNumber2 not written: " + error.Message); }
             WordEquationNumberFormat.SetDefaultEquationNumberFormatPreference(resolvedFormat);
             return result;
         }
@@ -224,16 +287,24 @@ internal sealed partial class WordFormulaService
             return;
         }
 
+        // A reference shows the number in its own brackets: a Word equation's round ones, a VisualTeX number's
+        // those of the document's format (a custom format's, e.g. （ ）).
+        var (opening, closing) = ("(", ")");
+        if (target.Source == EquationReferenceSource.VisualTeX)
+        {
+            var pattern = EquationNumberFormat.Resolve(WordEquationNumberFormatAuthority.Resolve(document)).Pattern;
+            (opening, closing) = (pattern.Opening, pattern.Closing);
+        }
         var (prefix, suffix) =
             style switch
             {
                 EquationReferenceStyle.Parenthesized =>
-                    ("(", ")"),
+                    (opening, closing),
                 EquationReferenceStyle.EquationPrefix =>
                     (OfficePluginLanguage.Text(
-                        "式(",
-                        "Eq. ("),
-                     ")"),
+                        "式",
+                        "Eq. ") + opening,
+                     closing),
                 _ => (string.Empty, string.Empty),
             };
 

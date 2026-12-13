@@ -137,8 +137,9 @@ function blockNormal(stream: StringStream, state: MarkdownState): string | null 
     return "hr";
   } else if (stream.eatSpace()) {
     return null;
-  } else if (firstTokenOnLine && state.indentation === 0 && (match = stream.match(atxHeaderRE)) && match[1].length <= 6) {
-    state.quote = 0;
+  } else if (((firstTokenOnLine && state.indentation === 0) || (state.quote && stream.pos === state.quoteEnd)) && (match = stream.match(atxHeaderRE)) && match[1].length <= 6) {
+    // (a heading may follow a quote's ">": "> ## In a quote")
+    if (stream.start !== state.quoteEnd) state.quote = 0;
     state.header = match[1].length;
     state.thisLine.header = true;
     state.formatting = "header";
@@ -148,12 +149,14 @@ function blockNormal(stream: StringStream, state: MarkdownState): string | null 
     state.quote = firstTokenOnLine ? 1 : state.quote + 1;
     state.formatting = "quote";
     stream.eatSpace();
+    state.quoteEnd = stream.pos;
     return getType(state);
-  } else if (firstTokenOnLine && (match = stream.match(listRE))) {
+  } else if ((firstTokenOnLine || (state.quote && stream.pos === state.quoteEnd)) && (match = stream.match(listRE))) {
+    // (a list item may follow a quote's ">": "> - item", a list in a quote or a callout)
     const listType = match[1] ? "ol" : "ul";
     state.indentation = state.indentation + stream.current().length;
     state.list = true;
-    state.quote = 0;
+    if (stream.start !== state.quoteEnd) state.quote = 0;
     state.listStack.push(state.indentation);
     if (stream.match(taskListRE, false)) state.taskList = true;
     state.f = state.inline;
@@ -344,9 +347,12 @@ function inlineNormal(stream: StringStream, state: MarkdownState): string | null
   }
   if (ch === "*" || ch === "_") {
     let len = 1;
+    const runStart = stream.pos - 1;
     const before = stream.pos == 1 ? " " : stream.string.charAt(stream.pos - 2);
     while (len < 3 && stream.eat(ch)) len++;
     const after = stream.peek() || " ";
+    // a run that opens nothing the line closes is text (tokenizeLine reads the line again with it so)
+    if (state.literal?.has(runStart)) return getType(state);
     const { left: leftFlanking, right: rightFlanking, pBefore, pAfter } = flanking(before, after);
     let setEm: boolean | null = null;
     let setStrong: boolean | null = null;
@@ -360,8 +366,14 @@ function inlineNormal(stream: StringStream, state: MarkdownState): string | null
     }
     if (setStrong != null || setEm != null) {
       state.formatting = setEm == null ? "strong" : setStrong == null ? "em" : "strong em";
-      if (setEm === true) state.em = ch;
-      if (setStrong === true) state.strong = ch;
+      if (setEm === true) {
+        state.em = ch;
+        state.emAt = runStart;
+      }
+      if (setStrong === true) {
+        state.strong = ch;
+        state.strongAt = runStart;
+      }
       const t = getType(state);
       if (setEm === false) state.em = false;
       if (setStrong === false) state.strong = false;
@@ -379,7 +391,7 @@ function inlineNormal(stream: StringStream, state: MarkdownState): string | null
     stream.eatWhile(ch);
     const run = stream.pos - start;
     const key = ch === "~" ? "strikethrough" : "highlight";
-    if (run === 2) {
+    if (run === 2 && !state.literal?.has(start)) {
       if (state[key]) {
         state.formatting = key;
         const t = getType(state);
@@ -387,6 +399,7 @@ function inlineNormal(stream: StringStream, state: MarkdownState): string | null
         return t;
       } else if (stream.match(/^[^\s]/, false)) {
         state[key] = true;
+        state[`${key}At`] = start;
         state.formatting = key;
         return getType(state);
       }
@@ -515,6 +528,14 @@ export function startState(): MarkdownState {
     highlight: false,
     fencedEndRE: null,
     fencedLang: "",
+    // where the line's open emphasis / strikethrough / highlight began, and the runs read as text (tokenizeLine)
+    emAt: -1,
+    strongAt: -1,
+    strikethroughAt: -1,
+    highlightAt: -1,
+    literal: null,
+    // where the line's quote markers end (a list item may start there)
+    quoteEnd: -1,
   };
 }
 
@@ -594,6 +615,31 @@ export interface LineFacts {
   blank: boolean;
   /** a line of the document's front matter (set by the document's reading, not the tokenizer) */
   frontMatter?: boolean;
+  /** a reference definition "[id]: address" (set by the document's reading) */
+  definition?: boolean;
+  /** set by the document's reading from the lines around (sourceMarkdown.ts crossLineReads): a line of code indented
+   *  four spaces (and the first / last of its run), a line underlined as a heading (its level) and its underline, a
+   *  line going on with the quote above it (its level) */
+  indentedCode?: boolean;
+  codeTop?: boolean;
+  codeBottom?: boolean;
+  setext?: number;
+  setextUnderline?: boolean;
+  lazyQuote?: number;
+  /** the number a numbered list counts to on this line when it is not the one written */
+  listNumber?: number;
+  /** HTML blocks (crossLineReads): a line that is a block's opening or closing tag, a line of <pre>, a line's
+   *  alignment from the block around it (or its own one-line <p align>), a <summary> line, an <h1>-<h6> line's level */
+  htmlTag?: boolean;
+  htmlPre?: boolean;
+  htmlAlign?: string;
+  htmlSummary?: boolean;
+  htmlHeading?: number;
+  /** a fenced code block in a quote (crossLineReads): a line of its code, a fence of it */
+  quoteCode?: boolean;
+  quoteFence?: boolean;
+  /** a footnote's definition left as text (its number) */
+  noteDefinition?: number;
 }
 
 /**
@@ -601,22 +647,34 @@ export interface LineFacts {
  * start, and is left saying whether one is open after it (changed in place).
  */
 export function tokenizeLine(text: string, state: MarkdownState): { tokens: MarkdownToken[]; facts: LineFacts } {
-  const tokens: MarkdownToken[] = [];
   const inCodeBefore = state.code === -1;
   const lang = state.fencedLang;
   // nothing but an open fence goes on from the line before
   const fence = inCodeBefore ? { fencedEndRE: state.fencedEndRE, fencedLang: state.fencedLang } : null;
-  Object.assign(state, startState());
-  if (fence) {
-    state.f = state.block = local;
-    state.code = -1;
-    state.fencedEndRE = fence.fencedEndRE;
-    state.fencedLang = fence.fencedLang;
-  }
   if (!/\S/.test(text)) {
+    Object.assign(state, startState());
+    if (fence) Object.assign(state, { f: local, block: local, code: -1, ...fence });
     // (inside a fenced block a blank line stays a code line)
-    return { tokens, facts: { header: 0, list: 0, quote: 0, codeBegin: false, codeEnd: false, codeInside: inCodeBefore, codeLang: lang, hr: false, blank: true } };
+    return { tokens: [], facts: { header: 0, list: 0, quote: 0, codeBegin: false, codeEnd: false, codeInside: inCodeBefore, codeLang: lang, hr: false, blank: true } };
   }
+  // Emphasis, strikethrough and highlight end on their line: a mark the line does not close stays text (as in
+  // CommonMark; CodeMirror's mode, a highlighter, styles the rest of the line from it). The line is read again with
+  // each such opening run taken as text until every mark it opens is closed.
+  const literal = new Set<number>();
+  for (;;) {
+    Object.assign(state, startState());
+    if (fence) Object.assign(state, { f: local, block: local, code: -1, ...fence });
+    state.literal = literal;
+    const read = readLine(text, state, inCodeBefore, lang);
+    const open = [state.em && state.emAt, state.strong && state.strongAt, state.strikethrough && state.strikethroughAt, state.highlight && state.highlightAt]
+      .filter((at): at is number => typeof at === "number" && at >= 0 && !literal.has(at));
+    if (!open.length) return read;
+    open.forEach((at) => literal.add(at));
+  }
+}
+
+function readLine(text: string, state: MarkdownState, inCodeBefore: boolean, lang: string): { tokens: MarkdownToken[]; facts: LineFacts } {
+  const tokens: MarkdownToken[] = [];
   const stream = new StringStream(text);
   let header = 0;
   let quote = 0;
@@ -651,6 +709,22 @@ export function tokenizeLine(text: string, state: MarkdownState): { tokens: Mark
       blank: false,
     },
   };
+}
+
+/**
+ * Where a document's front matter ends: the row of its closing "---" (or "..."), or -1. Front matter is the first row
+ * "---" to the next "---" when what lies between reads as YAML: the first line a key ("title:"), every other one a key,
+ * an indented continuation, a list item or a comment. A file that only begins with a rule ("---", then text) has none.
+ */
+export function frontMatterEnd(rows: readonly string[]): number {
+  if (rows[0]?.trimEnd() !== "---") return -1;
+  const end = rows.findIndex((row, i) => i > 0 && (row.trimEnd() === "---" || row.trimEnd() === "..."));
+  if (end < 0) return -1;
+  const inside = rows.slice(1, end).filter((row) => row.trim());
+  if (!inside.length) return end;
+  const key = /^[\w"'][^:]*:(?:\s|$)/;
+  if (!key.test(inside[0])) return -1;
+  return inside.every((row) => key.test(row) || /^\s/.test(row) || /^-(?:\s|$)/.test(row) || /^#/.test(row)) ? end : -1;
 }
 
 /** A signature of the state between lines (an open fence, or nothing): two lines read alike when it and their text are

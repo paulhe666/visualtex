@@ -1,6 +1,6 @@
 # VisualTeX 帮助手册
 
-**适用版本：网页版（VisualTeX 1.3.2）**
+**适用版本：网页版（VisualTeX 1.3.3）**
 
 VisualTeX 网页版在浏览器中可视化编辑 LaTeX 公式和带公式的 Markdown 文档，无需安装。Word / PowerPoint / WPS 加载项、本地 OCR、快捷 OCR 和公式输入法（VisualTeX Anywhere）需要桌面版：https://visualtex.pauljianliao.com/#download 。
 
@@ -882,6 +882,8 @@ LaTeX 代码的第一行是字符名称和命令，第二行 `% Preamble:` 列�
 
 - 网页版的文档边写边保存在当前浏览器中（不会自动跨设备同步）。
 - 文档库中可新建文件夹、移到最近删除，并导出 Markdown（`.md`，图片一并打包为 `.zip`）。
+- 文档库的 **打开**（`⌘O`）也能打开其他工具写的 Markdown，按 GitHub 和 Obsidian 的显示方式呈现：标题下划线、缩进代码、引用与提示框中的列表、脚注、引用式链接、`[[笔记]]`、常见 HTML（`<details>`、居中、`<img>`）和表情短码；过宽的表格自动换行。
+- 正文中按 `Tab` 在光标处插入制表符；列表项和选中的多行仍整行缩进。
 - 主菜单 **导出 PDF** 打开浏览器的打印窗口，选择“另存为 PDF”保存。
 - 清除浏览器网站数据会删除未导出的文档。桌面版把每篇文档保存为“文稿/VisualTeX”中的 `.md` 文件。
 

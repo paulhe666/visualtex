@@ -104,8 +104,11 @@ internal sealed partial class WordNativeNumberingAdoptionPlan : IDisposable
         var plan = new WordNativeNumberingAdoptionPlan(document, insertionPosition);
         try
         {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
             using (WordOperationMetrics.Measure("NativeNumbering.Adoption.Capture"))
                 plan.Capture();
+            if (numberFormat is not null)
+                WordDoubleClickHook.TraceMessage($"[omml-format] captured {plan._entries.Count} {clock.ElapsedMilliseconds} ms");
             using var planMetric = WordOperationMetrics.Measure("NativeNumbering.Adoption.Plan");
             if (insertionPosition.HasValue && numberFormat is not null)
                 plan.PlanInsertion(
@@ -169,13 +172,38 @@ internal sealed partial class WordNativeNumberingAdoptionPlan : IDisposable
         if (WordFormulaMutationTransaction.IsActiveOnCurrentThread)
             throw new InvalidOperationException("Native number-format staging must be prepared before Undo.");
 
+        // Numbers that differ only in their ordinal share one prepared number: the ordinal is a SEQ field that is
+        // evaluated after the copy (UpdatePreparedNumberFields). Building a numbered equation in the staging document
+        // costs about 0.25 s, so one per number took 45 s for 200 equations; a document needs a handful of kinds
+        // (the first number of a chapter restarts its counter, a typed chapter label is literal text).
+        var kinds = new List<Change>();
+        var kindOf = new Dictionary<string, Change>(StringComparer.Ordinal);
+        string KeyOf(Change change)
+        {
+            var style = change.Style;
+            var literalPrefix = style.HeadingLevel > 0 && !style.AutomaticHeading ? style.Prefix : null;
+            return string.Join("|", style.SequenceName.Length.ToString(CultureInfo.InvariantCulture), style.SequenceName,
+                style.HeadingLevel.ToString(CultureInfo.InvariantCulture),
+                style.HeadingLevel > 0 ? style.Separator.Length + ":" + style.Separator : "-",
+                literalPrefix is null ? "auto" : literalPrefix.Length + ":" + literalPrefix,
+                change.Restart?.ToString(CultureInfo.InvariantCulture) ?? "-");
+        }
+        foreach (var change in changes)
+        {
+            var key = KeyOf(change);
+            if (kindOf.ContainsKey(key)) continue;
+            kindOf[key] = change;
+            kinds.Add(change);
+        }
+        WordDoubleClickHook.TraceMessage($"[omml-format] numbers={changes.Length} prepared kinds={kinds.Count} recovery capture {_recoveryMilliseconds} ms");
+
         _formatStaging = _document.Application.Documents.Add(Visible: false);
         _formatStaging.TrackRevisions = false;
         Range? content = null;
         try
         {
             content = _formatStaging.Content;
-            content.Text = string.Concat(Enumerable.Repeat("\uE101\r", changes.Length));
+            content.Text = string.Concat(Enumerable.Repeat("\uE101\r", kinds.Count));
         }
         finally { Release(content); }
 
@@ -183,7 +211,7 @@ internal sealed partial class WordNativeNumberingAdoptionPlan : IDisposable
         {
             const string semantic =
                 "<m:oMath xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"><m:r><m:t>x</m:t></m:r></m:oMath>";
-            for (var index = changes.Length - 1; index >= 0; index--)
+            for (var index = kinds.Count - 1; index >= 0; index--)
             {
                 Range? slot = null;
                 Range? inserted = null;
@@ -196,7 +224,7 @@ internal sealed partial class WordNativeNumberingAdoptionPlan : IDisposable
                     slot = _formatStaging.Range(index * 2, index * 2 + 1);
                     if (!string.Equals(slot.Text, "\uE101", StringComparison.Ordinal))
                         throw new InvalidDataException("Prepared native-number slot lost its exact boundary.");
-                    var change = changes[index];
+                    var change = kinds[index];
                     var style = change.Style;
                     var prepared = WordOmmlEquationNumbers.BuildWordNativeNumberedOmml(
                         semantic,
@@ -229,6 +257,14 @@ internal sealed partial class WordNativeNumberingAdoptionPlan : IDisposable
                     Release(number); Release(exact); Release(math); Release(maths);
                     Release(inserted); Release(slot);
                 }
+            }
+            // every other number of a kind gets its own range over the kind's prepared number
+            foreach (var change in changes)
+            {
+                var kind = kindOf[KeyOf(change)];
+                if (ReferenceEquals(kind, change)) continue;
+                change.PreparedNumber = kind.PreparedNumber!.Duplicate;
+                change.PreparedEquationXml = kind.PreparedEquationXml;
             }
         }
         catch
@@ -409,13 +445,15 @@ internal sealed partial class WordNativeNumberingAdoptionPlan : IDisposable
         try
         {
             exact = entry.Host.Range;
+            var recoveryClock = System.Diagnostics.Stopwatch.StartNew();
             if (!_changes.Any(c => c.Entry == entry)) _recovery.Add(MathTypeLocalEditScope.Capture(_document, exact));
+            _recoveryMilliseconds += recoveryClock.ElapsedMilliseconds;
             if (kind != ChangeKind.TransferReset)
             {
                 number = WordNativeOmmlNumbering.ResolveNumberContentRange(exact);
                 GetParts(entry.Host, entry.Style, out ordinal, out prefix);
                 bookmarks = _document.Bookmarks;
-                foreach (var name in MathTypeLocalFragment.BookmarkNames(entry.Xml))
+                foreach (var name in NumberBookmarkNames(entry, number, bookmarks))
                 {
                     Bookmark? bookmark = null; Range? range = null;
                     try
@@ -445,6 +483,34 @@ internal sealed partial class WordNativeNumberingAdoptionPlan : IDisposable
         finally { Release(bookmarks); Release(prefix); Release(ordinal); Release(number); Release(exact); }
     }
 
+    // The bookmarks that may lie on an equation's number. Word lists them for the number's range (hidden _Ref
+    // bookmarks too, while ShowHidden is on): exporting the equation to read them took about 130 ms an equation in a
+    // 200-equation format change. WPS keeps the export.
+    private static List<string> NumberBookmarkNames(Entry entry, Range number, Bookmarks documentBookmarks)
+    {
+        if (OfficeHostEnvironment.IsWps) return MathTypeLocalFragment.BookmarkNames(entry.Xml).ToList();
+        var names = new List<string>();
+        var showHidden = documentBookmarks.ShowHidden;
+        Bookmarks? local = null;
+        try
+        {
+            if (!showHidden) documentBookmarks.ShowHidden = true;
+            local = number.Bookmarks;
+            for (var index = 1; index <= local.Count; index++)
+            {
+                Bookmark? bookmark = null;
+                try { bookmark = local[index]; names.Add(bookmark.Name); }
+                finally { Release(bookmark); }
+            }
+        }
+        finally
+        {
+            Release(local);
+            if (!showHidden) documentBookmarks.ShowHidden = false;
+        }
+        return names;
+    }
+
     internal string PrepareInsertionOmml(string semanticOmml)
     {
         if (!_insertionPosition.HasValue) throw new InvalidOperationException("This is not an insertion plan.");
@@ -460,10 +526,20 @@ internal sealed partial class WordNativeNumberingAdoptionPlan : IDisposable
     {
         if (_refresh is null) throw new ObjectDisposedException(nameof(WordNativeNumberingAdoptionPlan));
         if (inserted is not null) _refresh.AddInserted(inserted);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var done = 0;
         using (WordOperationMetrics.Measure("NativeNumbering.Adoption.ApplyChanges"))
-            foreach (var change in _changes.OrderBy(c => c.Entry.Start)) ApplyChange(change);
+            foreach (var change in _changes.OrderBy(c => c.Entry.Start))
+            {
+                ApplyChange(change);
+                if (++done % 50 == 0)
+                    WordDoubleClickHook.TraceMessage($"[omml-format] applied {done}/{_changes.Count} {clock.ElapsedMilliseconds} ms");
+            }
+        WordDoubleClickHook.TraceMessage($"[omml-format] changes {_changes.Count} {clock.ElapsedMilliseconds} ms");
         using (WordOperationMetrics.Measure("NativeNumbering.Adoption.RefreshApply"))
             _refresh.Apply(inserted is null ? 0 : 1);
+        if (_changes.Count > 0)
+            WordDoubleClickHook.TraceMessage($"[omml-format] refresh {clock.ElapsedMilliseconds} ms");
     }
 
     internal void VerifyRollback()
@@ -722,6 +798,7 @@ internal sealed partial class WordNativeNumberingAdoptionPlan : IDisposable
     }
 
     private bool _stopAtFirstEntry;
+    private long _recoveryMilliseconds;
 
     // Above this many equations in the document the search by "#" stays in use (see Capture).
     internal const int EquationVisitLimit = 1500;

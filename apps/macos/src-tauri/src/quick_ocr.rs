@@ -4,9 +4,8 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -363,30 +362,17 @@ fn wait_for_next_system_screenshot(
     Err("Waiting for the next system screenshot is currently supported on macOS only".to_string())
 }
 
-fn write_text_clipboard(text: &str) -> Result<(), String> {
+/// The pasteboard takes the text as Unicode. pbcopy did not: an app started from the Finder has no
+/// LANG, and pbcopy then reads its input as Mac Roman ("：" came out as "Ôºö").
+fn write_text_clipboard(app: &AppHandle, text: &str) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
-        let mut child = Command::new("/usr/bin/pbcopy")
-            .stdin(Stdio::piped())
-            .spawn()
-            .map_err(|error| format!("Unable to open the macOS clipboard: {error}"))?;
-        child
-            .stdin
-            .as_mut()
-            .ok_or_else(|| "Unable to access the macOS clipboard input".to_string())?
-            .write_all(text.as_bytes())
-            .map_err(|error| format!("Unable to write LaTeX to the clipboard: {error}"))?;
-        let status = child
-            .wait()
-            .map_err(|error| format!("Unable to finish the clipboard write: {error}"))?;
-        if !status.success() {
-            return Err("macOS rejected the LaTeX clipboard write".to_string());
-        }
-        Ok(())
+        crate::anywhere::copy_text_to_clipboard(app, text.to_string())
     }
 
     #[cfg(not(target_os = "macos"))]
     {
+        let _ = (app, text);
         Err("Silent OCR clipboard output is currently supported on macOS only".to_string())
     }
 }
@@ -854,7 +840,7 @@ async fn run_silent_ocr(app: AppHandle) {
         }
 
         emit_hud(&app, "running", "正在按当前源码格式复制 LaTeX…", 92);
-        write_text_clipboard(&formatted_latex)?;
+        write_text_clipboard(&app, &formatted_latex)?;
         emit_hud(&app, "success", "识别完成，LaTeX 已复制到剪贴板", 100);
         Ok(Some(()))
     }

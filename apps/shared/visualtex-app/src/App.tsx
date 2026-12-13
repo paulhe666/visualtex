@@ -191,7 +191,7 @@ function App() {
   const [updateError, setUpdateError] = useState("");
   const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
   const [automaticUpdatePrompt, setAutomaticUpdatePrompt] = useState(false);
-  // in-app updates (Windows): the download and installation, the Office programs to close first, an
+  // in-app updates (desktop apps): the download and installation, the Office programs to close first, an
   // update that did not finish
   const [nativeUpdateStatus, setNativeUpdateStatus] = useState<NativeUpdateStatus | null>(null);
   const [updateRunningApps, setUpdateRunningApps] = useState<string[]>([]);

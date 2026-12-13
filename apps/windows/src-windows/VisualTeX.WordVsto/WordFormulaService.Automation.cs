@@ -689,7 +689,7 @@ internal sealed partial class WordFormulaService
         var target = numbers.Value.FirstOrDefault(item => !string.IsNullOrEmpty(host.FormulaId)
                 && string.Equals(item.FormulaId, host.FormulaId, StringComparison.OrdinalIgnoreCase))
             ?? numbers.Value.FirstOrDefault(item => item.Position >= host.Range.Start && item.Position <= host.Range.End);
-        var text = target?.NumberText?.Trim().Trim('(', ')', ' ');
+        var text = target is null ? null : EquationNumberPattern.WithoutBrackets(target.NumberText);
         return string.IsNullOrEmpty(text) ? null : text;
     }
 

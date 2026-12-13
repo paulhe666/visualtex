@@ -37,6 +37,7 @@ public sealed partial class ThisAddIn
               <toggleButton id="VisualTeX.WordVsto.NumberFormatHeading1Dash" label="按章编号（1-1）" tag="heading1-dash" getPressed="GetEquationNumberFormatPressed" onAction="OnEquationNumberFormatChanged" />
               <toggleButton id="VisualTeX.WordVsto.NumberFormatHeading2Dot" label="按节编号（1.1.1）" tag="heading2-dot" getPressed="GetEquationNumberFormatPressed" onAction="OnEquationNumberFormatChanged" />
               <toggleButton id="VisualTeX.WordVsto.NumberFormatHeading2Dash" label="按节编号（1.1-1）" tag="heading2-dash" getPressed="GetEquationNumberFormatPressed" onAction="OnEquationNumberFormatChanged" />
+              <toggleButton id="VisualTeX.WordVsto.NumberFormatCustom" getLabel="GetCustomNumberFormatLabel" tag="custom" getPressed="GetEquationNumberFormatPressed" onAction="OnCustomEquationNumberFormat" />
             </menu>
             <button id="VisualTeX.WordVsto.InsertReference" label="插入公式引用" screentip="插入公式引用" supertip="从当前文档带编号的公式中选择一个，在光标处插入随编号自动更新的引用。" imageMso="CrossReference" onAction="OnInsertEquationReference" />
           </box>
@@ -130,6 +131,7 @@ public sealed partial class ThisAddIn
               <toggleButton id="VisualTeX.WordVsto.NumberFormatHeading1Dash" label="By chapter (1-1)" tag="heading1-dash" getPressed="GetEquationNumberFormatPressed" onAction="OnEquationNumberFormatChanged" />
               <toggleButton id="VisualTeX.WordVsto.NumberFormatHeading2Dot" label="By section (1.1.1)" tag="heading2-dot" getPressed="GetEquationNumberFormatPressed" onAction="OnEquationNumberFormatChanged" />
               <toggleButton id="VisualTeX.WordVsto.NumberFormatHeading2Dash" label="By section (1.1-1)" tag="heading2-dash" getPressed="GetEquationNumberFormatPressed" onAction="OnEquationNumberFormatChanged" />
+              <toggleButton id="VisualTeX.WordVsto.NumberFormatCustom" getLabel="GetCustomNumberFormatLabel" tag="custom" getPressed="GetEquationNumberFormatPressed" onAction="OnCustomEquationNumberFormat" />
             </menu>
             <button id="VisualTeX.WordVsto.InsertReference" label="Insert Equation Reference" screentip="Insert an equation reference" supertip="Choose a numbered equation of this document and insert, at the cursor, a reference that follows its number." imageMso="CrossReference" onAction="OnInsertEquationReference" />
           </box>

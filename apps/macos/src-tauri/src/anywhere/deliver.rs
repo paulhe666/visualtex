@@ -387,7 +387,7 @@ fn percent_decode(path: &str) -> String {
 
 /// Without the Accessibility permission: leave the formula on the clipboard
 /// for the user to paste.
-pub(super) fn copy(app: &AppHandle, text: String) -> Result<(), String> {
+pub(crate) fn copy(app: &AppHandle, text: String) -> Result<(), String> {
     let (wrote, _) = on_main(app, move || write_text(&NSPasteboard::generalPasteboard(), &text, false))?;
     if wrote {
         Ok(())

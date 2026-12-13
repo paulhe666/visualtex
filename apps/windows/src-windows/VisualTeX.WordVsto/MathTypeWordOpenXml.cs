@@ -88,33 +88,20 @@ internal static class MathTypeWordOpenXml
     /// MathType number: MathType's Update/Insert Reference commands continue to
     /// understand it and VisualTeX does not introduce a parallel sequence.
     /// </summary>
-    internal static NumberTemplate CreateVisualTeXNumberTemplate(string? formatId)
+    internal static NumberTemplate CreateVisualTeXNumberTemplate(string? formatId) =>
+        // The five presets are MathType formats ((#E1), (#C1.#E1), (#C1-#E1), (#C1.#S1.#E1), (#C1.#S1-#E1)); at heading
+        // level 2 the chapter and section stay joined by '.', the preset's separator goes before MTEqn (1.1-1).
+        CreateNumberTemplate(EquationNumberFormat.Resolve(formatId).Pattern);
+
+    /// <summary>
+    /// The MTPlaceRef template of a MathType number format, exactly as MathType's Insert Equation Number writes it
+    /// (measured with MathType 6.9; see EquationNumberPattern.MathTypePlaceRefParts).
+    /// </summary>
+    internal static NumberTemplate CreateNumberTemplate(EquationNumberPattern pattern)
     {
-        var format = EquationNumberFormat.Resolve(formatId);
         var template = new NumberTemplate();
-        template.Segments.Add(NumberSegment.Text(" \\* MERGEFORMAT "));
-        template.Segments.Add(NumberSegment.Field(" SEQ MTEqn \\h \\* MERGEFORMAT "));
-        template.Segments.Add(NumberSegment.Text("("));
-        if (format.HeadingLevel >= 1)
-        {
-            template.Segments.Add(NumberSegment.Field(
-                " SEQ MTChap \\c \\* Arabic \\* MERGEFORMAT "));
-            // Keep VisualTeX's document-wide preset identical across OMML,
-            // VisualTeX OLE and MathType-native fields. At heading level 2 the
-            // chapter/section delimiter remains '.', while the configured
-            // separator is used immediately before MTEqn (for example 1.1-1).
-            template.Segments.Add(NumberSegment.Text(
-                format.HeadingLevel == 1 ? format.Separator : "."));
-        }
-        if (format.HeadingLevel >= 2)
-        {
-            template.Segments.Add(NumberSegment.Field(
-                " SEQ MTSec \\c \\* Arabic \\* MERGEFORMAT "));
-            template.Segments.Add(NumberSegment.Text(format.Separator));
-        }
-        template.Segments.Add(NumberSegment.Field(
-            " SEQ MTEqn \\c \\* Arabic \\* MERGEFORMAT "));
-        template.Segments.Add(NumberSegment.Text(")"));
+        foreach (var (isField, value) in pattern.MathTypePlaceRefParts())
+            template.Segments.Add(isField ? NumberSegment.Field(value) : NumberSegment.Text(value));
         return template;
     }
 
@@ -295,6 +282,9 @@ internal static class MathTypeWordOpenXml
         var positions = new Dictionary<string, (int Start, int End)>();
         var text = new System.Text.StringBuilder();
         var fieldResults = new Stack<bool>();
+        // where the first shown number begins and the last ends (the format's opening and closing text lie outside)
+        var firstNumber = -1;
+        var lastNumberEnd = -1;
         foreach (var node in nodes)
         {
             var id = (string?)node.Attribute(WordNamespace + "id") ?? "";
@@ -322,16 +312,21 @@ internal static class MathTypeWordOpenXml
                     if (fieldResults.Count == 1
                         && token.Value.IndexOf("MACROBUTTON MTPlaceRef", StringComparison.OrdinalIgnoreCase) < 0)
                         text.Append(token.Value);
-                    else if (fieldResults.Count > 1 && fieldResults.Peek()) text.Append(token.Value);
+                    else if (fieldResults.Count > 1 && fieldResults.Peek())
+                    {
+                        if (firstNumber < 0) firstNumber = text.Length;
+                        text.Append(token.Value);
+                        lastNumberEnd = text.Length;
+                    }
                 }
             }
         }
         var visible = text.ToString();
-        if (fieldResults.Count != 0 || visible.Length < 3 || visible[0] != '(' || visible[visible.Length - 1] != ')')
-            throw new InvalidDataException("The compatibility alias owner has no complete parenthesized MathType number.");
+        if (fieldResults.Count != 0 || firstNumber <= 0 || lastNumberEnd < 0 || lastNumberEnd >= visible.Length)
+            throw new InvalidDataException("The compatibility alias owner has no complete bracketed MathType number.");
         foreach (var id in aliases.Keys)
-            if (!positions.TryGetValue(id, out var span) || span.Start != 1 || span.End != visible.Length - 1)
-                throw new InvalidDataException("A compatibility alias must cover exactly the MathType number without parentheses.");
+            if (!positions.TryGetValue(id, out var span) || span.Start != firstNumber || span.End != lastNumberEnd)
+                throw new InvalidDataException("A compatibility alias must cover exactly the MathType number without its brackets.");
     }
 
     internal static Fragment Read(Word.InlineShape shape)
@@ -877,8 +872,18 @@ internal static class MathTypeWordOpenXml
             bookmarksInserted = true;
         }
 
-        foreach (var segment in template.Segments)
+        // The number-only alias (a VisualTeX reference target kept through a conversion) covers the number between
+        // the format's opening text (the first literal after the hidden increment, '(' for the presets) and its
+        // closing text (the last literal, ')').
+        var segmentList = template.Segments;
+        var hiddenIndex = segmentList.FindIndex(segment => segment.IsField && IsHiddenMathTypeSequenceInstruction(segment.Value));
+        var openingIndex = segmentList.FindIndex(Math.Max(0, hiddenIndex), segment => !segment.IsField
+            && !IsOuterMergeFormatSegment(segment.Value) && !string.IsNullOrEmpty(segment.Value));
+        var closingIndex = segmentList.FindLastIndex(segment => !segment.IsField
+            && !IsOuterMergeFormatSegment(segment.Value) && !string.IsNullOrEmpty(segment.Value));
+        for (var segmentIndex = 0; segmentIndex < segmentList.Count; segmentIndex++)
         {
+            var segment = segmentList[segmentIndex];
             if (!segment.IsField)
             {
                 // Legacy in-memory templates keep the outer MERGEFORMAT switch as
@@ -887,13 +892,13 @@ internal static class MathTypeWordOpenXml
                     || string.IsNullOrEmpty(segment.Value))
                     continue;
                 if (hiddenIncrementCount > 0) InsertBookmarkStarts();
-                if (segment.Value == ")" && numberAliasIds.Count > 0)
+                if (segmentIndex == closingIndex && segmentIndex != openingIndex && numberAliasIds.Count > 0)
                 {
                     nodes.AddRange(bookmarkEnds.Where(IsNumberAliasNode).Select(node => new XElement(node)));
                     numberAliasesEnded = true;
                 }
                 nodes.Add(InstructionRun(segment.Value));
-                if (segment.Value == "(" && numberAliasIds.Count > 0)
+                if (segmentIndex == openingIndex && numberAliasIds.Count > 0)
                 {
                     nodes.AddRange(bookmarkStarts.Where(IsNumberAliasNode).Select(node => new XElement(node)));
                     numberAliasesStarted = true;

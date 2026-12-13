@@ -581,11 +581,23 @@ internal static class MathTypeEquationReferences
         {
             if (visibleRange.End - visibleRange.Start < 2)
                 throw new InvalidDataException("The MathType visible number has no paired delimiters.");
-            first = document.Range(visibleRange.Start, visibleRange.Start + 1);
-            last = document.Range(visibleRange.End - 1, visibleRange.End);
-            if (first.Text != "(" || last.Text != ")")
-                throw new InvalidDataException("The VisualTeX compatibility alias must own only the number inside MathType's parentheses.");
-            return document.Range(visibleRange.Start + 1, visibleRange.End - 1);
+            // the document format's opening and closing text ('(' and ')' for the presets)
+            var pattern = EquationNumberFormat.Resolve(WordEquationNumberFormatAuthority.Resolve(document)).Pattern;
+            var opening = pattern.Opening.Length > 0 ? pattern.Opening : "(";
+            var closing = pattern.Closing.Length > 0 ? pattern.Closing : ")";
+            if (visibleRange.End - visibleRange.Start <= opening.Length + closing.Length) { opening = "("; closing = ")"; }
+            first = document.Range(visibleRange.Start, visibleRange.Start + opening.Length);
+            last = document.Range(visibleRange.End - closing.Length, visibleRange.End);
+            if (first.Text != opening || last.Text != closing)
+            {
+                Release(first); Release(last);
+                (opening, closing) = ("(", ")");
+                first = document.Range(visibleRange.Start, visibleRange.Start + 1);
+                last = document.Range(visibleRange.End - 1, visibleRange.End);
+                if (first.Text != opening || last.Text != closing)
+                    throw new InvalidDataException("The VisualTeX compatibility alias must own only the number inside MathType's brackets.");
+            }
+            return document.Range(visibleRange.Start + opening.Length, visibleRange.End - closing.Length);
         }
         finally { Release(last); Release(first); }
     }

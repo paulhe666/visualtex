@@ -1,7 +1,8 @@
-//! Settings > Keyboard shortcuts > Formula input method, "Switch to English input in formulas" (as on Windows): a
-//! formula the shortcut opens is typed in English, the input source an ASCII-capable keyboard layout while it is open
-//! and the one it had back when it ends. In VisualTeX's own document, and in the pasting strip without the input
-//! method (with it, the input method takes the formula's keys: nothing is switched).
+//! Settings > Keyboard shortcuts > Formula input method, "Switch to English input in formulas" (as on Windows). In
+//! VisualTeX's own document the input source follows the caret (document/documentFormulaShortcut.ts): an ASCII-capable
+//! keyboard layout when it goes into a formula, the Chinese input source used in the body text when it goes back there.
+//! In the pasting strip without the input method a formula is typed in English and the input source it had comes back
+//! when it ends (with the input method, the input method takes the formula's keys: nothing is switched).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -36,27 +37,69 @@ pub(super) fn set_enabled(app: &AppHandle, on: bool) -> Result<(), String> {
     std::fs::write(&path, if on { "true" } else { "false" }).map_err(|error| format!("The setting could not be saved: {error}"))
 }
 
-/// The input source the document's formula switched from, to give back.
-static DOCUMENT_SOURCE: Mutex<Option<String>> = Mutex::new(None);
+/// Where the Chinese input source of the document's body text is kept (the one a formula last switched from).
+const CHINESE_SOURCE_FILE: &str = "anywhere-chinese-input.txt";
 
-/// English for a formula the shortcut opened in the main window's document, when the setting is on and the input
-/// source is not an ASCII-capable layout already: true when it was switched (or still is, for an earlier formula).
-pub(super) fn select_for_document(app: &AppHandle) -> bool {
+/// The input source the document's body text is typed in: the one going into a formula last switched from.
+static CHINESE_SOURCE: Mutex<Option<String>> = Mutex::new(None);
+
+fn chinese_source(app: &AppHandle) -> Option<String> {
+    let mut source = CHINESE_SOURCE.lock().ok()?;
+    if source.is_none() {
+        *source = app
+            .path()
+            .app_data_dir()
+            .ok()
+            .and_then(|folder| std::fs::read_to_string(folder.join(CHINESE_SOURCE_FILE)).ok())
+            .map(|text| text.trim().to_string())
+            .filter(|id| !id.is_empty());
+    }
+    source.clone()
+}
+
+fn remember_chinese_source(app: &AppHandle, id: &str) {
+    if let Ok(mut source) = CHINESE_SOURCE.lock() {
+        if source.as_deref() == Some(id) {
+            return;
+        }
+        *source = Some(id.to_string());
+    }
+    if let Ok(folder) = app.path().app_data_dir() {
+        let _ = std::fs::create_dir_all(&folder);
+        let _ = std::fs::write(folder.join(CHINESE_SOURCE_FILE), id);
+    }
+}
+
+/// The caret went into a formula of the main window's document: an ASCII-capable layout, when the setting is on and
+/// the input source is not one already (the one it was is the body text's Chinese input source from now on). True
+/// when it was switched.
+pub(super) fn english_for_document(app: &AppHandle) -> bool {
     if !enabled(app) {
         return false;
     }
-    let Ok(mut source) = DOCUMENT_SOURCE.lock() else { return false };
-    if source.is_some() {
-        return true;
-    }
-    *source = super::ime::select_ascii(app);
-    super::log(&format!("english input (document): {}", source.as_deref().map(|id| format!("from {id}")).unwrap_or_else(|| "not switched".to_string())));
-    source.is_some()
+    let Some(from) = super::ime::select_ascii(app) else {
+        super::log("english input (document): already an ASCII layout");
+        return false;
+    };
+    remember_chinese_source(app, &from);
+    super::log(&format!("english input (document): from {from}"));
+    true
 }
 
-/// The input source the document's formula switched from, back.
-pub(super) fn restore_for_document(app: &AppHandle) {
-    let Some(id) = DOCUMENT_SOURCE.lock().ok().and_then(|mut source| source.take()) else { return };
-    super::ime::restore(app, &id);
-    super::log(&format!("english input (document): {id} back"));
+/// The caret went back to the body text: the Chinese input source used there, when the setting is on and the input
+/// source is an ASCII-capable layout now (another input source the user chose stays). True when it was switched.
+pub(super) fn chinese_for_document(app: &AppHandle) -> bool {
+    if !enabled(app) {
+        return false;
+    }
+    let Some(id) = chinese_source(app) else {
+        super::log("english input (document): no Chinese input source known yet");
+        return false;
+    };
+    if super::ime::current_is_ascii(app) != Some(true) {
+        return false;
+    }
+    let switched = super::ime::select_source(app, &id);
+    super::log(&format!("english input (document): {id} for the body text ({})", if switched { "ok" } else { "refused" }));
+    switched
 }

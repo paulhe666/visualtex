@@ -16,13 +16,20 @@ export interface CaretSnapshot {
   collapsed: boolean;
 }
 
-/** An atom as the alignment compares it: what it is and where in the structure. */
+function branchOf(atom: CoreAtom): string {
+  return Array.isArray(atom.parentBranch) ? atom.parentBranch.join(",") : atom.parentBranch ?? "";
+}
+
+/**
+ * An atom as the alignment compares it: what it is and where in the structure, the structures around it included.
+ * (By depth alone the empty start of a new \operatorname{Tr} matched the start of the ( ) after it, where the caret
+ * was, and the caret went in front of Tr.)
+ */
 function describe(atom: CoreAtom | undefined): string {
   if (!atom) return "";
-  let depth = 0;
-  for (let p = atom.parent; p; p = p.parent) depth++;
-  const branch = Array.isArray(atom.parentBranch) ? atom.parentBranch.join(",") : atom.parentBranch ?? "";
-  return `${atom.type ?? ""}|${atom.value ?? ""}|${atom.command ?? ""}|${branch}|${depth}`;
+  let path = "";
+  for (let child = atom, p = atom.parent; p; child = p, p = p.parent) path += `<${p.type ?? ""}:${p.command ?? ""}:${branchOf(child)}`;
+  return `${atom.type ?? ""}|${atom.value ?? ""}|${atom.command ?? ""}${path}`;
 }
 
 function describeAll(model: CoreModel): string[] {

@@ -41,7 +41,7 @@ internal static partial class WordVisualTeXParagraphNumbering
                 IsHiddenSequenceInstruction(segment.Value) ? null : "1"));
             fieldSegments.Add((index, segment.Value));
         }
-        runs.Add(WpsFieldXml.Instruction(")"));
+        runs.Add(WpsFieldXml.Instruction(ClosingText(plan)));
         runs.Add(WpsFieldXml.FieldChar("end"));
 
         WpsFieldXml.InsertRuns(document, position, runs);

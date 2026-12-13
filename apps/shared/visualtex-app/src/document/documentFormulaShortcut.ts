@@ -54,44 +54,38 @@ export function watchFormulaShortcut(handle: (display: boolean, keyPress?: Keybo
   };
 }
 
-/** How often the formulas are looked at while English is on; one never opened within ENGLISH_OPEN_WAIT gives it back. */
-const ENGLISH_CHECK_MS = 100;
-const ENGLISH_OPEN_WAIT_MS = 1500;
-let englishOn = false;
+/** How often the caret's place is looked at. */
+const PLACE_CHECK_MS = 100;
+
+/** Where the document's caret is for the input method: in a formula, in the body text, or neither (the window or the
+ *  document does not have the keyboard). */
+export type InputPlace = "formula" | "body" | null;
 
 /**
- * A formula the shortcut opened is typed in English when Settings > Keyboard shortcuts > Formula input method says so:
- * the backend switches the input method to English (anywhere_own_formula_input; nothing when it types Latin letters
- * already) and gives the one it had back once no formula of the document is open (`formulaOpen`; an arrow from one
- * formula into the next keeps English) or the window loses the keyboard.
+ * Settings > Keyboard shortcuts > Formula input method, "Switch to English input in formulas", in VisualTeX's own
+ * document: the input method follows the caret. Going into a formula (opened by the shortcut, by "$$", a click or an
+ * arrow) switches it to English, going back to the body text to the Chinese input method used there
+ * (anywhere_own_formula_input english true / false; the backend does nothing when the setting is off). Only going
+ * somewhere switches: in between, the user's own switching stands. The document or the window getting the keyboard
+ * back counts as going to where the caret is. Returns the undoing.
  */
-export function englishWhileFormulaOpen(formulaOpen: () => boolean): void {
-  if (!isTauri() || englishOn) return;
-  englishOn = true;
-  void invoke<boolean>("anywhere_own_formula_input", { english: true }).then(
-    (switched) => {
-      if (!switched) {
-        englishOn = false;
-        return;
-      }
-      const started = performance.now();
-      let opened = false;
-      const end = () => {
-        window.clearInterval(timer);
-        window.removeEventListener("blur", end);
-        englishOn = false;
-        void invoke("anywhere_own_formula_input", { english: false }).catch(() => undefined);
-      };
-      const timer = window.setInterval(() => {
-        if (formulaOpen()) opened = true;
-        else if (opened || performance.now() - started > ENGLISH_OPEN_WAIT_MS) end();
-      }, ENGLISH_CHECK_MS);
-      window.addEventListener("blur", end);
-    },
-    () => {
-      englishOn = false;
-    },
-  );
+export function followFormulaInputMethod(place: () => InputPlace): () => void {
+  if (!isTauri()) return () => undefined;
+  let last: InputPlace = null;
+  const check = () => {
+    const now = window.document.hasFocus() ? place() : null;
+    if (now === last) return;
+    last = now;
+    if (now) void invoke<boolean>("anywhere_own_formula_input", { english: now === "formula" }).catch(() => undefined);
+  };
+  const timer = window.setInterval(check, PLACE_CHECK_MS);
+  window.addEventListener("focus", check);
+  window.addEventListener("blur", check);
+  return () => {
+    window.clearInterval(timer);
+    window.removeEventListener("focus", check);
+    window.removeEventListener("blur", check);
+  };
 }
 
 /** Another text field of the window has the keyboard (the source panel, a search box, a dialog's input). */

@@ -15,6 +15,7 @@ import { bareSvgFontFamilies } from "./svgFontFamilies.ts";
 import { normalizeMathLiveCanonicalUprightCommands } from "../editor/normalizeChineseLatex.ts";
 import { normalizeExtendedIntegralLatexCommands } from "../math/extendedIntegralCompatibility.ts";
 import { normalizeTensorIndexCommands } from "../math/tensorIndexCompatibility.ts";
+import { normalizeForeignLatex } from "../math/foreignLatexCompatibility.ts";
 import {
   isSingleCompleteLatexEnvironment,
   unwrapSingleLatexDisplayMath,
@@ -138,7 +139,7 @@ function joinFormulaRows(normalized: string) {
 function prepareLatex(latex: string) {
   const normalized = normalizeMathLiveCanonicalUprightCommands(
     normalizeExtendedIntegralLatexCommands(
-      normalizePackageLatexCommands(normalizeTensorIndexCommands(latex.replace(/\r\n?/g, "\n"))),
+      normalizePackageLatexCommands(normalizeTensorIndexCommands(normalizeForeignLatex(latex.replace(/\r\n?/g, "\n")))),
     ),
   ).trim();
   if (!normalized) throw new Error("Cannot export an empty formula.");

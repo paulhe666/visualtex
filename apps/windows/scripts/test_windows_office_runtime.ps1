@@ -1098,10 +1098,14 @@ function Test-OfficeComAddIn {
     param(
         [ValidateSet("Word", "PowerPoint")][string]$HostName,
         [string]$ProgId,
-        [int]$StartupTimeoutSeconds = 15
+        # Third-party add-ins and Office's own startup questions (safe mode, "an add-in has a problem") can
+        # hold the start well past 15 seconds; Office registers in the ROT only once they are answered.
+        [int]$StartupTimeoutSeconds = 60,
+        [int]$QuitTimeoutSeconds = 15
     )
     $application = $null
     $startedProcess = $null
+    $startupTimedOut = $false
     $officeExecutable = ""
     $addIns = $null
     $addIn = $null
@@ -1126,7 +1130,8 @@ function Test-OfficeComAddIn {
             } catch { $application = $null }
         } while ($null -eq $application -and [DateTimeOffset]::UtcNow -lt $attachDeadline)
         if ($null -eq $application) {
-            throw "The normally started $HostName desktop application did not register '$rotProgId' in the Running Object Table within $StartupTimeoutSeconds seconds."
+            $startupTimedOut = $true
+            throw "The normally started $HostName desktop application did not finish starting (no '$rotProgId' in the Running Object Table) within $StartupTimeoutSeconds seconds; an Office dialog may be waiting for an answer. $HostName was left open."
         }
 
         $stage = "enumerate-com-addins"
@@ -1229,6 +1234,7 @@ function Test-OfficeComAddIn {
             enumerated = $null -ne $addIn
             connected = $false
             connectAttempted = $connectAttempted
+            startupTimedOut = $startupTimedOut
             description = if ($null -ne $addIn) { [string]$addIn.Description } else { "" }
             discoveredProgIds = @($inventory | ForEach-Object { $_.progId })
             inventory = $inventory
@@ -1236,7 +1242,7 @@ function Test-OfficeComAddIn {
             startupMode = "desktop-executable-rot"
             executable = $officeExecutable
             processId = if ($null -ne $startedProcess) { $startedProcess.Id } else { $null }
-            error = $_.Exception.ToString()
+            error = if ($startupTimedOut) { $_.Exception.Message } else { $_.Exception.ToString() }
         }
     } finally {
         if ($null -ne $application) {
@@ -1247,9 +1253,13 @@ function Test-OfficeComAddIn {
         Release-ComObject $application
         [GC]::Collect()
         [GC]::WaitForPendingFinalizers()
+        # Office only gets the time to quit on its own: a killed Office asks about safe mode at its next
+        # start. One that never finished starting is left open (its dialog is the user's to answer); a
+        # kill there would only bring the same dialog back next time.
         if ($null -ne $startedProcess) {
             try {
-                if (-not $startedProcess.HasExited -and -not $startedProcess.WaitForExit(3000)) {
+                if (-not $startupTimedOut -and -not $startedProcess.HasExited -and
+                    -not $startedProcess.WaitForExit($QuitTimeoutSeconds * 1000)) {
                     Stop-Process -Id $startedProcess.Id -Force -ErrorAction SilentlyContinue
                 }
             } catch { }
@@ -1425,21 +1435,29 @@ try {
         }
         Write-Host "[SKIP] Word/PowerPoint COMAddIn.Connect - companion-only verification does not launch Office."
     } else {
+        # An Office that never finished starting is its own failure: the add-in was never asked.
+        function Add-OfficeConnectCheck([string]$HostName, [object]$Result) {
+            if ($Result.startupTimedOut) {
+                Add-Check "$HostName startup" $false ([string]$Result.error)
+            } else {
+                Add-Check "$HostName COMAddIn.Connect" ([bool]$Result.connected) $(if ($Result.connected) { "True" } else { "False; $($Result.error)" })
+            }
+        }
         $wordResult = Test-OfficeComAddIn Word "VisualTeX.WordVsto"
-        Add-Check "Word COMAddIn.Connect" ([bool]$wordResult.connected) $(if ($wordResult.connected) { "True" } else { "False; $($wordResult.error)" })
+        Add-OfficeConnectCheck Word $wordResult
         $wordLoadBehaviorAfter = Get-LoadBehavior Word $script:resolvedOfficePlatform
         Add-Check "Word LoadBehavior after startup" ($wordLoadBehaviorAfter -eq 3) "Before=$wordLoadBehaviorBefore; After=$wordLoadBehaviorAfter"
 
         $powerPointResult = Test-OfficeComAddIn PowerPoint "VisualTeX.PowerPointVsto"
-        Add-Check "PowerPoint COMAddIn.Connect" ([bool]$powerPointResult.connected) $(if ($powerPointResult.connected) { "True" } else { "False; $($powerPointResult.error)" })
+        Add-OfficeConnectCheck PowerPoint $powerPointResult
         $powerPointLoadBehaviorAfter = Get-LoadBehavior PowerPoint $script:resolvedOfficePlatform
         Add-Check "PowerPoint LoadBehavior after startup" ($powerPointLoadBehaviorAfter -eq 3) "Before=$powerPointLoadBehaviorBefore; After=$powerPointLoadBehaviorAfter"
 
-        if (-not $wordResult.connected) {
+        if (-not $wordResult.connected -and -not $wordResult.startupTimedOut) {
             $wordDisabledItems = @(Get-DisabledItems Word)
             Write-Warning "Word add-in did not connect. LoadBehavior after startup=$wordLoadBehaviorAfter; DisabledItems=$($wordDisabledItems | ConvertTo-Json -Depth 5 -Compress)"
         }
-        if (-not $powerPointResult.connected) {
+        if (-not $powerPointResult.connected -and -not $powerPointResult.startupTimedOut) {
             $powerPointDisabledItems = @(Get-DisabledItems PowerPoint)
             Write-Warning "PowerPoint add-in did not connect. LoadBehavior after startup=$powerPointLoadBehaviorAfter; DisabledItems=$($powerPointDisabledItems | ConvertTo-Json -Depth 5 -Compress)"
         }

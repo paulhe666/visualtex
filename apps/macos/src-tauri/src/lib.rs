@@ -20,6 +20,7 @@ mod office;
 mod quick_ocr;
 mod svg_font_stabilizer;
 mod system_math_glyphs;
+mod updater;
 
 const ACTIVE_THEME_FILE: &str = "active-theme.txt";
 const THEME_CHANGED_EVENT: &str = "visualtex-theme-changed";
@@ -679,6 +680,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .manage(ocr_state)
         .manage(quick_ocr_state)
+        .manage(updater::UpdaterState::default())
         .setup(move |app| {
             let setup_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
                 || -> Result<(), Box<dyn std::error::Error>> {
@@ -712,6 +714,9 @@ pub fn run() {
                             }
                         });
                     }
+
+                    // what the last in-app update did; its leftovers go
+                    updater::start(app.handle());
 
                     // Set the application icon while setup is still on AppKit's main
                     // thread. Background-agent launches may stay accessory-only for a
@@ -805,6 +810,12 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             write_export_file,
+            updater::common::check_for_update,
+            updater::common::download_update,
+            updater::common::cancel_update_download,
+            updater::install_update,
+            updater::common::get_update_status,
+            updater::common::take_update_outcome,
             read_image_file,
             document_export::read_import_file,
             document_export::fetch_image_url,

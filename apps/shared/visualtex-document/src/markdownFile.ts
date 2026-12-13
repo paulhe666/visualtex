@@ -18,6 +18,7 @@ import { imageEntry, isImageLine, resolveImageSource, setImageFileResolver } fro
 import { FORMULA_JOINER, fileBlockWriter, ownImageWidth, readMarkdown } from "./markdown.ts";
 import { withoutMarkdownSyntax } from "./markdownLive.ts";
 import { parsePageCommand } from "./pageCommands.ts";
+import { frontMatterEnd } from "./cm5Markdown.ts";
 import { DOCUMENT_SETTING_ATTRS, ownEquationTag, type DocumentSettings } from "./settings.ts";
 import { captionAfter, tableAfter, tableAt, tableEnd, toSourceDocument, withHeadings } from "./sourceMarkdown.ts";
 import { captionLabelLength } from "./figures.ts";
@@ -498,9 +499,8 @@ function readRows(context: ReadContext, all: string[], end: number): Item[] {
   const rows = end === all.length ? all : all.slice(0, end);
   const items: Item[] = [];
   let fence: string | null = null;
-  // front matter: "---" on the first row to the next "---" (or "...")
-  let front = -1;
-  if (rows[0] === "---") front = rows.findIndex((row, i) => i > 0 && i < end && (row === "---" || row === "..."));
+  // front matter: "---" on the first row to the next "---" (or "...") around YAML (cm5Markdown.ts frontMatterEnd)
+  const front = frontMatterEnd(rows);
   for (let i = 0; i < end; i++) {
     const row = rows[i];
     if (i <= front) {

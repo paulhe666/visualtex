@@ -649,7 +649,7 @@ pub(crate) fn word_numbering_user_preferences() -> (bool, String) {
         WORD_USER_PREFERENCES_KEY,
         WORD_DEFAULT_NUMBER_FORMAT_VALUE,
     )
-    .map(|value| normalize_word_number_format(&value).to_string())
+    .map(|value| normalize_word_number_format(&value))
     .unwrap_or_else(|| "continuous".to_string());
     (numbered, format)
 }
@@ -666,17 +666,24 @@ pub(crate) fn set_word_numbering_user_preferences(
     registry_set_string(
         WORD_USER_PREFERENCES_KEY,
         WORD_DEFAULT_NUMBER_FORMAT_VALUE,
-        normalize_word_number_format(format),
+        &normalize_word_number_format(format),
     )
 }
 
-fn normalize_word_number_format(value: &str) -> &'static str {
-    match value.trim() {
-        "heading1-dot" => "heading1-dot",
-        "heading1-dash" => "heading1-dash",
-        "heading2-dot" => "heading2-dot",
-        "heading2-dash" => "heading2-dash",
-        _ => "continuous",
+/// A preset id, or custom:<format> as the Word add-in writes it (the add-in
+/// checks the format itself and numbers continuously when it cannot use it).
+fn normalize_word_number_format(value: &str) -> String {
+    let value = value.trim();
+    match value {
+        "heading1-dot" | "heading1-dash" | "heading2-dot" | "heading2-dash" => value.to_string(),
+        _ if value.len() > "custom:".len()
+            && value.starts_with("custom:")
+            && value.chars().count() <= "custom:".len() + 255
+            && !value.chars().any(char::is_control) =>
+        {
+            value.to_string()
+        }
+        _ => "continuous".to_string(),
     }
 }
 

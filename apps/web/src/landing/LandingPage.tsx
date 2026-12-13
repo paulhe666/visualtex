@@ -4,7 +4,7 @@ import { layoutFormulaField } from "./formulaField";
 import { applyLandingDocumentMeta, detectLandingLang, saveLandingLang, type LandingLang } from "./i18n";
 import { SupportCodes } from "./SupportCodes";
 
-const VERSION = "1.3.2";
+const VERSION = "1.3.3";
 const DOWNLOAD_BASE = `https://download.visualtex.pauljianliao.com/visualtex-downloads/releases/v${VERSION}`;
 /** The OCR model pack the app downloads itself; here for installing it from a file. */
 const OCR_MODEL_PACK = "https://download.visualtex.pauljianliao.com/ocr-models/mathcraft-int8/VisualTeX-OCR-MathCraft-int8-v1.zip";

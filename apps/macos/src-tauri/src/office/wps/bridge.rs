@@ -531,6 +531,7 @@ fn router(bridge: Arc<Bridge>) -> Router {
         .route("/wps/v1/numbers/restyle", post(restyle_numbers))
         .route("/wps/v1/numbers/equations", post(renumber_equations))
         .route("/wps/v1/numbering/preference", post(write_numbering_preference))
+        .route("/wps/v1/ask-text", post(ask_text))
         .route("/wps/v1/images/numbered", post(numbered_image_metadata))
         .route("/wps/v1/images/letter-fonts", post(image_letter_fonts))
         .route("/wps/v1/formulas/latex", post(formula_metadata_latex))
@@ -1293,7 +1294,8 @@ struct NumberingBody {
 /// Word add-in keeps it ("mode|separator").
 fn numbering_preference() -> Option<String> {
     let bytes = std::fs::read(numbering_preference_path()?).ok()?;
-    (bytes.len() <= 256).then(|| String::from_utf8_lossy(&bytes).into_owned())
+    // "mode|separator" and a custom format of up to 255 characters.
+    (bytes.len() <= 1024).then(|| String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// The numbered equation for a planned number: the Session's equation body
@@ -1367,8 +1369,10 @@ async fn numbering(State(bridge): State<Arc<Bridge>>, Path(id): Path<String>, Js
                 "style": style,
                 "plan": plan,
                 "increment": image_increment_instruction(plan.restart_at_one),
-                "current": image_current_instruction(),
+                "current": image_current_instruction(&style),
                 "nextIncrement": next_increment,
+                // A custom format the document does not record yet is written with its first number.
+                "mathTypeAdvanced": !super::number_pattern::mathtype_dialog_shows(&style.math_type_format()).0,
             }))
             .into_response()
         }
@@ -1397,13 +1401,26 @@ fn numbering_preference_path() -> Option<PathBuf> {
     Some(PathBuf::from(home).join("Library/Application Scripts/com.microsoft.Word/VisualTeXNumberingPreference.txt"))
 }
 
-/// A numbering style the user chose ("编号格式"): mode and "." or "-".
-fn chosen_style(mode: Option<&str>, separator: Option<&str>) -> Result<Option<NumberingStyle>, String> {
+/// A numbering style the user chose ("编号格式"): mode and "." or "-", or a
+/// custom format (MathType's MTEquationNumber2 text), which decides both.
+fn chosen_style(
+    mode: Option<&str>,
+    separator: Option<&str>,
+    pattern: Option<&str>,
+) -> Result<Option<NumberingStyle>, String> {
+    if let Some(pattern) = pattern.filter(|pattern| !pattern.is_empty()) {
+        if let Some(problem) = super::number_pattern::problem(pattern) {
+            if super::number_pattern::preset_of(pattern).is_none() {
+                return Err(problem);
+            }
+        }
+        return Ok(NumberingStyle::from_pattern(pattern));
+    }
     let Some(mode) = mode.map(|mode| mode.trim().to_ascii_lowercase()) else { return Ok(None) };
     match mode.as_str() {
-        MODE_SEQUENCE => Ok(Some(NumberingStyle { mode, separator: ".".to_string() })),
+        MODE_SEQUENCE => Ok(Some(NumberingStyle::sequence())),
         MODE_CHAPTER | MODE_SECTION => match separator.map(str::trim) {
-            Some(separator @ ("." | "-")) => Ok(Some(NumberingStyle { mode, separator: separator.to_string() })),
+            Some(separator @ ("." | "-")) => Ok(Some(NumberingStyle::preset(&mode, separator))),
             _ => Err("The equation number separator must be . or -".to_string()),
         },
         _ => Err("Unknown equation numbering mode".to_string()),
@@ -1419,20 +1436,29 @@ struct RestyleBody {
     mode: Option<String>,
     #[serde(default)]
     separator: Option<String>,
+    /// Its custom format, if it is one.
+    #[serde(default)]
+    pattern: Option<String>,
 }
 
 /// "更新公式编号" and "编号格式": the number every numbered equation and
 /// picture takes in the document's style, and which must be written again.
 async fn restyle_numbers(Json(body): Json<RestyleBody>) -> Response {
-    let style = match chosen_style(body.mode.as_deref(), body.separator.as_deref()) {
+    let style = match chosen_style(body.mode.as_deref(), body.separator.as_deref(), body.pattern.as_deref()) {
         Ok(Some(style)) => style,
         Ok(None) => numbering_style(&body.facts.style_facts(), numbering_preference().as_deref()),
         Err(error) => return bad_request(error),
     };
+    // Where MathType reads the format (MTEquationNumber2, MTCustomEquationNumber
+    // for one its dialog shows as Advanced): the add-in writes it after "编号格式".
+    let math_type_format = style.math_type_format();
+    let math_type_advanced = !super::number_pattern::mathtype_dialog_shows(&math_type_format).0;
     Json(json!({
         "style": style,
         "equations": restyle_equations(&body.facts, &style),
         "images": restyle_images(&body.facts, &style),
+        "mathTypeFormat": math_type_format,
+        "mathTypeAdvanced": math_type_advanced,
     }))
     .into_response()
 }
@@ -1825,12 +1851,14 @@ struct PreferenceBody {
     mode: String,
     #[serde(default)]
     separator: Option<String>,
+    #[serde(default)]
+    pattern: Option<String>,
 }
 
 /// The format chosen in "编号格式" becomes the default for documents without
 /// numbers, shared with the Word add-in (VTWriteEquationNumberingPreference).
 async fn write_numbering_preference(Json(body): Json<PreferenceBody>) -> Response {
-    let style = match chosen_style(Some(&body.mode), body.separator.as_deref()) {
+    let style = match chosen_style(Some(&body.mode), body.separator.as_deref(), body.pattern.as_deref()) {
         Ok(Some(style)) => style,
         Ok(None) => return bad_request("Unknown equation numbering mode"),
         Err(error) => return bad_request(error),
@@ -1841,9 +1869,93 @@ async fn write_numbering_preference(Json(body): Json<PreferenceBody>) -> Respons
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    match std::fs::write(&path, format!("{}|{}", style.mode, style.separator)) {
+    // "mode|separator", and "|custom format" after it for a custom one (VTWriteEquationNumberingPreference).
+    let mut line = format!("{}|{}", style.mode, style.separator);
+    if !style.pattern.is_empty() {
+        line.push('|');
+        line.push_str(&style.pattern);
+    }
+    match std::fs::write(&path, line) {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(error) => bad_request(format!("Unable to write {}: {error}", path.display())),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AskTextBody {
+    title: String,
+    prompt: String,
+    #[serde(default)]
+    default_text: String,
+    ok: String,
+    cancel: String,
+}
+
+/// A line of text asked from the user ("自定义…" number format box): WPS's
+/// JavaScript prompt() answers null without showing anything, so VisualTeX
+/// shows an AppleScript dialog, as the Word add-in does (AskVisualTeXText).
+/// Answers {"text": ...}, or {"text": null} when cancelled.
+async fn ask_text(Json(body): Json<AskTextBody>) -> Response {
+    match tokio::task::spawn_blocking(move || ask_text_dialog(&body)).await {
+        Ok(Ok(text)) => Json(json!({ "text": text })).into_response(),
+        Ok(Err(error)) => bad_request(error),
+        Err(error) => bad_request(format!("The text box failed: {error}")),
+    }
+}
+
+fn ask_text_dialog(body: &AskTextBody) -> Result<Option<String>, String> {
+    // The texts go in and the answer comes out as UTF-8 files: osascript reads
+    // its arguments and writes its output in the locale's encoding.
+    const SCRIPT: &str = r#"on run argv
+    set fields to read POSIX file (item 1 of argv) as «class utf8»
+    set previousDelimiters to AppleScript's text item delimiters
+    set AppleScript's text item delimiters to (character id 31)
+    set {titleText, promptText, defaultText, okLabel, cancelLabel} to text items of fields
+    set AppleScript's text item delimiters to previousDelimiters
+    activate
+    try
+        set answer to display dialog promptText default answer defaultText with title titleText buttons {cancelLabel, okLabel} default button 2 cancel button 1 giving up after 600
+    on error number -128
+        return
+    end try
+    if gave up of answer then return
+    set out to open for access POSIX file (item 2 of argv) with write permission
+    set eof of out to 0
+    write (text returned of answer) to out as «class utf8»
+    close access out
+end run"#;
+    let directory = std::env::temp_dir().join("VisualTeX-WPS");
+    std::fs::create_dir_all(&directory).map_err(|error| format!("Unable to create {}: {error}", directory.display()))?;
+    let id = Uuid::new_v4();
+    let input = directory.join(format!("ask-{id}.txt"));
+    let output = directory.join(format!("ask-{id}.answer"));
+    let fields = [&body.title, &body.prompt, &body.default_text, &body.ok, &body.cancel]
+        .iter()
+        .map(|value| value.replace('\u{1F}', " "))
+        .collect::<Vec<_>>()
+        .join("\u{1F}");
+    std::fs::write(&input, fields).map_err(|error| format!("Unable to write {}: {error}", input.display()))?;
+    // The script on standard input (as UTF-8), the two files as its arguments.
+    let status = std::process::Command::new("/usr/bin/osascript")
+        .arg("-")
+        .arg(&input)
+        .arg(&output)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .and_then(|mut child| {
+            if let Some(mut stdin) = child.stdin.take() {
+                stdin.write_all(SCRIPT.as_bytes())?;
+            }
+            child.wait()
+        });
+    let _ = std::fs::remove_file(&input);
+    let answer = std::fs::read_to_string(&output).ok();
+    let _ = std::fs::remove_file(&output);
+    match status {
+        Ok(status) if status.success() => Ok(answer),
+        Ok(status) => Err(format!("The text box ended with {status}")),
+        Err(error) => Err(format!("Unable to show the text box: {error}")),
     }
 }
 

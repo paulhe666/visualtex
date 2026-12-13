@@ -36,6 +36,7 @@
     <Compile Include="..\VisualTeX.WindowsOffice.VstoShared\WordDoubleClickRouting.cs" Link="WordDoubleClickRouting.cs" />
     <Compile Include="..\VisualTeX.WindowsOffice.VstoShared\OfficeDoubleClickGesture.cs" Link="OfficeDoubleClickGesture.cs" />
     <Compile Include="..\VisualTeX.WindowsOffice.VstoShared\WordEquationNumbering.cs" Link="WordEquationNumbering.cs" />
+    <Compile Include="..\VisualTeX.WindowsOffice.VstoShared\EquationNumberPattern.cs" Link="EquationNumberPattern.cs" />
     <Compile Include="..\VisualTeX.WindowsOffice.VstoShared\WordEquationHeadings.cs" Link="WordEquationHeadings.cs" />
     <Compile Include="..\VisualTeX.WindowsOffice.VstoShared\WordEquationNumberFormat.cs" Link="WordEquationNumberFormat.cs" />
     <Compile Include="..\VisualTeX.WindowsOffice.VstoShared\WordEquationNumberReferences.cs" Link="WordEquationNumberReferences.cs" />

@@ -1429,7 +1429,7 @@ Private Function VTBuildImageNumberTemplates( _
     Dim made As New Collection
     Dim bases As New Collection
     Dim level As Long
-    Dim separator As String
+    Dim numberStyle As String
     Dim prefixText As String
     Dim restartAtOne As Boolean
     Dim baseKey As String
@@ -1442,12 +1442,16 @@ Private Function VTBuildImageNumberTemplates( _
 
     ReDim templates(LBound(prefixes) To UBound(prefixes))
     level = VTEquationNumberingRestartLevel(doc)
-    If level > 0 Then separator = VTEquationNumberingDisplaySeparator(doc)
+    numberStyle = VTImageEquationNumberStyle(doc)
+    ' The hidden document numbers in the document's format: its label and
+    ' number style are worked out here, the fields only evaluate there.
     Set templateDocument = Documents.Add(Visible:=False)
     For index = LBound(prefixes) To UBound(prefixes)
         If level > 0 Then
-            prefixText = prefixes(index) & separator
+            prefixText = VTImageNumberLabel(doc, prefixes(index))
             restartAtOne = restarts(index)
+        Else
+            prefixText = VTImageNumberLabel(doc, "")
         End If
         baseKey = VTImageNumberTemplateKey(prefixText, restartAtOne)
         key = baseKey & "|" & CStr(values(index))
@@ -1455,7 +1459,7 @@ Private Function VTBuildImageNumberTemplates( _
             If Not VTCollectionHasKey(bases, baseKey) Then
                 Set placeRef = VTCreateCanonicalImagePlaceRef( _
                     templateDocument, templateDocument.Content.End - 1, _
-                    restartAtOne, prefixText)
+                    restartAtOne, prefixText, numberStyle)
                 bases.Add Array(templateDocument.Range( _
                     VTEquationFieldStart(placeRef), VTEquationFieldEnd(placeRef))), baseKey
                 templateDocument.Content.InsertParagraphAfter
@@ -1470,8 +1474,9 @@ Private Function VTBuildImageNumberTemplates( _
                 Err.Raise vbObjectError + 7625, "VisualTeX", _
                     "Word could not prepare an image Equation number."
             End If
-            If StrComp(shown.Result.Text, CStr(values(index)), vbBinaryCompare) <> 0 Then _
-                shown.Result.Text = CStr(values(index))
+            If StrComp(shown.Result.Text, VTFormatPatternNumber(values(index), numberStyle), _
+               vbBinaryCompare) <> 0 Then _
+                shown.Result.Text = VTFormatPatternNumber(values(index), numberStyle)
             made.Add Array(templateDocument.Range( _
                 VTEquationFieldStart(placeRef), VTEquationFieldEnd(placeRef))), key
             templateDocument.Content.InsertParagraphAfter
@@ -1606,7 +1611,8 @@ Private Function VTSequenceFieldShows( _
 
     candidate.Update
     VTSequenceFieldShows = (StrComp(Trim$(candidate.Result.Text), _
-        CStr(value), vbBinaryCompare) = 0)
+        VTFormatPatternNumber(value, VTSequenceInstructionStyle(candidate.Code.Text)), _
+        vbBinaryCompare) = 0)
 End Function
 
 ' One SEQ field of VTRecountSequenceFields: counts it and, from fromPosition
@@ -1637,6 +1643,7 @@ Private Function VTRecountSequenceField( _
     Dim value As Long
     Dim hidden As Boolean
     Dim current As Boolean
+    Dim style As String
 
     VTRecountSequenceField = True
     If candidate.Type <> wdFieldSequence Then Exit Function
@@ -1663,8 +1670,13 @@ Private Function VTRecountSequenceField( _
     If series < LBound(seriesNames) Then Exit Function
 
     VTRecountSequenceField = False
+    ' Arabic numbers, or a custom format's roman or alphabetic picture numbers.
     If InStr(1, instruction, "\*", vbBinaryCompare) > 0 And _
-       InStr(1, instruction, "\* ARABIC", vbTextCompare) = 0 Then Exit Function
+       InStr(1, instruction, "\* ARABIC", vbTextCompare) = 0 And _
+       InStr(1, instruction, "\* ROMAN", vbTextCompare) = 0 And _
+       InStr(1, instruction, "\* ALPHABETIC", vbTextCompare) = 0 Then Exit Function
+    style = VTSequenceInstructionStyle(instruction)
+    If Len(style) = 0 Then Exit Function
     If InStr(1, instruction, "\n", vbTextCompare) > 0 Then Exit Function
     hidden = VTEquationSequenceFieldHasSwitch(candidate, "h")
     current = VTEquationSequenceFieldHasSwitch(candidate, "c")
@@ -1684,8 +1696,9 @@ Private Function VTRecountSequenceField( _
         lowest(series) = 99
     End If
     If fieldStart >= fromPosition And Not hidden Then
-        If StrComp(Trim$(candidate.Result.Text), CStr(value), vbBinaryCompare) <> 0 Then _
-            candidate.Result.Text = CStr(value)
+        If StrComp(Trim$(candidate.Result.Text), VTFormatPatternNumber(value, style), _
+           vbBinaryCompare) <> 0 Then _
+            candidate.Result.Text = VTFormatPatternNumber(value, style)
         If value = 1 Or scopeFields.Count = 0 Then
             scopeFields.Add candidate
             scopeValues.Add value

@@ -564,14 +564,16 @@ Public Sub VTDeleteDocumentVariable(ByVal documentObject As Document, ByVal vari
     On Error GoTo 0
 End Sub
 
-' Range.Information(wdWithInTable) makes Word for Mac lay the document out
-' first, which costs far more than the answer after an edit in a long
-' document. A Range without any Table is outside every table, so only a Range
-' that touches a table asks Word.
+' Whether a caret, paragraph, field result or formula lies in a table, read
+' from the document's structure. Range.Information(wdWithInTable) makes Word for
+' Mac lay the document out first. That costs far more than the answer in a long
+' document, and while the user is typing it ends the input method's composition
+' (pinyin letters stay as plain text) whenever the range holds an embedded
+' object such as a MathType formula. Everything that runs without a command -
+' the selection event on each keystroke and the idle watchers - asks here.
 Public Function VTRangeIsWithinTable(ByVal targetRange As Range) As Boolean
     If targetRange Is Nothing Then Exit Function
-    If targetRange.Tables.Count = 0 Then Exit Function
-    VTRangeIsWithinTable = targetRange.Information(wdWithInTable)
+    VTRangeIsWithinTable = (targetRange.Tables.Count > 0)
 End Function
 
 Public Sub VTScheduleWordIdleTasks(ByVal delaySeconds As Long)

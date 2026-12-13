@@ -190,7 +190,7 @@ on ReadVisualTeXNumberingPreference(ignoredValue)
         if not ((fileManager's fileExistsAtPath:targetPath) as boolean) then return "ok|"
         set preferenceData to current application's NSData's dataWithContentsOfFile:targetPath
         if preferenceData is missing value then error "VisualTeX could not read the numbering preference" number 7132
-        if (preferenceData's |length|() as integer) > 256 then error "VisualTeX numbering preference is too large" number 7133
+        if (preferenceData's |length|() as integer) > 1024 then error "VisualTeX numbering preference is too large" number 7133
         set encodedPreference to (preferenceData's base64EncodedStringWithOptions:0) as text
         set encodedPreference to my replaceText(encodedPreference, "+", "-")
         set encodedPreference to my replaceText(encodedPreference, "/", "_")
@@ -206,6 +206,41 @@ on ReadVisualTeXNumberingPreference(ignoredValue)
         return my errorResponse(errorNumber, errorMessage)
     end try
 end ReadVisualTeXNumberingPreference
+
+-- The Ribbon's custom number format box (VBA's InputBox on the Mac shows no Chinese and loses full-width text):
+-- Base64URL UTF-8 of title, prompt, default answer, OK and Cancel labels separated by U+001F; answers
+-- "ok|" & Base64URL of the text typed, "ok|" when cancelled.
+on AskVisualTeXText(encodedData)
+    try
+        set normalizedData to my normalizeBase64Url(encodedData)
+        set decodedData to current application's NSData's alloc()'s initWithBase64EncodedString:normalizedData options:0
+        if decodedData is missing value then error "VisualTeX file bridge Base64URL payload is invalid" number 7125
+        set decodedText to (current application's NSString's alloc()'s initWithData:decodedData encoding:4) as text
+        set previousDelimiters to AppleScript's text item delimiters
+        set AppleScript's text item delimiters to (character id 31)
+        set fields to text items of decodedText
+        set AppleScript's text item delimiters to previousDelimiters
+        if (count fields) is not 5 then error "VisualTeX text request is invalid" number 7134
+        set {titleText, promptText, defaultText, okLabel, cancelLabel} to fields
+        try
+            tell application "Microsoft Word"
+                activate
+                set answer to display dialog promptText default answer defaultText with title titleText buttons {cancelLabel, okLabel} default button 2 cancel button 1
+            end tell
+        on error errorMessage number errorNumber
+            if errorNumber is -128 then return "ok|"
+            error errorMessage number errorNumber
+        end try
+        set answerData to (current application's NSString's stringWithString:(text returned of answer))'s dataUsingEncoding:4
+        set encodedAnswer to (answerData's base64EncodedStringWithOptions:0) as text
+        set encodedAnswer to my replaceText(encodedAnswer, "+", "-")
+        set encodedAnswer to my replaceText(encodedAnswer, "/", "_")
+        set encodedAnswer to my replaceText(encodedAnswer, "=", "")
+        return "ok|" & encodedAnswer
+    on error errorMessage number errorNumber
+        return my errorResponse(errorNumber, errorMessage)
+    end try
+end AskVisualTeXText
 
 on WriteVisualTeXConversionFontSizes(encodedData)
     try
