@@ -1,7 +1,8 @@
-//! Settings > Keyboard shortcuts > Formula input method, "Switch to English input in formulas": a formula the
-//! shortcut opens in VisualTeX's own document is typed in English. The window that has the keyboard (the page's, in
-//! the WebView2's process) gets its input method's English mode, and the mode it had back when the formula ends.
-//! (In another application VisualTeX's own input method takes the formula's keys: nothing is switched there.)
+//! Settings > Keyboard shortcuts > Formula input method, "Switch to English input in formulas": in VisualTeX's own
+//! document the input method follows the caret (document/documentFormulaShortcut.ts). The window that has the keyboard
+//! (the page's, in the WebView2's process) gets its input method's English mode when the caret goes into a formula,
+//! and the Chinese mode used in the body text when it goes back there. (In another application VisualTeX's own input
+//! method takes the formula's keys: nothing is switched there.)
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -54,13 +55,10 @@ pub(super) fn set_enabled(app: &AppHandle, on: bool) -> Result<(), String> {
     std::fs::write(&path, if on { "true" } else { "false" }).map_err(|error| format!("The setting could not be saved: {error}"))
 }
 
-/// The input method window switched to English, and the conversion mode it had.
-struct Switched {
-    ime_window: isize,
-    mode: usize,
-}
-
-static SWITCHED: Mutex<Option<Switched>> = Mutex::new(None);
+/// The conversion mode of the body text's Chinese: the one going into a formula last switched from.
+static CHINESE_MODE: Mutex<Option<usize>> = Mutex::new(None);
+/// IMC_SETOPENSTATUS: an input method turned off is turned on for the body text's Chinese.
+const IMC_SETOPENSTATUS: usize = 0x0006;
 
 fn control(window: HWND, command: usize, value: usize) -> Option<usize> {
     let mut answer = 0usize;
@@ -70,16 +68,8 @@ fn control(window: HWND, command: usize, value: usize) -> Option<usize> {
     (sent.0 != 0).then_some(answer)
 }
 
-/// English for the window that has the keyboard, when the setting is on and its input method types its own language
-/// now: true when it was switched (or still is, for an earlier formula).
-pub(super) fn select(app: &AppHandle) -> bool {
-    if !enabled(app) {
-        return false;
-    }
-    let Ok(mut switched) = SWITCHED.lock() else { return false };
-    if switched.is_some() {
-        return true;
-    }
+/// The input method window of the window that has the keyboard.
+fn focused_ime_window() -> Option<HWND> {
     let foreground = unsafe { GetForegroundWindow() };
     let thread = unsafe { GetWindowThreadProcessId(foreground, None) };
     let mut info = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };
@@ -91,8 +81,18 @@ pub(super) fn select(app: &AppHandle) -> bool {
     let ime_window = unsafe { ImmGetDefaultIMEWnd(focus) };
     if ime_window.is_invalid() {
         super::log("english input: the window has no input method window");
+        return None;
+    }
+    Some(ime_window)
+}
+
+/// The caret went into a formula: English for the window that has the keyboard, when the setting is on and its input
+/// method types its own language now (that mode is the body text's Chinese from now on). True when it was switched.
+pub(super) fn select(app: &AppHandle) -> bool {
+    if !enabled(app) {
         return false;
     }
+    let Some(ime_window) = focused_ime_window() else { return false };
     let (Some(open), Some(mode)) = (control(ime_window, IMC_GETOPENSTATUS, 0), control(ime_window, IMC_GETCONVERSIONMODE, 0)) else {
         super::log("english input: the input method did not answer");
         return false;
@@ -106,15 +106,38 @@ pub(super) fn select(app: &AppHandle) -> bool {
         super::log(&format!("english input: the input method refused (mode={mode:#x})"));
         return false;
     }
+    if let Ok(mut chinese) = CHINESE_MODE.lock() {
+        *chinese = Some(mode);
+    }
     let now = control(ime_window, IMC_GETCONVERSIONMODE, 0);
     super::log(&format!("english input: mode {mode:#x} -> {now:?}"));
-    *switched = Some(Switched { ime_window: ime_window.0 as isize, mode });
     true
 }
 
-/// The input method window switched by `select` gets its mode back.
-pub(super) fn restore() {
-    let Some(switched) = SWITCHED.lock().ok().and_then(|mut switched| switched.take()) else { return };
-    let given = control(HWND(switched.ime_window as *mut _), IMC_SETCONVERSIONMODE, switched.mode);
-    super::log(&format!("english input: mode {:#x} back ({})", switched.mode, if given == Some(0) { "ok" } else { "refused" }));
+/// The caret went back to the body text: the Chinese mode used there, when the setting is on and the input method
+/// types Latin letters now. Before a formula has switched from Chinese once, the plain own-language mode of an input
+/// method that is on; one a formula switched from is turned on again when it is off. True when it was switched.
+pub(super) fn chinese(app: &AppHandle) -> bool {
+    if !enabled(app) {
+        return false;
+    }
+    let known = CHINESE_MODE.lock().ok().and_then(|chinese| *chinese);
+    let Some(ime_window) = focused_ime_window() else { return false };
+    let (Some(open), Some(now)) = (control(ime_window, IMC_GETOPENSTATUS, 0), control(ime_window, IMC_GETCONVERSIONMODE, 0)) else {
+        super::log("english input: the input method did not answer");
+        return false;
+    };
+    if open != 0 && now & IME_CMODE_NATIVE != 0 {
+        return false;
+    }
+    if open == 0 {
+        if known.is_none() {
+            return false;
+        }
+        let _ = control(ime_window, IMC_SETOPENSTATUS, 1);
+    }
+    let mode = known.unwrap_or(IME_CMODE_NATIVE);
+    let given = control(ime_window, IMC_SETCONVERSIONMODE, mode);
+    super::log(&format!("english input: mode {mode:#x} for the body text ({})", if given == Some(0) { "ok" } else { "refused" }));
+    given == Some(0)
 }

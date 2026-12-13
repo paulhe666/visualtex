@@ -56,7 +56,7 @@ import { DOCUMENT_OPEN_FILES_EVENT, takeOpenRequests } from "./documentOpenReque
 import { DocumentFileDialog } from "./DocumentFileDialog";
 import { insertCommandIntoFormula, insertLatexIntoFormula, waitForOpenFormula } from "./formulaInsert";
 import { openDocumentFormula } from "./openDocumentFormula";
-import { englishWhileFormulaOpen, typingOutside, watchFormulaShortcut } from "./documentFormulaShortcut";
+import { followFormulaInputMethod, typingOutside, watchFormulaShortcut } from "./documentFormulaShortcut";
 import { useDocumentModeStore } from "../stores/documentModeStore";
 import { documentToPdf, printDocumentInBrowser } from "./documentPdf";
 import {
@@ -378,10 +378,9 @@ export function DocumentWorkspace({ editorRef, onPasteImage, toolbarMount }: Pro
   }, [editorRef]);
 
   // The formula input method's shortcut, pressed while this window has the keyboard (documentFormulaShortcut.ts): an
-  // inline or a display formula at the caret, opened for typing (in English while it is open, when the setting says
-  // so). An open formula keeps the keyboard, and so does another text field of the window that has it (the source
-  // panel, a search box); keys the window saw itself count only in the document (not in a dialog, such as the
-  // shortcut recorder of Settings).
+  // inline or a display formula at the caret, opened for typing. An open formula keeps the keyboard, and so does
+  // another text field of the window that has it (the source panel, a search box); keys the window saw itself count
+  // only in the document (not in a dialog, such as the shortcut recorder of Settings).
   useEffect(
     () =>
       watchFormulaShortcut((display, keyPress) => {
@@ -390,12 +389,23 @@ export function DocumentWorkspace({ editorRef, onPasteImage, toolbarMount }: Pro
         const root = editor.view()?.dom;
         if (keyPress && !(keyPress.target === window.document.body || (root && keyPress.target instanceof window.Node && root.contains(keyPress.target)))) return false;
         if (openDocumentFormula() || typingOutside(root)) return false;
-        if (!editor.run(display ? insertDisplayFormula : insertInlineFormula)) return false;
-        englishWhileFormulaOpen(() => {
-          const view = documentRef.current?.view();
-          return !!view && !!openFormulaId(view.state);
-        });
-        return true;
+        return editor.run(display ? insertDisplayFormula : insertInlineFormula);
+      }),
+    [],
+  );
+
+  // The input method follows the caret (documentFormulaShortcut.ts): English in a formula, Chinese in the body text,
+  // switched when the caret goes from one to the other.
+  useEffect(
+    () =>
+      followFormulaInputMethod(() => {
+        const view = documentRef.current?.view();
+        if (!view || useDocumentModeStore.getState().content !== "document") return null;
+        const root = view.dom;
+        if (typingOutside(root)) return null;
+        if (openFormulaId(view.state)) return "formula";
+        const active = window.document.activeElement;
+        return active && root.contains(active) ? "body" : null;
       }),
     [],
   );

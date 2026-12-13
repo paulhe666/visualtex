@@ -321,7 +321,9 @@ export function DocumentFormulaField({ id, latex, display, entry, fontSize, call
       // interleave with it; the formula stayed because the field holds something, formulas.ts)
       queueMicrotask(flush);
       setOpenDocumentFormula(null, field);
-      if (field.shadowRoot?.activeElement) field.blur();
+      // (also when the field only counts itself focused: its keyboard sink takes the focus a moment after it opens,
+      // and a formula left at once kept drawing its caret, 2026-12-13)
+      if (field.shadowRoot?.activeElement || field.hasFocus()) field.blur();
       showPart(field, null);
     },
     stopPointerTracking() {

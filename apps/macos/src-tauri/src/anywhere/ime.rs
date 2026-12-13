@@ -372,6 +372,23 @@ pub(super) fn restore(app: &AppHandle, id: &str) {
     let _ = select(app, id);
 }
 
+/// The input source `id` selected; true when it was.
+pub(super) fn select_source(app: &AppHandle, id: &str) -> bool {
+    select(app, id)
+}
+
+/// Whether the current keyboard input source is the ASCII-capable layout (English), None when macOS does not say.
+pub(super) fn current_is_ascii(app: &AppHandle) -> Option<bool> {
+    on_main(app, || {
+        let current = Owned::new(unsafe { TISCopyCurrentKeyboardInputSource() })?;
+        let current_id = string_value(unsafe { TISGetInputSourceProperty(current.0, kTISPropertyInputSourceID) })?;
+        let ascii = Owned::new(unsafe { TISCopyCurrentASCIICapableKeyboardLayoutInputSource() })?;
+        let ascii_id = string_value(unsafe { TISGetInputSourceProperty(ascii.0, kTISPropertyInputSourceID) })?;
+        Some(ascii_id == current_id)
+    })
+    .flatten()
+}
+
 fn select(app: &AppHandle, id: &str) -> bool {
     let id = id.to_string();
     on_main(app, move || {

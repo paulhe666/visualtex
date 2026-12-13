@@ -250,6 +250,13 @@ export class _Mathfield implements Mathfield, KeyboardDelegateInterface {
   private valueOnFocus!: string;
   private focusBlurInProgress = false;
   private programmaticFocusInProgress = false;
+  // VisualTeX kernel: onFocus marks the field focused at once and gives its
+  // keyboard sink the focus 60 ms later. A blur in between (the document left
+  // the formula at once: a quick click elsewhere, a held arrow key passing
+  // through it) was lost, and the field kept drawing its caret beside the text
+  // typed elsewhere (2026-12-13). It is kept until then and carried out there.
+  private visualTexFocusSetup = false;
+  private visualTexBlurPending = false;
 
   private geometryChangeTimer!: ReturnType<typeof requestAnimationFrame>;
 
@@ -1124,6 +1131,16 @@ If you are using Vue, this may be because you are using the runtime-only build o
 
   blur(): void {
     if (!this.hasFocus()) return;
+    if (this.visualTexFocusSetup) {
+      this.visualTexBlurPending = true;
+      return;
+    }
+    // VisualTeX kernel: a sink that lost the keyboard without its blur
+    // reaching the field (nothing to blur there) leaves the field now.
+    if (!this.keyboardDelegate.hasFocus()) {
+      this.onBlur();
+      return;
+    }
     this.keyboardDelegate.blur();
   }
 
@@ -1456,6 +1473,8 @@ If you are using Vue, this may be because you are using the runtime-only build o
 
     this.focusBlurInProgress = true;
     this.blurred = false;
+    this.visualTexFocusSetup = true;
+    this.visualTexBlurPending = false;
 
     // Update the global tracker to point to this mathfield
     _Mathfield._globallyFocusedMathfield = this;
@@ -1480,6 +1499,16 @@ If you are using Vue, this may be because you are using the runtime-only build o
 
     setTimeout(() => {
       if (!isValidMathfield(this)) return;
+      this.visualTexFocusSetup = false;
+      if (this.visualTexBlurPending) {
+        // blurred while the focus was set up (blur, onBlur): the keyboard stays
+        // where it went and the field is left
+        this.visualTexBlurPending = false;
+        this.focusBlurInProgress = false;
+        this.programmaticFocusInProgress = false;
+        this.onBlur();
+        return;
+      }
 
       // Only suppress events when responding to a DOM focus event to avoid
       // double-dispatching (fixes #2665). When focus() is called
@@ -1527,6 +1556,10 @@ If you are using Vue, this may be because you are using the runtime-only build o
   }
 
   onBlur(options?: { dispatchEvents?: boolean }): void {
+    if (this.visualTexFocusSetup && !this.blurred) {
+      this.visualTexBlurPending = true;
+      return;
+    }
     if (this.focusBlurInProgress || this.blurred) return;
     // VisualTeX kernel: leaving the field finishes the word at the caret.
     visualTexJudgeInput(this, { finishing: true });

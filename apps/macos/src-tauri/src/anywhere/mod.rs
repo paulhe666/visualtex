@@ -1906,19 +1906,18 @@ pub(crate) fn anywhere_set_english_input(app: AppHandle, enabled: bool) -> Resul
     }
 }
 
-/// A formula the shortcut opened in the main window's document (document/documentFormulaShortcut.ts): `english`, the
-/// input source an ASCII-capable layout while it is open when the setting says so (true: it is English now, and was
-/// not before); else the input source it had, back.
+/// The caret of the main window's document went into a formula (`english`) or back to the body text
+/// (document/documentFormulaShortcut.ts): the input source English or the body text's Chinese one, when the setting
+/// says so (english_input.rs). True when it was switched.
 #[tauri::command]
 pub(crate) async fn anywhere_own_formula_input(app: AppHandle, english: bool) -> Result<bool, String> {
     #[cfg(target_os = "macos")]
     {
         tauri::async_runtime::spawn_blocking(move || {
             if english {
-                english_input::select_for_document(&app)
+                english_input::english_for_document(&app)
             } else {
-                english_input::restore_for_document(&app);
-                false
+                english_input::chinese_for_document(&app)
             }
         })
         .await
