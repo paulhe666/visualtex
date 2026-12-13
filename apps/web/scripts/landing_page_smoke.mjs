@@ -31,7 +31,7 @@ const checks = [
   [entry.includes("<LandingPage />"), "The landing page is not rendered at the root route"],
   [entry.includes("applyLandingDocumentMeta(detectLandingLang())"), "Landing document metadata is not language-aware"],
   [page.includes('href="/editor"'), "The web editor call-to-action is missing"],
-  [version === "1.3.2", "The current desktop version is not configured"],
+  [version === "1.3.3", "The current desktop version is not configured"],
   [page.includes("_aarch64.dmg") && page.includes("_x64-setup.exe"), "A desktop installer is missing"],
   [!page.includes("no-ocr") && !page.includes("secondaryHref"), "A retired no-OCR installer is still offered (one installer per platform since 1.3.2)"],
   [page.includes("https://download.visualtex.pauljianliao.com/visualtex-downloads/releases/v${VERSION}"), "The R2 download base is not configured"],
