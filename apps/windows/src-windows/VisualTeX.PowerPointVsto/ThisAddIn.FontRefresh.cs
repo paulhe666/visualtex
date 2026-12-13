@@ -233,8 +233,8 @@ public sealed partial class ThisAddIn
             Numbered = false,
             FontSizePt = renderFontSizePt,
             RenderFontSizePt = renderFontSizePt,
-            CreatedWithVersion = "1.3.2",
-            UpdatedWithVersion = "1.3.2",
+            CreatedWithVersion = "1.3.3",
+            UpdatedWithVersion = "1.3.3",
             CreatedAt = now,
             UpdatedAt = now,
         };

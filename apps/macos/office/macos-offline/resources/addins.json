@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "pluginVersion": "1.3.2",
+  "pluginVersion": "1.3.3",
   "files": {
     "VisualTeX.dotm": {
-      "sha256": "93ec3b8026925d5fa392759edaf7f4fa0d2ccbb0ec0f344d9f761a1c9956f144"
+      "sha256": "8228bef99edc83cf0ffdedfa28e689d6ec15b3ab8dc9d0c04f811a67a1b1439d"
     },
     "VisualTeX.ppam": {
-      "sha256": "79b221ffde3ba94757ea8e8eeec6a3ad7dd66b47a79b87392f1f58570cceb483"
+      "sha256": "71fa32de4cf75db91f0a8f3b0516b7019bd2bccb27b0b6f2363107a950c91c68"
     },
     "fonts/VisualTeXLatinModernMath.ttf": {
       "sha256": "bb3646f9296c10c9b5ccd95bf5680297a4e35b3bc25ea5f4f7593a9c405e0c93"
