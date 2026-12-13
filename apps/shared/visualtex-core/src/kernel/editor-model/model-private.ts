@@ -91,6 +91,7 @@ export class _Model implements Model {
       content: this.root.toJson(),
       selection,
       mode: this.mode,
+      visualTexBracedScripts: visualTexEditingCore.bracedScriptOffsets(this),
       visualTexSourceWrapper: visualTexSourceWrapperOffset >= 0 ? {
         command: visualTexSourceWrapper.command,
         kind: visualTexSourceWrapper.kind,
@@ -120,6 +121,7 @@ export class _Model implements Model {
       if (this.mathfield.visualTexSourceWrapper)
         visualTexClearSourceWrapper(this.mathfield);
       this.root = fromJson(state.content);
+      visualTexEditingCore.markBracedScripts(this, state.visualTexBracedScripts ?? []);
       const visualTexSourceWrapperState = (state as any).visualTexSourceWrapper;
       if (visualTexSourceWrapperState) {
         const visualTexSourceWrapperGroup: any = this.at(visualTexSourceWrapperState.groupOffset);

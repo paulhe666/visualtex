@@ -610,7 +610,7 @@ function visualTexDeleteEmptySourceShell(model: _Model): boolean {
  */
 // VisualTeX: transparent wrappers (bare groups, style switches: visualtex-core structures.ts isTransparentWrapper) are
 // not deleted whole: Backspace and Delete take the item at their edge, and an emptied wrapper goes with it.
-const visualTexIsWrapper = (atom: Atom | null | undefined): atom is Atom =>
+export const visualTexIsWrapper = (atom: Atom | null | undefined): atom is Atom =>
   !!atom && !!visualTexEditingCore?.isTransparentWrapper(atom);
 
 /** The item a key deletes in place of a wrapper: the last (backward) or first (forward) item inside it. */
