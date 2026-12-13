@@ -1015,8 +1015,8 @@ export function WindowsOfficeIntegrationSettings() {
                 </strong>
                 <p id="office-runtime-test-description">
                   {isEn
-                    ? "Word and PowerPoint will be started to verify the add-ins. Save and close all Office documents first."
-                    : "将启动 Word 和 PowerPoint 验证加载项。请先保存并关闭所有 Office 文档。"}
+                    ? "Word and PowerPoint will open to verify the add-ins and close again by themselves. Save and close all Office documents first."
+                    : "将打开 Word 和 PowerPoint 验证加载项，验证后自动关闭。请先保存并关闭所有 Office 文档。"}
                 </p>
               </div>
               <button
