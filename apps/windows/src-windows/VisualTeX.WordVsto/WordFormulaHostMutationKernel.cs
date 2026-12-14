@@ -1417,49 +1417,86 @@ internal static class WordFormulaHostMutationKernel
     internal static void MigrateConvertedNumberReferences(
         Document document,
         WordFormulaHostDescriptor converted,
-        IReadOnlyDictionary<string, int> references)
-    {
-        if (references.Count == 0)
-            return;
-
-        string newTarget;
-        if (converted.Kind == WordFormulaHostKind.Omml)
-        {
-            newTarget =
-                WordEquationReferenceFields
-                    .CreateNativeOmmlNumberReferenceBookmark(
-                        document,
-                        converted);
-        }
-        else
-        {
-            newTarget =
-                WordFormulaNumberingKernel.ReferenceBookmarkName(
-                    converted.FormulaId
-                    ?? throw new InvalidDataException(
-                        "The converted numbered VisualTeX OLE has no FormulaId."));
-            Bookmarks? bookmarks = null;
-            bool exists;
-            try
-            {
-                bookmarks = document.Bookmarks;
-                exists = bookmarks.Exists(newTarget);
-            }
-            finally { Release(bookmarks); }
-            if (!exists)
-                WordVisualTeXParagraphNumbering.EnsureReferenceBookmark(
-                    document,
-                    converted,
-                    newTarget);
-        }
-
-        _ = WordEquationReferenceFields.MigrateReferenceTargets(
+        IReadOnlyDictionary<string, int> references) =>
+        MigrateConvertedNumberReferences(
             document,
-            references.Keys.ToDictionary(
-                name => name,
-                _ => newTarget,
-                StringComparer.OrdinalIgnoreCase),
-            references);
+            new[] { (converted, references) });
+
+    // References that named a number inside the converted equations' sources.
+    // Every bookmark is placed first: that adds bookmarks only and never changes
+    // the document text, so all host ranges captured before the call stay valid.
+    // Then the references move in one field pass (updating them changes their
+    // results and shifts everything after them). A MathType ZEqnNum name kept on
+    // a converted VisualTeX number owns the visible "(1)", as MathType's own
+    // bookmark does (the converted-from-MathType path keeps it the same way);
+    // its GOTOBUTTON/REF references stay as the user has them.
+    internal static void MigrateConvertedNumberReferences(
+        Document document,
+        IEnumerable<(WordFormulaHostDescriptor Converted, IReadOnlyDictionary<string, int> References)> items)
+    {
+        var replacements = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var expectedCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var keptNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (converted, references) in items)
+        {
+            string? newTarget = null;
+            foreach (var reference in references)
+            {
+                if (converted.Kind == WordFormulaHostKind.VisualTeX
+                    && reference.Key.StartsWith("ZEqnNum", StringComparison.OrdinalIgnoreCase))
+                {
+                    WordVisualTeXParagraphNumbering.EnsureReferenceBookmark(
+                        document, converted, reference.Key, includeParentheses: true);
+                    keptNames.Add(reference.Key);
+                    continue;
+                }
+                newTarget ??= EnsureConvertedNumberReferenceTarget(document, converted);
+                if (replacements.TryGetValue(reference.Key, out var existing)
+                    && !string.Equals(existing, newTarget, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException(
+                        $"Equation reference '{reference.Key}' belongs to more than one converted equation.");
+                replacements[reference.Key] = newTarget;
+                expectedCounts[reference.Key] = reference.Value;
+            }
+        }
+        if (replacements.Count > 0)
+            _ = WordEquationReferenceFields.MigrateReferenceTargets(
+                document, replacements, expectedCounts);
+        if (keptNames.Count > 0)
+            _ = WordEquationReferenceFields.UpdateReferences(document, keptNames);
+    }
+
+    // Bookmarks the converted equation's number and returns the bookmark that
+    // its references must point to. Adds a bookmark only; never changes text.
+    private static string EnsureConvertedNumberReferenceTarget(
+        Document document,
+        WordFormulaHostDescriptor converted)
+    {
+        if (converted.Kind == WordFormulaHostKind.Omml)
+            return WordEquationReferenceFields
+                .CreateNativeOmmlNumberReferenceBookmark(
+                    document,
+                    converted);
+
+        var newTarget =
+            WordFormulaNumberingKernel.ReferenceBookmarkName(
+                converted.FormulaId
+                ?? throw new InvalidDataException(
+                    "The converted numbered VisualTeX OLE has no FormulaId."));
+        Bookmarks? bookmarks = null;
+        bool exists;
+        try
+        {
+            bookmarks = document.Bookmarks;
+            exists = bookmarks.Exists(newTarget);
+        }
+        finally { Release(bookmarks); }
+        if (!exists)
+            WordVisualTeXParagraphNumbering.EnsureReferenceBookmark(
+                document,
+                converted,
+                newTarget);
+        return newTarget;
     }
 
     private static void Release(object? value)

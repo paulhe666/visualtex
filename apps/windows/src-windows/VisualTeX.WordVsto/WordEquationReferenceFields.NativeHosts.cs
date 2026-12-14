@@ -39,25 +39,24 @@ internal static partial class WordEquationReferenceFields
             if (document is null)
                 throw new ArgumentNullException(nameof(document));
             var index = new NativeOmmlReferenceIndex();
-            Fields? fields = null;
+            // The same story-ordered REF snapshot MigrateReferenceTargets moves.
+            WordNumberingFieldCollection? fields = null;
             Bookmarks? bookmarks = null;
             try
             {
-                fields = document.Fields;
+                fields = WordNumberingFieldCollection.Capture(document, referencesOnly: true);
                 bookmarks = document.Bookmarks;
                 var count = fields.Count;
                 for (var position = 1; position <= count; position++)
                 {
-                    Field? field = null;
-                    Range? code = null;
+                    using var entry = fields.TakeEntry(position);
                     Bookmark? bookmark = null;
                     Range? target = null;
                     try
                     {
-                        field = fields[position];
-                        if (field.Type != WdFieldType.wdFieldRef) continue;
-                        code = field.Code;
-                        if (!TryReadReferenceBookmark(code.Text, out var name))
+                        if (entry.Type != WdFieldType.wdFieldRef) continue;
+                        var code = entry.Code;
+                        if (!TryReadReferenceBookmark(entry.Instruction, out var name))
                             continue;
                         index._references.Add((code.StoryType, code.Start, code.End, name));
                         if (index._targets.ContainsKey(name)) continue;
@@ -74,8 +73,6 @@ internal static partial class WordEquationReferenceFields
                     {
                         Release(target);
                         Release(bookmark);
-                        Release(code);
-                        Release(field);
                     }
                 }
                 return index;
@@ -83,7 +80,7 @@ internal static partial class WordEquationReferenceFields
             finally
             {
                 Release(bookmarks);
-                Release(fields);
+                fields?.Dispose();
             }
         }
 
