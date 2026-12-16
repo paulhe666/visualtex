@@ -204,6 +204,8 @@ export class _Mathfield implements Mathfield, KeyboardDelegateInterface {
   /** The empty slot a command typed in the LaTeX box is to fill */
   visualTexPendingStructuralCommandSlot?: any;
   visualTexPendingPlaceholderSelection?: any;
+  /** What was selected when a command was started with \ (the chosen structure wraps it; autocomplete.ts) */
+  visualTexCommandSelection?: { first: Atom; last: Atom; latex: string } | null;
   /** The candidates of the suggestion list and the typed command they answer */
   visualTexCompletion?: { command: string; suggestions: string[]; group: any } | null;
   visualTexCompletionRecords?: Map<string, any>;
@@ -236,6 +238,8 @@ export class _Mathfield implements Mathfield, KeyboardDelegateInterface {
     state: ModelState;
     keystrokes: string[];
     leftSiblings: Atom[];
+    /** a template's relations in that state (template-relations.ts): a restored state takes them again */
+    templateRelations?: number[];
   }[];
   inlineShortcutBufferFlushTimer: ReturnType<typeof setTimeout> | 0;
   scientificNotationTimer: ReturnType<typeof setTimeout>;
@@ -1003,13 +1007,26 @@ If you are using Vue, this may be because you are using the runtime-only build o
     // accidental residual selection left by IME composition. Preserve the
     // selected content, collapse to its forward edge, then start raw LaTeX.
     // Structural placeholders remain selected because typing a command there
-    // intentionally replaces the placeholder.
+    // intentionally replaces the placeholder. The selection is remembered: a
+    // structure chosen for the command wraps it, as its toolbar button does
+    // (\sqrt, \frac, \hat; issue #53); anything else leaves it as it is.
+    if (mode === "latex") this.visualTexCommandSelection = null;
     if (
       mode === "latex" &&
       suffix === "\\" &&
       !model.selectionIsCollapsed &&
       !model.selectionIsPlaceholder
     ) {
+      let selected = model.getAtoms(model.selection);
+      // the whole formula comes back as its root; a selection from a row's start, with the row's start marker
+      if (selected.length === 1 && selected[0].isRoot) selected = selected[0].body ?? [];
+      selected = selected.filter((atom) => atom.type !== "first");
+      const first = selected[0];
+      const last = selected[selected.length - 1];
+      // Text alone is not wrapped: a run an input method just committed can stay selected in WebView
+      // (structured-chinese-ime.mjs), and a command typed after it belongs after it.
+      if (first && last && first.parent === last.parent && !selected.every((atom) => atom.mode === "text"))
+        this.visualTexCommandSelection = { first, last, latex: model.getValue(range(model.selection), "latex") };
       model.collapseSelection("forward");
     }
     if (mode === "latex" && model.selectionIsPlaceholder) {

@@ -19,9 +19,13 @@ export const DEFAULT_KEYBINDINGS: Keybinding[] = [
   { key: 'alt+[Backspace]', command: 'deletePreviousWord' },
   { key: 'alt+[Delete]', command: 'deleteNextWord' },
 
-  { key: 'ctrl+[Backspace]', command: 'deleteToGroupStart' },
+  // Ctrl moves and deletes by word on Windows (as every Windows program and DESIGN.md §6.1); on macOS, where Option
+  // does that, Ctrl keeps the slot edges.
+  { key: 'ctrl+[Backspace]', ifPlatform: '!macos', command: 'deletePreviousWord' },
+  { key: 'ctrl+[Delete]', ifPlatform: '!macos', command: 'deleteNextWord' },
+  { key: 'ctrl+[Backspace]', ifPlatform: 'macos', command: 'deleteToGroupStart' },
 
-  { key: 'ctrl+[Delete]', command: 'deleteToGroupEnd' },
+  { key: 'ctrl+[Delete]', ifPlatform: 'macos', command: 'deleteToGroupEnd' },
   { key: 'ctrl+shift+[Backspace]', command: 'deleteToGroupEnd' },
 
   { key: 'alt+[ArrowLeft]', command: 'moveToPreviousWord' },
@@ -30,11 +34,16 @@ export const DEFAULT_KEYBINDINGS: Keybinding[] = [
   { key: 'shift+alt+[ArrowLeft]', command: 'extendToPreviousWord' },
   { key: 'shift+alt+[ArrowRight]', command: 'extendToNextWord' },
 
-  { key: 'ctrl+[ArrowLeft]', command: 'moveToGroupStart' },
-  { key: 'ctrl+[ArrowRight]', command: 'moveToGroupEnd' },
+  { key: 'ctrl+[ArrowLeft]', ifPlatform: '!macos', command: 'moveToPreviousWord' },
+  { key: 'ctrl+[ArrowRight]', ifPlatform: '!macos', command: 'moveToNextWord' },
+  { key: 'shift+ctrl+[ArrowLeft]', ifPlatform: '!macos', command: 'extendToPreviousWord' },
+  { key: 'shift+ctrl+[ArrowRight]', ifPlatform: '!macos', command: 'extendToNextWord' },
 
-  { key: 'shift+ctrl+[ArrowLeft]', command: 'extendToGroupStart' },
-  { key: 'shift+ctrl+[ArrowRight]', command: 'extendToGroupEnd' },
+  { key: 'ctrl+[ArrowLeft]', ifPlatform: 'macos', command: 'moveToGroupStart' },
+  { key: 'ctrl+[ArrowRight]', ifPlatform: 'macos', command: 'moveToGroupEnd' },
+
+  { key: 'shift+ctrl+[ArrowLeft]', ifPlatform: 'macos', command: 'extendToGroupStart' },
+  { key: 'shift+ctrl+[ArrowRight]', ifPlatform: 'macos', command: 'extendToGroupEnd' },
 
   { key: '[Home]', command: 'visualTexHome' },
   { key: 'cmd+[ArrowLeft]', command: 'moveToMathfieldStart' },

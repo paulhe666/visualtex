@@ -62,6 +62,11 @@ import {
 } from '../editor-model/delete';
 import { getLatexGroup } from './mode-editor-latex';
 import { visualTexLiveStructuralSlot, visualTexSameStructuralBranch } from '../editor-model/delete';
+import {
+  visualTexRestoreTemplateRelations,
+  visualTexTemplateRelationOffsets,
+  visualTexTypeOverTemplateRelation,
+} from './template-relations';
 
 // src/editor-mathfield/keyboard-input.ts
 export function visualTexCaretIsInsideTextRun(model: _Model): boolean {
@@ -226,7 +231,8 @@ export function onKeystroke(
         buffer.push({
           state: model.getState(),
           keystrokes,
-          leftSiblings: getLeftSiblings(mathfield)
+          leftSiblings: getLeftSiblings(mathfield),
+          templateRelations: visualTexTemplateRelationOffsets(model)
         });
         shortcutLength = 0;
         let candidate = "";
@@ -421,6 +427,7 @@ export function onKeystroke(
   else if (shortcut) {
     const style = computeInsertStyle(mathfield);
     model.setState(buffer[stateIndex].state);
+    visualTexRestoreTemplateRelations(model, buffer[stateIndex].templateRelations);
     let keystrokes = buffer[buffer.length - 1].keystrokes;
     keystrokes = keystrokes.slice(shortcutLength - 1);
     for (const c of keystrokes) {
@@ -431,6 +438,7 @@ export function onKeystroke(
     }
     mathfield.snapshot(`insert-shortcut`);
     model.setState(buffer[stateIndex].state);
+    visualTexRestoreTemplateRelations(model, buffer[stateIndex].templateRelations);
     model.deferNotifications(
       {
         content: true,
@@ -441,6 +449,8 @@ export function onKeystroke(
       () => {
         ModeEditor.insert(model, shortcut, { format: "latex", style });
         removeIsolatedSpace(mathfield.model);
+        // x-> before a template's \to: past it (template-relations.ts); the typed sequence is used up
+        if (visualTexTypeOverTemplateRelation(model)) mathfield.flushInlineShortcutBuffer();
         if (shortcut.endsWith(" ")) {
           mathfield.switchMode("text");
           ModeEditor.insert(model, " ", { style, mode: "text" });
@@ -1539,6 +1549,12 @@ function insertMathModeChar(mathfield: _Mathfield, c: string): void {
     selectionMode: wasPlaceholderSelected ? "after" : "placeholder"
   }))
     return;
+  // = before a template's own = (\sum_{i|=□}): past it, into the next slot (template-relations.ts)
+  if (visualTexTypeOverTemplateRelation(model)) {
+    mathfield.flushInlineShortcutBuffer();
+    mathfield.snapshot("insert-mrel");
+    return;
+  }
   const visualTexInsertedAtom = model.at(model.position);
   if (visualTexInsertedAtom && (pendingPlaceholder?.slot || visualTexInheritedStructuralSlot)) {
     visualTexInsertedAtom.visualTexStructuralSlot = pendingPlaceholder?.slot || visualTexInheritedStructuralSlot;

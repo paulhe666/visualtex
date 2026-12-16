@@ -185,7 +185,9 @@ the blink animation.
 
 ### 6.1 Left/Right
 Move to the next/previous allowed stop in document order (slot order from §4, depth-first). A range selection
-collapses to its edge first. Word moves (Ctrl+Left/Right) skip runs of letters/digits within a slot. At the end of a big
+collapses to its edge first. Word moves (Ctrl+Left/Right on Windows, Option+Left/Right on macOS, where Ctrl+Left/Right
+go to the slot's ends) skip runs of letters/digits within a slot; Ctrl+Backspace/Delete (Option on macOS) delete them
+(issue #51, 2026-12-14). At the end of a big
 operator's operand (§4) Right first steps through the caret's levels there (inside the operand, outside it), Left comes
 in from the outside; End goes outside every operand that ends at the row's end. Test: `caret_operand_regression.mjs`.
 
@@ -223,6 +225,13 @@ switch (typing `\text`, the menu) holds until the caret moves.
   the empty slot; of a `drop` slot removes it when the caret leaves.
 - After inserting a template, the caret goes to its first empty slot in slot order (one function for typed commands,
   toolbar tiles, suggestion acceptance and input conversion).
+- A relation the template put beside a slot (`\sum_{□=□}`, `\lim_{□\to□}`) is typed over once: typing the same
+  relation right before it (`i=`, `x->`) moves past it into the next slot instead of writing a second one. A relation
+  the user typed is never typed over (core `template-relations.ts`; issue #52, 2026-12-14). `\sum`, `\prod` and `\lim`
+  first offer their template without a fixed `=`, `1` or `\infty`.
+- A command typed over a selection (`ab` selected, `\sqrt` Enter) wraps it when the chosen candidate is a structure,
+  with the template its toolbar button uses (`templateForSelection`); Escape leaves the selection's content as it was,
+  a symbol goes after it, and selected text alone is not wrapped (issue #53, 2026-12-14).
 
 ### 6.8 Backspace/Delete
 At a slot's start/end, per the structure spec (enter the script first, dissolve an emptied fraction, remove an empty

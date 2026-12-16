@@ -164,6 +164,8 @@ export class Atom<T extends (Argument | null)[] = (Argument | null)[]> {
   // its marker when the atom goes), and the typing style it received
   visualTexStructuralSlot?: any;
   visualTexPersistentTypingApplied?: any;
+  // VisualTeX: a relation an inserted template put between its slots (template-relations.ts)
+  visualTexTemplateRelation?: boolean;
 
   _json: AtomJson | undefined;
 
