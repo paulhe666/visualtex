@@ -1020,7 +1020,8 @@ Windows 原生 Office 集成稳定支持 Microsoft Office 2021 及以上桌面�
 
 ### 15.4 公式引用
 
-- **插入公式引用**：分别从当前文档的 VisualTeX、Word OMML 或 MathType 带编号公式中选择目标，插入 Word `REF` 引用。
+- **插入公式引用**：分别从当前文档的 VisualTeX、Word OMML 或 MathType 带编号公式中选择目标，插入 Word `REF` 引用。窗口和 Word 自己的“交叉引用”一样插入后不关闭：可以在文档里继续打字、移动光标，再点“插入引用”插入下一个。
+- 用 Word 自己的“引用 > 交叉引用”引用 OMML 带编号公式时，Word 会把整个公式插进来；VisualTeX 会把它改成只引用编号，如 (1)。
 - 更新编号后引用同步更新。
 
 ### 15.5 批量导入

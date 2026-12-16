@@ -1020,6 +1020,11 @@ internal static class WordNativeOmmlNumbering
             xml);
     }
 
+    // The name of the host's own Equation caption label (Chinese Word and WPS: 公式), which numbers an equation
+    // as the host itself does and lets its own Cross-reference dialog list it. WPS does not find the label by its id
+    // (CaptionLabels[wdCaptionEquation] fails) though it has it, built in, with that id: it is looked for among the
+    // labels then. (WPS used to get "Equation" here, which WPS's Cross-reference did not list, and which split the
+    // numbering of a document Word numbers with 公式; IsEquationSequenceFieldCode still reads those numbers.)
     internal static string ResolveEquationSequenceName(
         Document document)
     {
@@ -1028,15 +1033,31 @@ internal static class WordNativeOmmlNumbering
         try
         {
             labels = document.Application.CaptionLabels;
-            label = labels[WdCaptionLabelID.wdCaptionEquation];
-            var name = (label.Name ?? string.Empty).Trim();
+            try
+            {
+                label = labels[WdCaptionLabelID.wdCaptionEquation];
+            }
+            catch
+            {
+                var count = labels.Count;
+                for (var index = 1; index <= count && label is null; index++)
+                {
+                    var candidate = labels[index];
+                    var isEquation = false;
+                    try { isEquation = candidate.BuiltIn && candidate.ID == WdCaptionLabelID.wdCaptionEquation; }
+                    catch { isEquation = false; }
+                    if (isEquation) label = candidate;
+                    else Release(candidate);
+                }
+            }
+            var name = (label?.Name ?? string.Empty).Trim();
             return string.IsNullOrWhiteSpace(name)
-                ? "Equation"
+                ? LegacyEquationSequenceLabel
                 : name;
         }
         catch
         {
-            return "Equation";
+            return LegacyEquationSequenceLabel;
         }
         finally
         {
@@ -1044,6 +1065,9 @@ internal static class WordNativeOmmlNumbering
             Release(labels);
         }
     }
+
+    // What a host without the Equation label numbered with (and what WPS was given before WPS's label was found).
+    private const string LegacyEquationSequenceLabel = "Equation";
 
     internal static bool IsEquationSequenceFieldCode(
         Document document,
@@ -1057,6 +1081,13 @@ internal static class WordNativeOmmlNumbering
                 document);
         var code =
             instruction!.TrimStart();
+        // (in WPS also the numbers WPS was given "Equation" for, see ResolveEquationSequenceName; in Word such a
+        // series is a label of the user's own)
+        if (OfficeHostEnvironment.IsWps
+            && !string.Equals(name, LegacyEquationSequenceLabel, StringComparison.OrdinalIgnoreCase)
+            && (code.StartsWith("SEQ " + LegacyEquationSequenceLabel + " ", StringComparison.OrdinalIgnoreCase)
+                || code.StartsWith("SEQ \"" + LegacyEquationSequenceLabel + "\" ", StringComparison.OrdinalIgnoreCase)))
+            return true;
         return code.StartsWith(
                    "SEQ " + name + " ",
                    StringComparison.OrdinalIgnoreCase)

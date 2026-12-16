@@ -1992,6 +1992,59 @@ public sealed partial class ThisAddIn : IDTExtensibility2, Office.IRibbonExtensi
             attempt: 0);
     }
 
+    private int _nativeCrossReferenceRepairPending;
+
+    // Word's own Cross-reference dialog leaves the caret after the REF it inserted. A REF it bound to a whole numbered
+    // equation is made a reference to the equation's number once Word is idle
+    // (WordFormulaService.RepairNativeEquationCrossReferences). Here only the paragraph's field count is read.
+    private void TryScheduleNativeCrossReferenceRepair(Selection selection)
+    {
+        var dispatcher = _dispatcher;
+        if (dispatcher is null || _formulaService is null) return;
+        try
+        {
+            if (!WordFormulaService.SelectionParagraphHasFields(selection)) return;
+        }
+        catch (Exception ignored)
+        {
+            IgnoredErrors.Ignore(ignored);
+            return;
+        }
+        if (Interlocked.Exchange(ref _nativeCrossReferenceRepairPending, 1) != 0) return;
+        dispatcher.Post(() =>
+        {
+            Interlocked.Exchange(ref _nativeCrossReferenceRepairPending, 0);
+            var service = _formulaService;
+            var application = _application;
+            if (service is null || application is null || Volatile.Read(ref _formulaFormatMutationDepth) > 0) return;
+            Document? document = null;
+            Selection? current = null;
+            BeginFormulaFormatMutation(copyPasteRepair: true);
+            try
+            {
+                document = application.ActiveDocument;
+                if (document is null || document.ReadOnly) return;
+                current = application.Selection;
+                var repaired = service.RepairNativeEquationCrossReferences(document, current);
+                if (repaired > 0)
+                {
+                    WordDoubleClickHook.TraceMessage($"native-cross-reference-repaired count={repaired}");
+                    SetStatus(T("Word 交叉引用已改为引用公式编号。", "The Word cross-reference now refers to the equation number."));
+                }
+            }
+            catch (Exception error)
+            {
+                WordDoubleClickHook.TraceMessage($"native-cross-reference-repair-failed error={error}");
+            }
+            finally
+            {
+                EndFormulaFormatMutation(copyPasteRepair: true);
+                ReleaseComObject(current);
+                ReleaseComObject(document);
+            }
+        });
+    }
+
     private void SchedulePastedFormulaRepair(
         WordFormulaService.WordFormulaCopySnapshot snapshot,
         uint clipboardSequence,
@@ -2423,6 +2476,7 @@ public sealed partial class ThisAddIn : IDTExtensibility2, Office.IRibbonExtensi
     {
         using var perf = WordSelectionPerformance.Start("selection-change");
         if (Volatile.Read(ref _normalizingTypingCaret) != 0) return;
+        NoteReferenceInsertionPoint(selection);
         if (_acceptanceSelectionDiagnostics)
             Interlocked.Increment(ref _acceptanceSelectionChangeCount);
         if (Volatile.Read(ref _formulaFormatMutationDepth) > 0)
@@ -2467,6 +2521,7 @@ public sealed partial class ThisAddIn : IDTExtensibility2, Office.IRibbonExtensi
             }
         }
         TrySchedulePastedFormulaRepairFromSelectionChange();
+        TryScheduleNativeCrossReferenceRepair(selection);
 
         Range? range = null;
         Window? window = null;
@@ -6770,41 +6825,48 @@ public sealed partial class ThisAddIn : IDTExtensibility2, Office.IRibbonExtensi
                         return DescribeReferenceTarget(target);
                     }
 
-                    // The picker shows at once: it reads the document's numbered equations right after it
-                    // has been drawn (a long document takes seconds) and fills the LaTeX previews in while
-                    // it shows.
-                    var listedDocument = document;
-                    using var dialog = new EquationReferenceDialog(() =>
+                    // One picker at a time: the command brings an open one to the front.
+                    if (_referenceDialog is { IsDisposed: false } open)
                     {
-                        var listed = service.GetEquationReferenceTargets(listedDocument, deferPreviews: true);
-                        TraceReferenceMetrics(metrics, "listed");
-                        return listed;
+                        open.Activate();
+                        return string.Empty;
+                    }
+
+                    // The picker shows at once: it reads the active document's numbered equations right after it
+                    // has been drawn (a long document takes seconds) and fills the LaTeX previews in while it
+                    // shows. Like Word's own Cross-reference dialog it stays open beside the document: each Insert
+                    // puts a reference at Word's caret as it is then, and the user may type or click in the
+                    // document between two.
+                    _referenceInsertion = new ReferenceInsertionPoint(
+                        referenceInsertionStart, referenceInsertionEnd, referenceInsertionColor);
+                    _referenceDialogDocument = null;
+                    var dialog = new EquationReferenceDialog(() =>
+                    {
+                        Document? listedDocument = null;
+                        try
+                        {
+                            listedDocument = application.ActiveDocument;
+                            var listed = service.GetEquationReferenceTargets(listedDocument, deferPreviews: true);
+                            _referenceDialogDocument = ReferenceDialogDocumentState(listedDocument);
+                            return listed;
+                        }
+                        finally { ReleaseComObject(listedDocument); }
                     });
-                    System.Windows.Forms.DialogResult result;
+                    dialog.Insert = (target, style) => InsertReferenceFromDialog(dialog, target, style);
+                    dialog.Activated += (_, _) => RefreshReferenceDialogDocument(dialog);
+                    dialog.FormClosed += (_, _) => OnReferenceDialogClosed(dialog, ShowNoTargets);
+                    _referenceDialog = dialog;
+                    TraceReferenceMetrics(metrics, "dialog-opened");
                     try
                     {
                         window = application.ActiveWindow;
-                        result = dialog.ShowDialog(new NativeWindowOwner(new IntPtr(window.Hwnd)));
+                        dialog.Show(new NativeWindowOwner(new IntPtr(window.Hwnd)));
                     }
-                    catch when (dialog.LoadError is null && !dialog.LoadStarted)
+                    catch when (!dialog.IsDisposed && !dialog.Visible)
                     {
-                        result = dialog.ShowDialog();
+                        dialog.Show();
                     }
-                    if (dialog.LoadError is not null)
-                        System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(dialog.LoadError).Throw();
-                    if (dialog.NoTargets)
-                    {
-                        ShowNoTargets();
-                        return string.Empty;
-                    }
-                    if (result != System.Windows.Forms.DialogResult.OK
-                        || dialog.SelectedTarget is null)
-                        return string.Empty;
-                    selection.SetRange(referenceInsertionStart, referenceInsertionEnd);
-                    service.InsertEquationReference(document, selection, dialog.SelectedTarget,
-                        dialog.SelectedStyle, referenceInsertionColor);
-                    TraceReferenceMetrics(metrics, "inserted");
-                    return DescribeReferenceTarget(dialog.SelectedTarget);
+                    return string.Empty;
                 }
                 finally
                 {
@@ -6825,6 +6887,174 @@ public sealed partial class ThisAddIn : IDTExtensibility2, Office.IRibbonExtensi
             SetStatus($"插入公式引用失败：{error.Message}");
             await ShowWordOperationErrorAsync(dispatcher, "插入公式引用", error).ConfigureAwait(false);
         }
+    }
+
+    // The open equation-reference picker (it stays open beside the document, see InsertEquationReferenceAsync).
+    private EquationReferenceDialog? _referenceDialog;
+    // Where its next reference goes and in which colour: Word's caret as Word last showed it with its own window active.
+    private ReferenceInsertionPoint? _referenceInsertion;
+    // The document the picker listed, and its length then.
+    private (string Name, int Length)? _referenceDialogDocument;
+    private bool _insertingReferenceFromDialog;
+
+    private sealed class ReferenceInsertionPoint
+    {
+        internal ReferenceInsertionPoint(int start, int end, WdColor color)
+        {
+            Start = start;
+            End = end;
+            Color = color;
+        }
+
+        internal int Start { get; }
+        internal int End { get; }
+        internal WdColor Color { get; }
+    }
+
+    private static (string Name, int Length) ReferenceDialogDocumentState(Document document)
+    {
+        Range? content = null;
+        try
+        {
+            content = document.Content;
+            return (document.FullName, content.End);
+        }
+        finally { ReleaseComObject(content); }
+    }
+
+    // While the picker is open: the caret and its colour each time the user moves it in the document (Word's window
+    // then has the focus, so the colour is the text's, not GOTOBUTTON's red typing format Word can show once the
+    // picker has the focus).
+    private void NoteReferenceInsertionPoint(Selection selection)
+    {
+        if (_referenceDialog is null || _insertingReferenceFromDialog) return;
+        try
+        {
+            if (selection.StoryType != WdStoryType.wdMainTextStory) return;
+            _referenceInsertion = new ReferenceInsertionPoint(selection.Start, selection.End, selection.Font.Color);
+        }
+        catch (Exception ignored) { IgnoredErrors.Ignore(ignored); }
+    }
+
+    /// One Insert of the open picker: a reference to the target at Word's caret. The picker stays open.
+    private bool InsertReferenceFromDialog(
+        EquationReferenceDialog dialog,
+        EquationReferenceTarget target,
+        EquationReferenceStyle style)
+    {
+        var application = _application;
+        var service = _formulaService;
+        if (application is null || service is null) return false;
+        Document? document = null;
+        Selection? selection = null;
+        try
+        {
+            if (application.Documents.Count == 0)
+            {
+                dialog.Close();
+                return false;
+            }
+            document = application.ActiveDocument;
+            if (document.ReadOnly)
+                throw new UnauthorizedAccessException(T("当前 Word 文档为只读状态。", "The current Word document is read-only."));
+            // the list is the one of the document it was read from: another active document is read first
+            if (_referenceDialogDocument is not { } listed
+                || !string.Equals(listed.Name, document.FullName, StringComparison.OrdinalIgnoreCase))
+            {
+                dialog.ReloadTargets();
+                return false;
+            }
+            selection = application.Selection;
+            var point = _referenceInsertion;
+            var color = point is not null && point.Start == selection.Start && point.End == selection.End
+                ? point.Color
+                : selection.Font.Color;
+            _insertingReferenceFromDialog = true;
+            try
+            {
+                service.InsertEquationReference(document, selection, target, style, color);
+            }
+            finally { _insertingReferenceFromDialog = false; }
+            // the next one goes after this one, in the same colour
+            _referenceInsertion = new ReferenceInsertionPoint(selection.Start, selection.End, color);
+            _referenceDialogDocument = ReferenceDialogDocumentState(document);
+            WordDoubleClickHook.TraceMessage($"reference-insertion-complete target={target.Source}:{target.NumberText}");
+            SetStatus(T(
+                $"已插入公式 {target.NumberText} 的交叉引用；更新编号时引用会同步刷新。",
+                $"Inserted a cross-reference to equation {target.NumberText}; it follows the numbering."));
+            return true;
+        }
+        catch (Exception error)
+        {
+            WordDoubleClickHook.TraceMessage($"reference-insertion-failed error={error}");
+            SetStatus(T($"插入公式引用失败：{error.Message}", $"Equation reference insertion failed: {error.Message}"));
+            System.Windows.Forms.MessageBox.Show(
+                dialog,
+                OfficePluginLanguage.FormatOperationError(
+                    error,
+                    "VisualTeX 插入公式引用失败",
+                    "VisualTeX Word equation-reference insertion failed"),
+                "VisualTeX",
+                System.Windows.Forms.MessageBoxButtons.OK,
+                System.Windows.Forms.MessageBoxIcon.Error);
+            // (the equation may have moved or gone: the list is read again)
+            if (!dialog.IsDisposed) dialog.ReloadTargets();
+            return false;
+        }
+        finally
+        {
+            ReleaseComObject(selection);
+            ReleaseComObject(document);
+        }
+    }
+
+    // The picker comes to the front: the list is read again when Word's active document is another one, or was
+    // changed since it was read (an equation added, removed or renumbered); with no document left it closes.
+    private void RefreshReferenceDialogDocument(EquationReferenceDialog dialog)
+    {
+        var application = _application;
+        if (application is null || dialog.IsDisposed || _referenceDialogDocument is not { } listed) return;
+        Document? document = null;
+        try
+        {
+            if (application.Documents.Count == 0)
+            {
+                dialog.Close();
+                return;
+            }
+            document = application.ActiveDocument;
+            var now = ReferenceDialogDocumentState(document);
+            if (!string.Equals(now.Name, listed.Name, StringComparison.OrdinalIgnoreCase) || now.Length != listed.Length)
+            {
+                WordDoubleClickHook.TraceMessage($"reference-dialog-reload length={listed.Length}->{now.Length}");
+                dialog.ReloadTargets();
+            }
+        }
+        catch (Exception error)
+        {
+            WordDoubleClickHook.TraceMessage($"reference-dialog-refresh-failed error={error}");
+        }
+        finally { ReleaseComObject(document); }
+    }
+
+    private void OnReferenceDialogClosed(EquationReferenceDialog dialog, Action showNoTargets)
+    {
+        if (ReferenceEquals(_referenceDialog, dialog))
+        {
+            _referenceDialog = null;
+            _referenceInsertion = null;
+            _referenceDialogDocument = null;
+        }
+        WordDoubleClickHook.TraceMessage($"reference-dialog-closed inserted={dialog.InsertedCount}");
+        if (dialog.LoadError is not null)
+        {
+            var dispatcher = _dispatcher;
+            SetStatus(T($"插入公式引用失败：{dialog.LoadError.Message}", $"Equation reference insertion failed: {dialog.LoadError.Message}"));
+            if (dispatcher is not null)
+                _ = ShowWordOperationErrorAsync(dispatcher, "插入公式引用", dialog.LoadError);
+        }
+        else if (dialog.NoTargets)
+            showNoTargets();
     }
 
     private async Task ShowWordOperationErrorAsync(OfficeUiDispatcher dispatcher, string operation, Exception error)
@@ -6941,6 +7171,8 @@ public sealed partial class ThisAddIn : IDTExtensibility2, Office.IRibbonExtensi
         }
         try { activeOperationCancellation?.Cancel(); }
         catch (ObjectDisposedException ignored) { IgnoredErrors.Ignore(ignored); }
+        try { _referenceDialog?.Close(); }
+        catch (Exception ignored) { IgnoredErrors.Ignore(ignored); }
         if (_application is not null)
         {
             try { _application.WindowBeforeDoubleClick -= OnWindowBeforeDoubleClick; } catch (Exception ignored) { IgnoredErrors.Ignore(ignored); }
