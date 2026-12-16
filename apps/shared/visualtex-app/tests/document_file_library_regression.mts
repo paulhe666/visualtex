@@ -91,7 +91,7 @@ test("a document opened from its file, edited and saved: text, memory and pictur
     n.figure.create(null, [n.paragraph.create(null, n.image.create({ src: key, width: 0.3 })), n.caption.create(null, S.text("A diagram"))]),
   ]);
   const content = documentContent(file, edited);
-  assert.equal(text(content.bytes), "# Paper\r\n\r\nText with $x$.\r\ncentred\r\n\r\n![](assets/Diagram.png)\r\nA diagram\r\n");
+  assert.equal(text(content.bytes), "# Paper\r\n\r\nText with $x$.\r\ncentred\r\n\r\n![](assets/Diagram.png)\r\nFigure: A diagram\r\n");
   assert.deepEqual(content.assets.map((asset) => asset.path), ["assets/Diagram.png"]);
   assert.ok(content.memory && JSON.parse(content.memory).settings.paper === "a5");
   const saved = await api.save(entry.id, content, file.fingerprint);

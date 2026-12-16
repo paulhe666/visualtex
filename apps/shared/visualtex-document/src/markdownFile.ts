@@ -1,7 +1,7 @@
 // A document as its file: a Markdown file that holds nothing only VisualTeX reads, and beside it the document's
 // memory — what Markdown has no syntax for (the page and its fonts, numbering, colours and sizes, alignment, which
-// line is the title or a caption, page commands…). The two together give the document back exactly; the file alone
-// gives its text, formulas, tables and pictures.
+// line is the title, page commands…). The two together give the document back exactly; the file alone gives its
+// text, formulas, tables and pictures with their captions ("Table: …", "Figure: …").
 //
 // The file is the document's lines, one per line; an object (a display formula, a table, a picture) stands with a
 // blank line on each side, which is not a line of the document; a page command made here has no line (the memory
@@ -10,8 +10,9 @@
 // line.
 //
 // The memory keeps, for each run of lines whose reading is not the document's nodes, those nodes, named by the
-// lines' text (a hash and which of the places with that text). A line another program rewrote no longer has its
-// text: its entry finds no place and is left out, the others stay.
+// lines' text (a hash, which of the places with that text, and the lines around it). A line another program rewrote
+// no longer has its text: its entry finds no place and is left out, the others stay; a line it copied is not taken
+// for the one the entry was made for.
 import type { Node, Schema } from "prosemirror-model";
 import { isGeneratedId } from "./ids.ts";
 import { imageEntry, isImageLine, resolveImageSource, setImageFileResolver } from "./images.ts";
@@ -21,7 +22,7 @@ import { parsePageCommand } from "./pageCommands.ts";
 import { frontMatterEnd } from "./cm5Markdown.ts";
 import { DOCUMENT_SETTING_ATTRS, ownEquationTag, type DocumentSettings } from "./settings.ts";
 import { captionAfter, tableAfter, tableAt, tableEnd, toSourceDocument, withHeadings } from "./sourceMarkdown.ts";
-import { captionLabelLength } from "./figures.ts";
+import { captionLabelLength, figureParts } from "./figures.ts";
 import { NO_CAPTION } from "./markdown.ts";
 
 export const DOCUMENT_MEMORY_FORMAT = "visualtex-document-memory";
@@ -35,6 +36,12 @@ export interface MemoryBlock {
   occurrence: number;
   /** how many lines */
   lines: number;
+  /** the lines around them: the hashes of the nearest rows with text before them and after them (nearest first, up
+   *  to CONTEXT_ROWS; fewer: the file's start or end). Where the text stands in several places, the place whose
+   *  neighbours are these is the entry's (a line another program copied does not take its formatting). Older
+   *  records have none: the occurrence alone. */
+  before?: string[];
+  after?: string[];
   /** the nodes those lines are (ProseMirror JSON); none: the lines are not part of the document's text */
   nodes: unknown[];
 }
@@ -489,6 +496,25 @@ function pictureLine(context: ReadContext, row: string): Node | null {
 }
 
 /**
+ * A figure with the row under its picture as its caption, when that row starts with a figure's label ending in a colon
+ * or a full stop ("Figure: …" as the writer writes it, "Figure 2: …", "图 2：…"); null otherwise.
+ */
+function withCaption(context: ReadContext, figure: Node, row: string): Node | null {
+  const length = captionLabelLength(row, "figure");
+  if (!length || !/[:：.]\s*$/.test(row.slice(0, length))) return null;
+  const { body } = figureParts(figure);
+  const line = lineNode(context, row.slice(length));
+  if (!body || line.type.name !== "paragraph") return null;
+  try {
+    const node = figure.type.create(figure.attrs, [body, context.schema.nodes.caption.create(null, line.content)]);
+    node.check();
+    return node;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * The rows of a file as the document's blocks, each with the rows it is: lines of text, and the objects the text
  * writes (display formulas, tables with their captions, rows of pictures, page commands, [toc]). A blank row beside
  * an object, between it and another block, is the file's spacing, not a line. `notes`: the footnotes' definitions
@@ -550,7 +576,10 @@ function readRows(context: ReadContext, all: string[], end: number): Item[] {
     if (PICTURE_LINE.test(row)) {
       const node = pictureLine(context, row);
       if (node) {
-        items.push({ start: i, end: i + 1, node });
+        // with its caption on the row under it
+        const captioned = i + 1 < end ? withCaption(context, node, rows[i + 1]) : null;
+        items.push({ start: i, end: captioned ? i + 2 : i + 1, node: captioned ?? node });
+        if (captioned) i++;
         continue;
       }
     }
@@ -646,6 +675,51 @@ function windows(rows: string[], count: number): Map<string, number[]> {
     else found.set(hash, [i]);
   }
   return found;
+}
+
+/** How many rows with text on each side of a memory entry name its place. */
+const CONTEXT_ROWS = 2;
+
+/** The hashes of the nearest rows with text from `from` on, going `step` (a memory entry's neighbours). */
+function contextOf(rows: string[], from: number, step: -1 | 1): string[] {
+  const out: string[] = [];
+  for (let k = from; k >= 0 && k < rows.length && out.length < CONTEXT_ROWS; k += step) if (rows[k].trim()) out.push(textHash(rows[k]));
+  return out;
+}
+
+/** How many of the neighbours an entry recorded on one side are there now, in their order (the file's start or end
+ *  where it was counts as one). */
+function contextScore(saved: unknown, now: string[]): number {
+  if (!Array.isArray(saved)) return 0;
+  let score = 0;
+  for (let k = 0; k < Math.min(saved.length, now.length); k++) if (saved[k] === now[k]) score++;
+  if (saved.length < CONTEXT_ROWS && saved.length === now.length) score++;
+  return score;
+}
+
+/**
+ * Where a memory entry's lines are among the places with its text (`places`, rows in order; `usable`: still whole
+ * blocks, not taken by another entry): the usable place whose neighbours are most like the ones recorded (the nearest
+ * to the recorded occurrence among equals), else the recorded occurrence.
+ */
+function placeOf(block: MemoryBlock, places: number[], rows: string[], usable: (row: number) => boolean): number | undefined {
+  if (Array.isArray(block.before) && Array.isArray(block.after) && places.length) {
+    let best: number | undefined;
+    let bestScore = 0;
+    let bestDistance = Infinity;
+    places.forEach((row, k) => {
+      if (!usable(row)) return;
+      const score = contextScore(block.before, contextOf(rows, row - 1, -1)) + contextScore(block.after, contextOf(rows, row + block.lines, 1));
+      const distance = Math.abs(k - block.occurrence);
+      if (score > bestScore || (score === bestScore && score > 0 && distance < bestDistance)) {
+        best = row;
+        bestScore = score;
+        bestDistance = distance;
+      }
+    });
+    if (best !== undefined) return best;
+  }
+  return places[block.occurrence];
 }
 
 type LineEnd = "\n" | "\r\n" | "\r";
@@ -775,9 +849,13 @@ export function readDocumentFile(schema: Schema, text: string, memory: DocumentM
     if (block && typeof block.hash === "string" && Number.isInteger(block.lines) && block.lines > 0 && Array.isArray(block.nodes)) {
       let places = byCount.get(block.lines);
       if (!places) byCount.set(block.lines, (places = windows(rows, block.lines)));
-      const row = places.get(block.hash)?.[block.occurrence];
-      first = row === undefined ? -1 : (starts.get(row) ?? -1);
-      until = row === undefined ? -1 : row + block.lines === rows.length ? read.items.length : (starts.get(row + block.lines) ?? -1);
+      const span = (row: number): [number, number] => [starts.get(row) ?? -1, row + block.lines === rows.length ? read.items.length : (starts.get(row + block.lines) ?? -1)];
+      const usable = (row: number) => {
+        const [from, to] = span(row);
+        return from >= 0 && to > from && !taken.subarray(from, to).some(Boolean);
+      };
+      const row = placeOf(block, places.get(block.hash) ?? [], rows, usable);
+      [first, until] = row === undefined ? [-1, -1] : span(row);
       if (first >= 0 && until > first && !taken.subarray(first, until).some(Boolean)) {
         try {
           nodes = block.nodes.map((json) => {
@@ -1078,7 +1156,14 @@ export function writeDocumentFile(input: Node, options: DocumentFileOptions = {}
     let places = byCount.get(count);
     if (!places) byCount.set(count, (places = windows(rows, count)));
     const hash = textHash(rows.slice(run.start, run.end).join("\n"));
-    blocks.push({ hash, occurrence: places.get(hash)!.indexOf(run.start), lines: count, nodes: run.nodes.map((node) => nodeJson(node, keptIds)) });
+    blocks.push({
+      hash,
+      occurrence: places.get(hash)!.indexOf(run.start),
+      lines: count,
+      before: contextOf(rows, run.start - 1, -1),
+      after: contextOf(rows, run.end, 1),
+      nodes: run.nodes.map((node) => nodeJson(node, keptIds)),
+    });
     const keys = new Set<string>();
     for (const node of run.nodes) imageKeysOf(node, keys);
     for (const key of keys) memoryImages[key] = imagePath(key);
