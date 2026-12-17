@@ -464,35 +464,53 @@ public sealed partial class PowerPointFormulaService
         IReadOnlyDictionary<string, PreparedPowerPointConversion> prepared)
     {
         var wps = OfficeHostEnvironment.IsWps;
-        var pastes = new List<(int Start, int Length)>();
-        foreach (var item in items)
+        var pastes = new List<PowerPointNativeOmmlKernel.WpsPastedEquation>();
+        var original = wps ? WpsNativeEquations.LiveText(shape) : string.Empty;
+        try
         {
-            var mathMl = prepared[item.Id].MathMl
-                ?? throw new InvalidDataException(Text("缺少用于原生公式的 MathML。", "Missing MathML for the native equation."));
-            if (!wps)
+            foreach (var item in items)
             {
+                var mathMl = prepared[item.Id].MathMl
+                    ?? throw new InvalidDataException(Text("缺少用于原生公式的 MathML。", "Missing MathML for the native equation."));
+                if (!wps)
+                {
+                    PowerPointNativeOmmlKernel.PrepareTextInsertion(
+                        _application, shape, item.TextStart, item.TextLength, mathMl, item.DisplayMode)();
+                    continue;
+                }
+                PowerPointNativeOmmlKernel.WpsPastedEquation? pasted = null;
+                var before = WpsNativeEquations.LiveText(shape).Length;
                 PowerPointNativeOmmlKernel.PrepareTextInsertion(
-                    _application, shape, item.TextStart, item.TextLength, mathMl, item.DisplayMode)();
-                continue;
+                    _application, shape, item.TextStart, item.TextLength, mathMl, item.DisplayMode,
+                    wpsPasted: paste => pasted = paste)();
+                // Formulas are written last to first: the ones pasted before lie after
+                // this one and move by its change of length.
+                var shift = WpsNativeEquations.LiveText(shape).Length - before;
+                for (var index = 0; index < pastes.Count; index++)
+                    pastes[index] = pastes[index].Moved(shift);
+                pastes.Add(pasted ?? throw new InvalidOperationException(
+                    "WPS reported no pasted range for the native equation."));
             }
-            (int Start, int Length)? pasted = null;
-            var before = WpsNativeEquations.LiveText(shape).Length;
-            PowerPointNativeOmmlKernel.PrepareTextInsertion(
-                _application, shape, item.TextStart, item.TextLength, mathMl, item.DisplayMode,
-                wpsPasted: range => pasted = range)();
-            // Formulas are written last to first: the ones pasted before lie after
-            // this one and move by its change of length.
-            var shift = WpsNativeEquations.LiveText(shape).Length - before;
-            for (var index = 0; index < pastes.Count; index++)
-                pastes[index] = (pastes[index].Start + shift, pastes[index].Length);
-            pastes.Add(pasted ?? throw new InvalidOperationException(
-                "WPS reported no pasted range for the native equation."));
+            if (pastes.Count == 0) return;
+            var zones = PowerPointNativeOmmlKernel.ProofFailsForTest()
+                ? Array.Empty<(int Start, int Length)>()
+                : WpsNativeEquations.Locate(shape);
+            if (pastes.Any(paste => !zones.Any(zone => PowerPointNativeOmmlKernel.Covers(zone, (paste.Start, paste.Length)))))
+                throw new InvalidOperationException(PowerPointNativeOmmlKernel.NoNativeEquationMessage());
         }
-        if (pastes.Count == 0) return;
-        var zones = WpsNativeEquations.Locate(shape);
-        if (pastes.Any(range => !zones.Any(zone => PowerPointNativeOmmlKernel.Covers(zone, range))))
-            throw new InvalidOperationException(
-                "WPS pasted the equation package without creating a native equation.");
+        catch when (wps && pastes.Count > 0)
+        {
+            // WPS has no Undo history to roll back with: the formulas written so far come out again, the last in
+            // the text first (so that the places of those before stay), and their LaTeX code goes back.
+            foreach (var paste in pastes)
+            {
+                try { PowerPointNativeOmmlKernel.RestoreWpsPasted(shape, paste); }
+                catch (Exception ignored) { IgnoredErrors.Ignore(ignored); }
+            }
+            PowerPointOperationLog.Write(
+                $"wps-latex-to-equations-restored count={pastes.Count} same-text={string.Equals(WpsNativeEquations.LiveText(shape), original, StringComparison.Ordinal)}");
+            throw;
+        }
     }
 
     private sealed class CharacterFormat

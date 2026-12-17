@@ -146,14 +146,34 @@ internal static class WpsNativeEquations
         return result;
     }
 
+    /// <summary>What a paste put in: where it stands in the shape's text, and the text it replaced.</summary>
+    internal sealed class Pasted
+    {
+        internal Pasted(int start, int length, string replaced)
+        {
+            Start = start;
+            Length = length;
+            Replaced = replaced;
+        }
+
+        internal int Start { get; }
+        internal int Length { get; }
+        internal string Replaced { get; }
+    }
+
     /// <summary>
     /// Pastes the equation <paramref name="paragraphs"/> over [start, start +
     /// length) of the shape's text and returns the pasted range. The shape's slide
     /// must be in the active window; the caller preserves the user's clipboard.
     /// <paramref name="beforePaste"/> runs once everything that could fail
-    /// without touching the text has succeeded.
+    /// without touching the text has succeeded. What went in must be the equation
+    /// that was copied: when another program changed the clipboard in between (a
+    /// clipboard history or translation tool, an input method) WPS pastes its text
+    /// instead; that text is taken out again, the replaced text put back, and the
+    /// equation copied and pasted once more. A second wrong paste is reported with
+    /// the text as it was.
     /// </summary>
-    internal static (int Start, int Length) Paste(Application application, Shape shape, int start, int length,
+    internal static Pasted Paste(Application application, Shape shape, int start, int length,
         string paragraphs, Action? beforePaste)
     {
         var path = Path.Combine(Path.GetTempPath(), $"visualtex-wps-equation-{Guid.NewGuid():N}.pptx");
@@ -166,7 +186,26 @@ internal static class WpsNativeEquations
             scratch = presentations.Add(MsoTriState.msoFalse);
             var copied = CopyEquation(scratch, path);
             beforePaste?.Invoke();
-            return PasteCopied(application, shape, start, length, copied);
+            for (var attempt = 1; ; attempt++)
+            {
+                ClobberClipboardForTest(attempt);
+                var (pasted, before, matches) = PasteCopied(application, shape, start, length, copied);
+                if (matches) return pasted;
+                var found = LiveText(shape).Substring(pasted.Start - 1, pasted.Length);
+                ReplaceText(shape, pasted.Start, pasted.Length, pasted.Replaced);
+                var restored = string.Equals(LiveText(shape), before, StringComparison.Ordinal);
+                PowerPointOperationLog.Write(
+                    $"wps-paste-not-equation attempt={attempt} pasted={Escape(found)} copied={Escape(copied)} restored={restored}");
+                if (!restored)
+                    throw new InvalidOperationException(OfficePluginLanguage.Text(
+                        "WPS 粘贴进来的不是公式，而且没能把文本恢复原样。",
+                        "WPS pasted something other than the equation, and the text could not be put back as it was."));
+                if (attempt >= 2)
+                    throw new InvalidOperationException(OfficePluginLanguage.Text(
+                        "粘贴进来的不是公式：复制公式后剪贴板被其他程序改动了（如剪贴板工具、翻译取词或输入法）。公式没有写入，文本已复原。",
+                        "What was pasted is not the equation: another program changed the clipboard after the equation was copied (a clipboard tool, a translator, an input method). The formula was not written; the text is as it was."));
+                copied = CopyEquation(scratch, path);
+            }
         }
         finally
         {
@@ -193,7 +232,8 @@ internal static class WpsNativeEquations
         try
         {
             slides = scratch.Slides;
-            slides.InsertFromFile(path, 0, 1, 1);
+            // (imported once; a second copy reads the slide already there)
+            if (slides.Count == 0) slides.InsertFromFile(path, 0, 1, 1);
             if (slides.Count != 1)
                 throw new InvalidOperationException("WPS did not import the native equation slide.");
             slide = slides[1];
@@ -244,8 +284,9 @@ internal static class WpsNativeEquations
     // pasted range must be exactly the text that was around the target. An edit
     // that only restyled its equation pastes the same spelling over itself, so
     // the text stays as it was: that paste is not repeated.
-    private static (int Start, int Length) PasteCopied(Application application, Shape shape, int start, int length,
-        string copied)
+    // The pasted range, the text before the paste, and whether what went in is the copied equation's text.
+    private static (Pasted Pasted, string Before, bool Matches) PasteCopied(Application application, Shape shape,
+        int start, int length, string copied)
     {
         var original = LiveText(shape);
         if (start < 1 || length < 0 || start - 1 + length > original.Length)
@@ -291,7 +332,8 @@ internal static class WpsNativeEquations
                     || !after.EndsWith(original.Substring(start - 1 + length), StringComparison.Ordinal))
                     throw new InvalidOperationException(
                         "WPS did not paste the native equation at the expected text position.");
-                return (start, pasted);
+                var matches = string.Equals(after.Substring(start - 1, pasted), copied, StringComparison.Ordinal);
+                return (new Pasted(start, pasted, original.Substring(start - 1, length)), original, matches);
             }
             if (attempt >= 3)
                 throw new InvalidOperationException(
@@ -331,6 +373,64 @@ internal static class WpsNativeEquations
             Release(selection);
             Release(window);
         }
+    }
+
+    /// <summary>
+    /// [start, start + length) of the shape's text replaced by <paramref name="text"/>, typed one paragraph at a
+    /// time (WPS turns only the last CR of an assigned string into a paragraph break).
+    /// </summary>
+    internal static void ReplaceText(Shape shape, int start, int length, string text)
+    {
+        PptTextFrame? frame = null;
+        PptTextRange? all = null;
+        PptTextRange? range = null;
+        try
+        {
+            frame = shape.TextFrame;
+            if (length > 0)
+            {
+                all = frame.TextRange;
+                range = all.Characters(start, length);
+                range.Text = string.Empty;
+                Release(range);
+                range = null;
+                Release(all);
+                all = null;
+            }
+            var position = start;
+            var parts = text.Split('\r');
+            for (var index = 0; index < parts.Length; index++)
+            {
+                var piece = index < parts.Length - 1 ? parts[index] + "\r" : parts[index];
+                if (piece.Length == 0) continue;
+                all = frame.TextRange;
+                // (an emptied text has no character range to type into)
+                if (all.Length == 0) all.Text = piece;
+                else
+                {
+                    range = all.Characters(position, 0);
+                    range.Text = piece;
+                    Release(range);
+                    range = null;
+                }
+                Release(all);
+                all = null;
+                position += piece.Length;
+            }
+        }
+        finally { Release(range); Release(all); Release(frame); }
+    }
+
+    private static string Escape(string text) =>
+        (text.Length > 60 ? text.Substring(0, 60) + "..." : text).Replace("\r", "\\r");
+
+    // Tests only (VISUALTEX_WPS_TEST_CLOBBER_CLIPBOARD = once | always): plain text put on the clipboard between
+    // the copy and the paste, as a clipboard tool does.
+    private static void ClobberClipboardForTest(int attempt)
+    {
+        var mode = Environment.GetEnvironmentVariable("VISUALTEX_WPS_TEST_CLOBBER_CLIPBOARD");
+        if (string.IsNullOrEmpty(mode) || (mode == "once" && attempt > 1)) return;
+        System.Windows.Forms.Clipboard.SetText("clipboard tool text");
     }
 
     private static void Release(object? value)

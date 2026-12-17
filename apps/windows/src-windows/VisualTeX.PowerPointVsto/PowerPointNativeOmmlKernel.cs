@@ -165,7 +165,7 @@ internal static class PowerPointNativeOmmlKernel
         string mathMl,
         string displayMode,
         string? editedZone = null,
-        Action<(int Start, int Length)>? wpsPasted = null)
+        Action<WpsPastedEquation>? wpsPasted = null)
     {
         if (shape.HasTextFrame != MsoTriState.msoTrue)
             throw new InvalidOperationException(
@@ -226,6 +226,7 @@ internal static class PowerPointNativeOmmlKernel
             string? paragraphBreaks = null;
             var replacedText = string.Empty;
             var hideContinuationBullet = false;
+            bool needsLeadingBreak = false, needsTrailingBreak = false;
             if (display)
             {
                 var originalText =
@@ -234,11 +235,11 @@ internal static class PowerPointNativeOmmlKernel
                 var zeroBasedStart = start - 1;
                 var zeroBasedEnd =
                     zeroBasedStart + length;
-                var needsLeadingBreak =
+                needsLeadingBreak =
                     zeroBasedStart > 0
                     && originalText.Length >= zeroBasedStart
                     && originalText[zeroBasedStart - 1] != '\r';
-                var needsTrailingBreak =
+                needsTrailingBreak =
                     zeroBasedEnd < originalText.Length
                     && originalText[zeroBasedEnd] != '\r';
 
@@ -297,8 +298,13 @@ internal static class PowerPointNativeOmmlKernel
             {
                 try
                 {
+                    // (what the paste and its paragraph breaks replaced: a caller proving several pastes at once
+                    // puts them all back when one fails, see RestoreWpsPasted)
+                    Action<WpsNativeEquations.Pasted>? proof = wpsPasted is null ? null : pasted => wpsPasted(
+                        new WpsPastedEquation(pasted.Start, pasted.Length, display ? replacedText : pasted.Replaced,
+                            display && needsLeadingBreak, display && needsTrailingBreak));
                     InsertPrepared(application, shape, insertionStart, replacementLength, package, display, contextFontSize,
-                        writeBreaks, hideContinuationBullet, wpsPasted);
+                        writeBreaks, hideContinuationBullet, proof);
                 }
                 catch when (textWithBreaks is not null)
                 {
@@ -412,7 +418,7 @@ internal static class PowerPointNativeOmmlKernel
     private static void InsertPrepared(Application application, Shape shape, int start,
         int replacementLength, IReadOnlyList<KeyValuePair<string, string>> package, bool display,
         float fontSize, Action? beforePaste = null, bool hideContinuationBullet = false,
-        Action<(int Start, int Length)>? wpsPasted = null)
+        Action<WpsNativeEquations.Pasted>? wpsPasted = null)
     {
         if (OfficeHostEnvironment.IsWps)
         {
@@ -520,20 +526,25 @@ internal static class PowerPointNativeOmmlKernel
     private static void InsertPreparedInWps(Application application, Shape shape, int start,
         int replacementLength, IReadOnlyList<KeyValuePair<string, string>> package, bool display,
         float fontSize, Action? beforePaste, bool hideContinuationBullet = false,
-        Action<(int Start, int Length)>? pasteProof = null)
+        Action<WpsNativeEquations.Pasted>? pasteProof = null)
     {
         ActivateShapeView(application, shape);
-        (int Start, int Length) pasted;
+        WpsNativeEquations.Pasted paste;
         using (PowerPointClipboard.Preserve())
-            pasted = WpsNativeEquations.Paste(application, shape, start, replacementLength,
+            paste = WpsNativeEquations.Paste(application, shape, start, replacementLength,
                 PowerPointMathClipboard.Paragraphs(package), beforePaste);
+        var pasted = (paste.Start, paste.Length);
         // The proof needs a saved copy of the presentation; a caller writing several
         // equations proves them all with one copy (pasteProof).
         if (pasteProof is not null)
-            pasteProof(pasted);
-        else if (!WpsNativeEquations.Locate(shape).Any(zone => Covers(zone, pasted)))
-            throw new InvalidOperationException(
-                "WPS pasted the equation package without creating a native equation.");
+            pasteProof(paste);
+        else if (ProofFailsForTest() || !WpsNativeEquations.Locate(shape).Any(zone => Covers(zone, pasted)))
+        {
+            // the paste comes out again and the replaced text goes back (a display equation's paragraph breaks are
+            // taken out by PrepareTextInsertion's recovery, which finds the text as the breaks left it)
+            WpsNativeEquations.ReplaceText(shape, paste.Start, paste.Length, paste.Replaced);
+            throw new InvalidOperationException(NoNativeEquationMessage());
+        }
 
         PptTextRange? range = null;
         PptTextRange? caret = null;
@@ -585,6 +596,47 @@ internal static class PowerPointNativeOmmlKernel
             Release(range);
         }
     }
+
+    /// <summary>
+    /// A WPS paste of a native equation not yet proven: where it stands, the text it replaced, and whether a
+    /// paragraph break was added before and after it (a display equation's).
+    /// </summary>
+    internal sealed class WpsPastedEquation
+    {
+        internal WpsPastedEquation(int start, int length, string replaced, bool leadingBreak, bool trailingBreak)
+        {
+            Start = start;
+            Length = length;
+            Replaced = replaced;
+            LeadingBreak = leadingBreak;
+            TrailingBreak = trailingBreak;
+        }
+
+        internal int Start { get; }
+        internal int Length { get; }
+        internal string Replaced { get; }
+        internal bool LeadingBreak { get; }
+        internal bool TrailingBreak { get; }
+
+        internal WpsPastedEquation Moved(int shift) =>
+            new(Start + shift, Length, Replaced, LeadingBreak, TrailingBreak);
+    }
+
+    /// <summary>A proven-later paste taken out again: the equation and its breaks give way to the text they replaced.</summary>
+    internal static void RestoreWpsPasted(Shape shape, WpsPastedEquation pasted)
+    {
+        var leading = pasted.LeadingBreak ? 1 : 0;
+        var trailing = pasted.TrailingBreak ? 1 : 0;
+        WpsNativeEquations.ReplaceText(shape, pasted.Start - leading, pasted.Length + leading + trailing, pasted.Replaced);
+    }
+
+    internal static string NoNativeEquationMessage() => OfficePluginLanguage.Text(
+        "WPS 粘贴后没有生成原生公式，公式没有写入，文本已复原。",
+        "WPS pasted the equation without creating a native equation. The formula was not written; the text is as it was.");
+
+    // Tests only (VISUALTEX_WPS_TEST_FAIL_PROOF=1): the proof that a paste made a native equation fails.
+    internal static bool ProofFailsForTest() =>
+        Environment.GetEnvironmentVariable("VISUALTEX_WPS_TEST_FAIL_PROOF") == "1";
 
     // The proof of a WPS paste: a native equation (as located in WPS's saved XML)
     // covers the pasted text.
