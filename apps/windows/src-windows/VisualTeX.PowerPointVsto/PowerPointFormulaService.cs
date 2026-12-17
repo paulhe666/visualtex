@@ -2038,7 +2038,8 @@ public sealed partial class PowerPointFormulaService : IDisposable
             ? previousGeneration + 1
             : 1;
         _oleGeometryRestoreGenerations[generationKey] = generation;
-        _oleGeometryTargets.Remove(generationKey);
+        // (the frame written: an agent's later frame replaces it, see RetargetPendingOleGeometry)
+        _oleGeometryTargets[generationKey] = (left, top, width, height);
 
         bool IsCurrentGeneration() =>
             _oleGeometryRestoreGenerations.TryGetValue(generationKey, out var currentGeneration)
@@ -2119,15 +2120,46 @@ public sealed partial class PowerPointFormulaService : IDisposable
 
     /// <summary>
     /// A frame an agent gives an OLE formula just written replaces the one the pending geometry
-    /// repair (ScheduleOleGeometryRestore) would put back.
+    /// repair (ScheduleOleGeometryRestore) would put back. A move keeps the size written: by then
+    /// PowerPoint may already have replayed the object's cached, DPI-distorted extent (at 150 % an
+    /// object placed by an agent kept a box about twice too wide), so the shape's size is taken only
+    /// when the agent set one (<paramref name="sizeSet"/>).
     /// </summary>
-    internal void RetargetPendingOleGeometry(Presentation presentation, Slide slide, Shape shape)
+    internal void RetargetPendingOleGeometry(Presentation presentation, Slide slide, Shape shape, bool sizeSet)
     {
         try
         {
             var key = DocumentIdentity(presentation) + "\n" + ManagedReference(slide, shape);
-            if (_oleGeometryRestoreGenerations.ContainsKey(key))
-                _oleGeometryTargets[key] = (shape.Left, shape.Top, shape.Width, shape.Height);
+            if (!_oleGeometryRestoreGenerations.ContainsKey(key)) return;
+            if (!sizeSet && _oleGeometryTargets.TryGetValue(key, out var written))
+            {
+                var target = (Left: shape.Left, Top: shape.Top, written.Width, written.Height);
+                _oleGeometryTargets[key] = target;
+                // (at once too, so that the frame the agent is told is the one the slide keeps)
+                ApplyOleSizeAndRefresh(shape, target.Width, target.Height);
+                RestoreOlePosition(shape, target.Left, target.Top);
+            }
+            else _oleGeometryTargets[key] = (shape.Left, shape.Top, shape.Width, shape.Height);
+        }
+        catch (Exception ignored) { IgnoredErrors.Ignore(ignored); }
+    }
+
+    /// <summary>
+    /// The frame an OLE formula just written is to keep, put back at once (the pending repair,
+    /// ScheduleOleGeometryRestore, does it again later): PowerPoint may already have replayed the
+    /// object's cached, DPI-distorted extent before an agent is told the formula's frame.
+    /// </summary>
+    internal void ApplyPendingOleGeometry(Presentation presentation, Slide slide, Shape shape)
+    {
+        try
+        {
+            var key = DocumentIdentity(presentation) + "\n" + ManagedReference(slide, shape);
+            if (!_oleGeometryRestoreGenerations.ContainsKey(key)
+                || !_oleGeometryTargets.TryGetValue(key, out var target)
+                || !IsNativeOle(shape))
+                return;
+            ApplyOleSizeAndRefresh(shape, target.Width, target.Height);
+            RestoreOlePosition(shape, target.Left, target.Top);
         }
         catch (Exception ignored) { IgnoredErrors.Ignore(ignored); }
     }

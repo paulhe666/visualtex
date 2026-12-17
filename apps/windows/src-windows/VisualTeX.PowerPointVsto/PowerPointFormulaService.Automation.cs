@@ -511,7 +511,8 @@ public sealed partial class PowerPointFormulaService
                     if (insertion.Left is { } left) shape.Left = left;
                     if (insertion.Top is { } top) shape.Top = top;
                     if (insertion.Left is not null || insertion.Top is not null)
-                        RetargetPendingOleGeometry(presentation, slide, shape);
+                        RetargetPendingOleGeometry(presentation, slide, shape, sizeSet: false);
+                    else ApplyPendingOleGeometry(presentation, slide, shape);
                 }
                 finally { Release(shape); }
             }
@@ -811,7 +812,7 @@ public sealed partial class PowerPointFormulaService
             if (!textBox)
             {
                 var owner = slide ?? shape.Parent as Slide;
-                try { if (owner is not null) RetargetPendingOleGeometry(presentation, owner, shape); }
+                try { if (owner is not null) RetargetPendingOleGeometry(presentation, owner, shape, sizeSet: change.Width is not null || change.Height is not null); }
                 finally { if (slide is null) Release(owner); }
             }
             return new { frame = DescribeFrame(ReadFrame(shape)), frame_of = textBox ? "text_box" : "formula" };
