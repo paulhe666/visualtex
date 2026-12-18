@@ -666,7 +666,8 @@ public sealed partial class PowerPointFormulaService : IDisposable
             if (!exact)
             {
                 // A character next to the caret (or the selection's first one)
-                // drawn as math: a structure mark, a math letter or Cambria Math.
+                // drawn as math: a structure mark, a math letter or a math font (Cambria Math, or the
+                // "WPS 公式字体" VisualTeX wrote).
                 foreach (var position in length > 0 ? new[] { start } : new[] { start - 1, start })
                 {
                     if (position < 1 || position > text.Length) continue;
@@ -680,7 +681,7 @@ public sealed partial class PowerPointFormulaService : IDisposable
                         if (!math)
                         {
                             var font = range.Font;
-                            try { math = string.Equals(font.Name, "Cambria Math", StringComparison.Ordinal); }
+                            try { math = WordOmmlMathFontPolicy.IsMathFontFamily(font.Name); }
                             finally { Release(font); }
                         }
                     }

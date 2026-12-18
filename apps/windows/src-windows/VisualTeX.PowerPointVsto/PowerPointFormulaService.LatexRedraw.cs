@@ -22,8 +22,6 @@ namespace VisualTeX.PowerPointVsto;
 // where it stands, an object as a text box in its place.
 public sealed partial class PowerPointFormulaService
 {
-    private const string MathFontName = "Cambria Math";
-
     // Commands whose source or result is text: a text selection limits them.
     private static bool ConvertsText(PowerPointConversionRequest request) =>
         request.SourceFamily == PowerPointConversionRequest.LatexFamily
@@ -620,13 +618,14 @@ public sealed partial class PowerPointFormulaService
         {
             string? name = null;
             try { name = font.Name; } catch (Exception ignored) { IgnoredErrors.Ignore(ignored); }
-            var mathFont = string.Equals(name, MathFontName, StringComparison.OrdinalIgnoreCase);
+            // Cambria Math, or the "WPS 公式字体" VisualTeX wrote in WPS
+            var mathFont = WordOmmlMathFontPolicy.IsMathFontFamily(name);
             if (mathFont)
             {
                 try
                 {
                     var replacement = donor?.Name is { Length: > 0 } donorName
-                        && !string.Equals(donorName, MathFontName, StringComparison.OrdinalIgnoreCase)
+                        && !WordOmmlMathFontPolicy.IsMathFontFamily(donorName)
                         ? donorName
                         : ThemeBodyFont(shape);
                     if (replacement is not null) font.Name = replacement;

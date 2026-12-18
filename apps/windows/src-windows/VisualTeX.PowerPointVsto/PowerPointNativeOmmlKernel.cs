@@ -146,7 +146,8 @@ internal static class PowerPointNativeOmmlKernel
             shape,
             start: 1,
             replacementLength: 0,
-            PowerPointMathClipboard.Entries(ConvertMathMlToOmml(mathMl), fontSize, display, language),
+            PowerPointMathClipboard.Entries(ConvertMathMlToOmml(mathMl), fontSize, display, language,
+                WpsOmmlMathFontSetting.EffectiveFont),
             display,
             fontSize);
     }
@@ -217,9 +218,11 @@ internal static class PowerPointNativeOmmlKernel
                 start,
                 length);
             var language = ResolveTextContextLanguage(shape, fullRange2, start, length);
+            // WPS: the "WPS 公式字体" (an edited equation takes it too); PowerPoint: Cambria Math
+            var mathFont = WpsOmmlMathFontSetting.EffectiveFont;
             var package = editedZone is null
-                ? PowerPointMathClipboard.Entries(omml, contextFontSize, display, language)
-                : PowerPointMathClipboard.EditEntries(omml, contextFontSize, editedZone, language);
+                ? PowerPointMathClipboard.Entries(omml, contextFontSize, display, language, mathFont)
+                : PowerPointMathClipboard.EditEntries(omml, contextFontSize, editedZone, language, mathFont);
 
             var insertionStart = start;
             var replacementLength = length;

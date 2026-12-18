@@ -1,58 +1,29 @@
-using Microsoft.Win32;
 using VisualTeX.WindowsOffice.VstoShared;
 
 namespace VisualTeX.WordVsto;
 
 /// <summary>
-/// The per-user OMML Font choice (ribbon menu, HKCU) and whether its font is usable on
-/// this PC. Installed into <see cref="WordOmmlMathFontPolicy"/> at add-in startup.
+/// The per-user OMML Font choice (ribbon menu, <see cref="OmmlMathFontChoiceStore"/>, shared with WPS
+/// Presentation's "WPS 公式字体") and whether its font is usable on this PC. Installed into
+/// <see cref="WordOmmlMathFontPolicy"/> at add-in startup.
 /// </summary>
 internal static class WordOmmlMathFontSetting
 {
-    private const string RegistryPath = @"Software\VisualTeX\WordVsto";
-    private const string ValueName = "OmmlMathFont";
-
     private static readonly object Gate = new();
     private static readonly Dictionary<string, bool> Availability = new(StringComparer.OrdinalIgnoreCase);
-    private static OmmlMathFontChoice? _choice;
+    // A choice the profile would not store: kept for this session.
+    private static OmmlMathFontChoice? _unsaved;
 
-    internal static OmmlMathFontChoice Choice
-    {
-        get
-        {
-            lock (Gate)
-            {
-                if (_choice.HasValue) return _choice.Value;
-                var choice = OmmlMathFontChoice.FollowDocument;
-                try
-                {
-                    using var key = Registry.CurrentUser.OpenSubKey(RegistryPath, writable: false);
-                    if (key?.GetValue(ValueName) is string stored)
-                        choice = WordOmmlMathFontPolicy.Parse(stored);
-                }
-                catch (Exception ignored) { IgnoredErrors.Ignore(ignored); }
-                _choice = choice;
-                return choice;
-            }
-        }
-    }
+    // Read each time: WPS Presentation (another add-in) may have changed it.
+    internal static OmmlMathFontChoice Choice => _unsaved ?? OmmlMathFontChoiceStore.Read();
 
     internal static void Save(OmmlMathFontChoice choice)
     {
+        var saved = OmmlMathFontChoiceStore.Write(choice);
         lock (Gate)
         {
-            _choice = choice;
+            _unsaved = saved ? null : choice;
             Availability.Clear();
-        }
-        try
-        {
-            using var key = Registry.CurrentUser.CreateSubKey(RegistryPath, writable: true);
-            key?.SetValue(ValueName, WordOmmlMathFontPolicy.Id(choice), RegistryValueKind.String);
-        }
-        catch (Exception ignored)
-        {
-            // Keep the in-process choice even if the profile rejects persistence.
-            IgnoredErrors.Ignore(ignored);
         }
     }
 
@@ -79,13 +50,7 @@ internal static class WordOmmlMathFontSetting
         }
         else
         {
-            try
-            {
-                // GDI+ substitutes a fallback family for a font that is not installed.
-                using var font = new System.Drawing.Font(family, 12f);
-                available = string.Equals(font.Name, family, StringComparison.OrdinalIgnoreCase);
-            }
-            catch { available = false; }
+            available = OmmlMathFontChoiceStore.IsInstalled(family);
         }
         lock (Gate) Availability[family] = available;
         return available;

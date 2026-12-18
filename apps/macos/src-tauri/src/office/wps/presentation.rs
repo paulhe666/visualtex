@@ -798,7 +798,7 @@ mod tests {
         assert_eq!(crate::office::powerpoint_omml::to_latex::from_omml(&equation).unwrap().latex, r"\frac{x+1}{2}");
         // The zone is the edit's context: powerpoint_omml::native_edit_paragraph takes it.
         let edited = crate::office::powerpoint_omml::native_edit_paragraph(
-            &format!("<m:oMath xmlns:m=\"{M}\"><m:r><m:t>y</m:t></m:r></m:oMath>"), 20.0, &zones[0].zone, Some("zh-CN"),
+            &format!("<m:oMath xmlns:m=\"{M}\"><m:r><m:t>y</m:t></m:r></m:oMath>"), 20.0, &zones[0].zone, Some("zh-CN"), None,
         )
         .unwrap();
         assert!(edited.contains("<m:t>y</m:t>") && !edited.contains("x+1") && edited.contains("lang=\"zh-CN\""));

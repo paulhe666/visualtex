@@ -1787,8 +1787,9 @@ fn math_font_for_choice(key: &str) -> Option<&'static str> {
     names.iter().copied().find(|name| crate::system_math_glyphs::macos_font_family_available(name))
 }
 
-/// The font VisualTeX names in the WPS equations it writes, or none (WPS's own default).
-fn chosen_math_font() -> Option<&'static str> {
+/// The font VisualTeX names in the WPS equations it writes, or none (WPS's own default): WPS Writer's through the
+/// Word request, WPS Presentation's in its equation paragraphs (macos_offline::powerpoint).
+pub(crate) fn chosen_math_font() -> Option<&'static str> {
     match saved_math_font_choice() {
         "follow" => None,
         key => math_font_for_choice(key),

@@ -37,6 +37,7 @@
             <dynamicMenu id="vtxImageFontSize" label="SVG 公式字号" screentip="SVG 公式字号" supertip="先选中一个或多个 VisualTeX 公式（SVG 图片），再选择字号；立即应用，并保持中心、旋转和层级不变。" imageMso="FontSizeQat" getContent="OnVisualTeXMenuContent" invalidateContentOnDrop="true" />
             <button id="vtxOpen" label="打开 VisualTeX" screentip="打开 VisualTeX 主窗口" imageMso="EquationOptions" onAction="OnVisualTeXAction" />
           </box>
+          <dynamicMenu id="vtxOmmlFont" label="WPS公式字体" size="large" screentip="WPS 公式字体" supertip="VisualTeX 写入 WPS 公式时使用的数学字体：所选字体用于之后 VisualTeX 插入、编辑或重绘得到的 WPS 公式，已有公式在再次编辑后改用它。与 WPS 文字和 Word 的“OMML 字体”是同一个设置。STIX Two Math、Latin Modern Math 和 TeX Gyre Termes Math 随 VisualTeX 安装，新装后重新启动 WPS 即可使用。" imageMso="GroupFontSetting" getContent="OnVisualTeXMenuContent" invalidateContentOnDrop="true" />
         </group>
       </tab>
     </tabs>

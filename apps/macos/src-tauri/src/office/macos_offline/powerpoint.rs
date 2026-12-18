@@ -345,11 +345,13 @@ pub(super) fn deliver_wps_powerpoint_native_commit(
 ) -> Result<(), String> {
     let ppt = request.power_point.as_ref().ok_or("Missing PowerPoint target")?;
     let language = ppt.language_id.and_then(crate::office::wps::presentation::language_tag);
+    // the "WPS 公式字体" (an edited equation takes it too); none: Cambria Math
+    let math_font = crate::office::wps::bridge::chosen_math_font();
     let paragraph = if request.mode == "edit" {
         let zone = request.native_edit_xml.as_deref().ok_or("The WPS equation edit has no equation")?;
-        crate::office::powerpoint_omml::native_edit_paragraph(omml, font_size, zone, language)?
+        crate::office::powerpoint_omml::native_edit_paragraph(omml, font_size, zone, language, math_font)?
     } else {
-        crate::office::powerpoint_omml::native_paragraphs(omml, font_size, display, false, false, language)?
+        crate::office::powerpoint_omml::native_paragraphs(omml, font_size, display, false, false, language, math_font)?
     };
     let package = build_stored_zip(&crate::office::powerpoint_omml::wps_equation_slide_entries(&paragraph))?;
     let path = session_directory(OfficeHost::Powerpoint, &session.id)?.join("wps-equation.pptx");

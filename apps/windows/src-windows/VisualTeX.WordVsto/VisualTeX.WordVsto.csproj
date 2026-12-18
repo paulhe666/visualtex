@@ -64,6 +64,7 @@
     <Compile Include="..\VisualTeX.WindowsOffice.VstoShared\WordOmmlInsertion.cs" Link="WordOmmlInsertion.cs" />
     <Compile Include="..\VisualTeX.WindowsOffice.VstoShared\WordOmmlToMathMl.cs" Link="WordOmmlToMathMl.cs" />
     <Compile Include="..\VisualTeX.WindowsOffice.VstoShared\WordOmmlMathFontPolicy.cs" Link="WordOmmlMathFontPolicy.cs" />
+    <Compile Include="..\VisualTeX.WindowsOffice.VstoShared\OmmlMathFontChoiceStore.cs" Link="OmmlMathFontChoiceStore.cs" />
     <Compile Include="..\VisualTeX.WindowsOffice.VstoShared\OmmlMathMlProjection.cs" Link="OmmlMathMlProjection.cs" />
     <Compile Include="..\VisualTeX.WindowsOffice.VstoShared\MathMlOmmlProjection.cs" Link="MathMlOmmlProjection.cs" />
     <Compile Include="..\VisualTeX.WindowsOffice.VstoShared\WordOmmlInsertionXml.cs" Link="WordOmmlInsertionXml.cs" />

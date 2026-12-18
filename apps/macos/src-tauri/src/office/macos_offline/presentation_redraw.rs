@@ -413,7 +413,9 @@ pub(super) fn commit(state: &OfficeCompanionState, request: &MacOfflineSessionRe
                     let omml = super::super::omml_write::transform_mathml_to_omml(math_ml)?;
                     entry["kind"] = json!("equation");
                     if wps {
-                        wps_boxes.push(super::super::powerpoint_omml::native_paragraphs(&omml, size, display, false, false, None)?);
+                        wps_boxes.push(super::super::powerpoint_omml::native_paragraphs(
+                            &omml, size, display, false, false, None, crate::office::wps::bridge::chosen_math_font(),
+                        )?);
                         entry["box"] = json!(wps_boxes.len());
                     } else {
                         let package = build_stored_zip(&super::super::powerpoint_omml::clipboard_entries(&omml, size, display, false, false)?)?;

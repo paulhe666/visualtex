@@ -842,7 +842,12 @@ mod tests {
         let word = include_str!("../../../../office/macos-offline/word/customUI14.xml");
         let powerpoint = include_str!("../../../../office/macos-offline/powerpoint/customUI14.xml");
         assert_eq!(layout(RIBBON_XML), layout(word));
-        assert_eq!(layout(SLIDES_RIBBON_XML), layout(powerpoint));
+        // WPS Presentation's "WPS 公式字体" is its own: PowerPoint keeps Cambria Math (other math fonts come back
+        // wrong when it reopens a presentation), so its tab has no font menu.
+        let start = SLIDES_RIBBON_XML.find("<dynamicMenu id=\"vtxOmmlFont\"").expect("the WPS equation font menu");
+        let end = start + SLIDES_RIBBON_XML[start..].find("/>").expect("its end") + 2;
+        let slides = format!("{}{}", &SLIDES_RIBBON_XML[..start], &SLIDES_RIBBON_XML[end..]);
+        assert_eq!(layout(&slides), layout(powerpoint));
         assert_eq!(
             layout(RIBBON_XML),
             vec![

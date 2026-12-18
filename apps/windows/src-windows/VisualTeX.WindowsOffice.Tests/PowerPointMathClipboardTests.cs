@@ -97,6 +97,51 @@ public sealed class PowerPointMathClipboardTests
         Assert.Throws<InvalidDataException>(() => PowerPointMathClipboard.EditEntries(Sample, 18, "<a14:m"));
     }
 
+    // WPS Presentation's "WPS 公式字体": runs without a font or in a math font, and control properties, take
+    // it; a normal-text run in a text font keeps its own.
+    private static readonly string Mixed =
+        $"<m:oMath xmlns:m=\"{M}\" xmlns:w=\"{W}\"><m:d><m:dPr><m:ctrlPr><w:rPr><w:rFonts w:ascii=\"Cambria Math\" w:hAnsi=\"Cambria Math\"/></w:rPr></m:ctrlPr></m:dPr>"
+        + "<m:e><m:r><m:t>x</m:t></m:r>"
+        + "<m:r><w:rPr><w:rFonts w:ascii=\"Cambria Math\" w:hAnsi=\"Cambria Math\"/></w:rPr><m:t>+</m:t></m:r>"
+        + "<m:r><m:rPr><m:nor/></m:rPr><w:rPr><w:rFonts w:ascii=\"Times New Roman\" w:hAnsi=\"Times New Roman\"/></w:rPr><m:t>if</m:t></m:r>"
+        + "</m:e></m:d></m:oMath>";
+
+    [Fact]
+    public void WpsMathFontGoesIntoTheMathRuns()
+    {
+        var drawing = Drawing(PowerPointMathClipboard.Entries(Mixed, 18, display: false, mathFont: "STIX Two Math"));
+        Assert.Equal(3, CountOf(drawing, "<a:latin typeface=\"STIX Two Math\"/>"));
+        Assert.Equal(1, CountOf(drawing, "<a:latin typeface=\"Times New Roman\"/>"));
+        Assert.DoesNotContain("Cambria Math\"/></a:rPr>", drawing);
+        Assert.Contains("<m:ctrlPr><a:rPr sz=\"1800\"><a:latin typeface=\"STIX Two Math\"/></a:rPr></m:ctrlPr>", drawing);
+        // without it (PowerPoint), Cambria Math as before
+        var powerPoint = Drawing(PowerPointMathClipboard.Entries(Mixed, 18, display: false));
+        Assert.Equal(3, CountOf(powerPoint, "<a:latin typeface=\"Cambria Math\"/>"));
+        Assert.DoesNotContain("STIX", powerPoint);
+    }
+
+    [Fact]
+    public void AnEditedEquationTakesTheWpsMathFont()
+    {
+        var zone = $"<a14:m xmlns:a14=\"{A14}\"><m:oMathPara xmlns:m=\"{M}\"><m:oMath><m:r><m:t>old</m:t></m:r></m:oMath></m:oMathPara></a14:m>";
+        var drawing = Drawing(PowerPointMathClipboard.EditEntries(Mixed, 18, zone, mathFont: "VisualTeX TeX Gyre Termes Math"));
+        // (the edit re-serializes the zone: "<a:latin typeface=... />")
+        Assert.Equal(3, CountOf(drawing, "typeface=\"VisualTeX TeX Gyre Termes Math\""));
+        Assert.DoesNotContain("Cambria", drawing);
+    }
+
+    [Fact]
+    public void OnlyAMathFontCanBeTheEquationFont() =>
+        Assert.Throws<InvalidDataException>(() => PowerPointMathClipboard.Entries(Mixed, 18, display: false, mathFont: "Arial"));
+
+    private static int CountOf(string text, string part)
+    {
+        var count = 0;
+        for (var at = text.IndexOf(part, StringComparison.Ordinal); at >= 0; at = text.IndexOf(part, at + part.Length, StringComparison.Ordinal))
+            count++;
+        return count;
+    }
+
     [Fact]
     public void RejectsSizesPowerPointCannotTake()
     {

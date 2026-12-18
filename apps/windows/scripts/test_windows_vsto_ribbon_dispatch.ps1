@@ -270,14 +270,17 @@ function Test-RibbonComDispatch(
                     }
                 }
                 # The same controls as the Office tab, in the same order: WPS's tab differs only in names, icons,
-                # the boxes WPS needs and the empty labels that fill short columns.
+                # the boxes WPS needs and the empty labels that fill short columns. Except WPS Presentation's
+                # equation font menu: PowerPoint keeps Cambria Math (other math fonts come back wrong when it
+                # reopens a presentation), so its tab has no font menu.
                 $officeField = $classType.GetField($(if ($constName -eq 'RibbonXmlWps') { 'RibbonXml' } else { 'RibbonXmlEnglish' }), [Reflection.BindingFlags]'Static,NonPublic,Public')
                 $office = New-Object Xml.XmlDocument
                 $office.LoadXml([string]$officeField.GetRawConstantValue())
                 $controls = {
                     param($document)
                     (@($document.SelectNodes('//*[@id]') | Where-Object {
-                        @('box', 'labelControl', 'menuSeparator', 'item') -notcontains $_.LocalName
+                        @('box', 'labelControl', 'menuSeparator', 'item') -notcontains $_.LocalName -and
+                            $_.GetAttribute('id') -notlike 'VisualTeX.PowerPointVsto.OmmlMathFont*'
                     } | ForEach-Object { $_.GetAttribute('id') }) -join '|')
                 }
                 if ((& $controls $parsed) -ne (& $controls $office)) {
@@ -447,5 +450,9 @@ Test-RibbonComDispatch `
         "OnConvertFormulaFormat",
         "GetVisualTeXTargetFormPressed",
         "OnVisualTeXTargetFormChanged",
-        "GetVisualTeXTargetFormLabel"
+        "GetVisualTeXTargetFormLabel",
+        "GetOmmlMathFontPressed",
+        "OnOmmlMathFontChanged",
+        "GetOmmlMathFontEnabled",
+        "GetOmmlMathFontLabel"
     )
