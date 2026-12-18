@@ -26,6 +26,7 @@
     "test:caret-underline": "npm run build:desktop && node ../shared/visualtex-app/tests/caret_underline_regression.mjs",
     "test:caret-operand": "npm run build:desktop && node ../shared/visualtex-app/tests/caret_operand_regression.mjs",
     "test:exam-zh-signs": "npm run build:desktop && node ../shared/visualtex-app/tests/exam_zh_signs_regression.mjs",
+    "test:wide-accents": "tsx --import ../shared/visualtex-app/testing/node-loader.mjs --import ../shared/visualtex-app/testing/kernel-node.mts ../shared/visualtex-app/tests/wide_accents_regression.mts",
     "test:toolbar-picker": "npm run build:desktop && node ../shared/visualtex-app/tests/toolbar_picker_regression.mjs",
     "test:operand-mathml": "tsx --import ../shared/visualtex-app/testing/node-loader.mjs ../shared/visualtex-app/tests/operand_mathml_regression.mts",
     "test:foreign-latex": "tsx --import ../shared/visualtex-app/testing/node-loader.mjs ../shared/visualtex-app/tests/foreign_latex_regression.mts",

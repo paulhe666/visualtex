@@ -9,7 +9,7 @@
 //
 // The atom objects themselves are used as node tags, so the editor can map
 // every glyph and region back to the atom that produced it.
-import { MAX_DIMEN, decimalToScaled, div, nxPlusY, remainder, scanDimen, xnOverD, xOverN } from "./arith.ts";
+import { MAX_DIMEN, decimalToScaled, div, half, nxPlusY, remainder, scanDimen, xnOverD, xOverN } from "./arith.ts";
 import { FontCache, LATEX_PARAMS, familiesFrom, makeEnv, type FamilyTable } from "./latex.ts";
 import { MlistJson } from "./mlist-json.ts";
 import {
@@ -37,11 +37,14 @@ import {
   RADICAL_NOAD,
   REL_NOAD,
   RIGHT_NOAD,
+  SCRIPT_SCRIPT_SIZE,
   SCRIPT_SCRIPT_STYLE,
+  SCRIPT_SIZE,
   SCRIPT_STYLE,
   STYLE_NODE,
   SUB_BOX,
   SUB_MLIST,
+  TEXT_SIZE,
   TEXT_STYLE,
   UNDER_NOAD,
   VCENTER_NOAD,
@@ -85,6 +88,7 @@ import { VList, glue, halign, type AlignNoalign, type AlignRow, type VParams } f
 import { typesetText, type TextToken } from "./text.ts";
 import type { TeXFont } from "./tfm.ts";
 import { examZhSignCode } from "./exam-zh-signs.ts";
+import { WIDE_ACCENT } from "./wide-accents.ts";
 import { scalePermille, spacingKey, spacingParamScales, spacingPercent, type Spacing } from "./spacing.ts";
 
 /** The parts of a kernel atom the adapter reads (duck-typed). */
@@ -221,6 +225,8 @@ export const FAM = {
   bbm: 35,
   /** exam-zh's congruence and similarity signs and their negations, drawn from outlines (ExamZhSignFont); not a TeX family */
   examzh: 36,
+  /** the stretchy arcs (yhmath's \wideparen and the same arcs turned over) and the wide check, drawn from outlines (WideAccentFont); not a TeX family */
+  wide: 37,
 } as const;
 
 /** Fonts of packages the reference preamble loads, set up as families when the profile's data has them. */
@@ -354,7 +360,20 @@ const OVER_ARROWS: Record<string, { fill: ArrowFill; under: boolean }> = {
   "\\underrightarrow": { fill: FILL.right, under: true },
   "\\underleftarrow": { fill: FILL.left, under: true },
   "\\underleftrightarrow": { fill: FILL.leftright, under: true },
+  // the harpoons over a formula (KaTeX's names; harpoon.sty draws them otherwise): amsmath's \overarrow@ with
+  // mathtools' harpoon fills
+  "\\overleftharpoon": { fill: FILL.leftharpoonup, under: false },
+  "\\overrightharpoon": { fill: FILL.rightharpoonup, under: false },
+  // fragments' overrightarrow.sty: \Overrightarrow = \mathpalette{\overarrow@\Rightarrowfill@} (its fill is extarrows' one)
+  "\\Overrightarrow": { fill: FILL.Right, under: false },
 };
+/**
+ * KaTeX's \overlinesegment and \underlinesegment, which no LaTeX package defines: amsmath's \overarrow@ and
+ * \underarrow@ with a line ending in a bar at both ends, as tall as \mapsto's bar (see segmentFill).
+ */
+const LINE_SEGMENTS: Record<string, boolean> = { "\\overlinesegment": false, "\\underlinesegment": true };
+/** yhmath's \wideparen, and the names other packages give the arc over a formula (mathabx \overparen, arcs \overarc) */
+const WIDE_PARENS = new Set(["\\wideparen", "\\overparen", "\\overarc"]);
 /**
  * \ext@arrow #1#2#3#4 (script kerns, measuring kerns) and the fill; `space`: mathtools passes the labels with a
  * control space before ("pre"), after ("post") or on both sides of them (\xRightarrow: {#1\ }{#2\ }).
@@ -1986,6 +2005,15 @@ export class LatexAdapter {
   private accent(a: AtomLike, ctx: Ctx): Noad {
     // amsmath's capital accents (\Hat ... \Vec, \mathaccentV) set a single accent as the small ones do
     const cmd = AMS_CAPITAL_ACCENTS[a.command ?? ""] ?? a.command ?? "\\hat";
+    // yhmath's \wideparen (\DeclareMathAccent{\wideparen}{\mathord}{yhlargesymbols}{"F3}), and \widecheck as
+    // cmex10's \widehat chain turned over (mathabx's name): math accents with a chain of widths
+    const wideChar = WIDE_PARENS.has(cmd) ? WIDE_ACCENT.paren : cmd === "\\widecheck" ? WIDE_ACCENT.check : null;
+    if (wideChar !== null && this.fams.has(FAM.wide)) {
+      const n = newNoad(ACCENT_NOAD, a);
+      n.accentChr = charField(FAM.wide, wideChar);
+      n.nucleus = this.field(a.branch("body"), ctx);
+      return n;
+    }
     const tpl = this.data.onearg[cmd];
     const acc = tpl?.mathlist?.length === 1 && tpl.mathlist[0].type === "accent" ? tpl.mathlist[0] : null;
     if (!acc) {
@@ -2591,8 +2619,18 @@ export class LatexAdapter {
       return [w];
     }
     if (cmd === "\\overbrace" || cmd === "\\underbrace") return [this.brace(a, ctx, cmd === "\\overbrace")];
+    if (cmd === "\\overgroup" || cmd === "\\undergroup") return [this.brace(a, ctx, cmd === "\\overgroup", true)];
     const over = OVER_ARROWS[cmd];
     if (over) return [this.overArrow(a, ctx, over)];
+    const segmentUnder = LINE_SEGMENTS[cmd];
+    if (segmentUnder !== undefined) return [this.overArrow(a, ctx, { fill: null, under: segmentUnder })];
+    if ((cmd === "\\underparen" || cmd === "\\underarc") && this.fams.has(FAM.wide)) return [this.underAccent(a, ctx, charField(FAM.wide, WIDE_ACCENT.underparen))];
+    if (cmd === "\\utilde") {
+      // \widetilde's own accent character in the profile
+      const tpl = this.data.onearg["\\widetilde"];
+      const acc = tpl?.mathlist?.length === 1 && tpl.mathlist[0].type === "accent" ? tpl.mathlist[0] : null;
+      if (acc) return [this.underAccent(a, ctx, charField(acc.fam, acc.code))];
+    }
     const ext = EXT_ARROWS[cmd];
     if (ext) return [this.extArrow(a, ctx, ext)];
     const harpoons = EXT_HARPOONS[cmd];
@@ -2752,9 +2790,12 @@ export class LatexAdapter {
     };
   }
 
-  /** fontmath.ltx \downbracefill / \upbracefill as a math formula. */
-  private braceFill(down: boolean, a: AtomLike): Node[] {
-    if (this.meaning("\\downbracefill")?.includes("\\br@cext")) return this.braceFillLeaders(down, a);
+  /**
+   * fontmath.ltx \downbracefill / \upbracefill as a math formula. `group`: the fill of KaTeX's \overgroup and
+   * \undergroup, the brace without its middle: only the two ends (\braceld ... \bracerd, \bracelu ... \braceru).
+   */
+  private braceFill(down: boolean, a: AtomLike, group = false): Node[] {
+    if (this.meaning("\\downbracefill")?.includes("\\br@cext")) return this.braceFillLeaders(down, a, group);
     const ex = (c: number) => this.mathChar(0x0300 + c, BASE_CTX, a); // \braceld etc: \mathord fam3
     const ex3 = this.env.famFnt(3, 0 /* text size */)!; // \textfont3: the height of \braceld
     const ht = ex3.charHeight(ex3.charInfo(0x7a));
@@ -2767,6 +2808,7 @@ export class LatexAdapter {
         tag: a,
       }) as Node;
     const [l1, r1, l2, r2] = down ? [0x7a, 0x7d, 0x7c, 0x7b] : [0x7c, 0x7b, 0x7a, 0x7d];
+    if (group) return this.cellFormula([ex(l1), leaders(), ex(r2)], a);
     return this.cellFormula([ex(l1), leaders(), ex(r1), ex(l2), leaders(), ex(r2)], a);
   }
 
@@ -2775,27 +2817,32 @@ export class LatexAdapter {
    * $\m@th\braceld\mkern-1mu\cleaders\hbox{$\mkern-.5mu\br@cext\mkern-.5mu$}\hfill\mkern-1mu
    * \braceru\bracelu\mkern-1mu\cleaders...\hfill\mkern-1mu\bracerd$ (\upbracefill: lu rd ld ru).
    */
-  private braceFillLeaders(down: boolean, a: AtomLike): Node[] {
+  private braceFillLeaders(down: boolean, a: AtomLike, group = false): Node[] {
     const piece = (cmd: string) => this.mathChar(this.mathCodeOf(cmd, BASE_CTX) ?? 0, BASE_CTX, a);
     const ext = this.mathBox([this.muKern(-PT / 2, a), piece("\\br@cext"), this.muKern(-PT / 2, a)], TEXT_STYLE, a);
     const leaders = (): MItem => ({ type: GLUE_NODE, spec: glue(0, PT, 2), subtype: 101, leader: ext, tag: a }) as Node;
     const [l1, r1, l2, r2] = down ? ["\\braceld", "\\braceru", "\\bracelu", "\\bracerd"] : ["\\bracelu", "\\bracerd", "\\braceld", "\\braceru"];
     const k = () => this.muKern(-PT, a);
+    if (group) return this.cellFormula([piece(l1), k(), leaders(), k(), piece(r2)], a);
     return this.cellFormula([piece(l1), k(), leaders(), k(), piece(r1), piece(l2), k(), leaders(), k(), piece(r2)], a);
   }
 
-  /** \overbrace / \underbrace: \mathop{\vbox{\ialign{...}}}\limits */
-  private brace(a: AtomLike, ctx: Ctx, over: boolean): Noad {
+  /**
+   * \overbrace / \underbrace: \mathop{\vbox{\ialign{...}}}\limits. `group`: KaTeX's \overgroup / \undergroup, the
+   * same construction with the brace's ends only, an ordinary atom as KaTeX sets it.
+   */
+  private brace(a: AtomLike, ctx: Ctx, over: boolean, group = false): Noad {
     const content = (): Node[] => [
       this.hfil(a),
       ...this.cellFormula([{ type: STYLE_NODE, style: DISPLAY_STYLE, tag: a }, this.groupNoad(this.list(a.branch("body"), ctx), a)], a),
       this.hfil(a),
     ];
     const items: (AlignRow | AlignNoalign)[] = over
-      ? [this.kernNoalign(3 * PT, a), { kind: "row", cells: [this.braceFill(true, a)] }, this.kernNoalign(3 * PT, a, true), { kind: "row", cells: [content()] }]
-      : [{ kind: "row", cells: [content()] }, this.kernNoalign(3 * PT, a, true), { kind: "row", cells: [this.braceFill(false, a)] }, this.kernNoalign(3 * PT, a)];
+      ? [this.kernNoalign(3 * PT, a), { kind: "row", cells: [this.braceFill(true, a, group)] }, this.kernNoalign(3 * PT, a, true), { kind: "row", cells: [content()] }]
+      : [{ kind: "row", cells: [content()] }, this.kernNoalign(3 * PT, a, true), { kind: "row", cells: [this.braceFill(false, a, group)] }, this.kernNoalign(3 * PT, a)];
     const box = this.ialignBox(items, a, !over);
     box.role = over ? "overbrace" : "underbrace";
+    if (group) return this.boxNoad(box, a);
     const op = newNoad(OP_NOAD, a);
     op.subtype = LIMITS;
     op.nucleus = boxField(box);
@@ -2852,7 +2899,7 @@ export class LatexAdapter {
   }
 
   /** amsmath \overrightarrow etc.: \mathpalette{\overarrow@\rightarrowfill@} */
-  private overArrow(a: AtomLike, ctx: Ctx, spec: { fill: ArrowFill; under: boolean }): MItem {
+  private overArrow(a: AtomLike, ctx: Ctx, spec: { fill: ArrowFill | null; under: boolean }): MItem {
     return this.palette(a, (st) => {
       // $\m@th\hfil#2#3\hfil$ : the \hfil are inside the formula
       const contentRow = this.cellFormula(
@@ -2864,13 +2911,64 @@ export class LatexAdapter {
         ],
         a,
       );
-      const fill = this.arrowFill(spec.fill, st, a);
+      const fill = spec.fill ? this.arrowFill(spec.fill, st, a) : this.segmentFill(st, a);
       const items: (AlignRow | AlignNoalign)[] = spec.under
         ? [{ kind: "row", cells: [contentRow] }, this.kernNoalign(texScale("1.3", PT), a, true), { kind: "row", cells: [fill] }]
         : [{ kind: "row", cells: [fill] }, { kind: "noalign", apply: (v) => v.noInterlineSkip() }, { kind: "row", cells: [contentRow] }];
       const box = this.ialignBox(items, a, spec.under);
       box.role = "over-arrow";
       return [this.boxNoad(box, a)];
+    });
+  }
+
+  /**
+   * The line of \overlinesegment and \underlinesegment (KaTeX's; no package defines them) in a given style, in place
+   * of \arrowfill@'s: a rule of the default rule thickness on the math axis, \hfill long, with a bar at each end as
+   * long as \mapsto's (cmsy's \mapstochar), the bars as thick as the line.
+   */
+  private segmentFill(style: number, a: AtomLike): Node[] {
+    const size = style >= SCRIPT_SCRIPT_STYLE ? SCRIPT_SCRIPT_SIZE : style >= SCRIPT_STYLE ? SCRIPT_SIZE : TEXT_SIZE; // tex.web 703
+    const sy = this.env.famFnt(this.role.sy, size)!;
+    const ex = this.env.famFnt(this.role.ex, size)!;
+    const axis = sy.param(22);
+    const t = ex.param(8);
+    const bar = sy.charInfo(0x37);
+    const barHeight = bar.exists ? sy.charHeight(bar) : axis + 2 * t;
+    const barDepth = bar.exists ? sy.charDepth(bar) : -(axis - 2 * t);
+    const end = (): Node => ({ type: RULE_NODE, width: t, height: barHeight, depth: barDepth, tag: a });
+    const line: Node = {
+      type: GLUE_NODE,
+      spec: glue(0, PT, 2),
+      subtype: 100,
+      leader: { type: RULE_NODE, width: 0, height: axis + half(t), depth: half(t) - axis, tag: a },
+      tag: a,
+    } as Node;
+    const on: Node = { type: MATH_NODE, width: 0, subtype: 0, tag: a };
+    return [on, end(), line, end(), { ...on }];
+  }
+
+  /**
+   * A math accent under a formula, as rec-thy.sty defines \utilde (\undertilde's replacement):
+   * \vtop{\copy124\copy125\vskip-\fontdimen5\font} with \baselineskip=1pt, box 124 the formula and box 125 the accent
+   * over an empty rule as wide as it. The accent takes the formula's style (rec-thy sets it in text style).
+   */
+  private underAccent(a: AtomLike, ctx: Ctx, accentChr: Field): MItem {
+    return this.palette(a, (st) => {
+      const box124 = this.mathBox(this.styleList(st, a, [this.groupNoad(this.list(a.branch("body"), ctx), a)]), TEXT_STYLE, a);
+      const accent = newNoad(ACCENT_NOAD, a);
+      accent.accentChr = accentChr;
+      accent.nucleus = boxField(hpack([{ type: RULE_NODE, width: box124.width, height: 0, depth: 0, tag: a }], 0, undefined, a));
+      const box125 = this.mathBox(this.styleList(st, a, [accent]), TEXT_STYLE, a);
+      // LaTeX's \lineskip 1pt and \lineskiplimit 0pt
+      const v = new VList({ baselineskip: glue(PT), lineskip: glue(PT), lineskiplimit: 0 }, a);
+      v.appendBox(box124);
+      v.appendBox(box125);
+      v.append(newKern(-this.textRoman().param(5), a));
+      const vtop = vpack(v.items, a);
+      vtop.depth = vtop.depth - box124.height + vtop.height;
+      vtop.height = box124.height;
+      vtop.role = "under-accent";
+      return [this.boxNoad(hpack([vtop], 0, undefined, a), a)];
     });
   }
 
