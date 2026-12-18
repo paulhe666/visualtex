@@ -693,8 +693,9 @@ defineFunction('em', '{:rest}', {
 
 /* Note: in TeX, \emph is restricted to text mode. We extend it to math */
 defineFunction('emph', '{:auto}', {
+  // VisualTeX: \emph has one argument (args[0]); args[1] dropped its text, drawn and written as \emph{}
   createAtom: (options) =>
-    new Atom({ ...options, body: argAtoms(options.args![1]) }),
+    new Atom({ ...options, body: argAtoms(options.args![0]) }),
   serialize: (atom, options) =>
     options.skipStyles
       ? atom.bodyToLatex(options)

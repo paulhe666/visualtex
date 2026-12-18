@@ -89,6 +89,7 @@ import { typesetText, type TextToken } from "./text.ts";
 import type { TeXFont } from "./tfm.ts";
 import { examZhSignCode } from "./exam-zh-signs.ts";
 import { WIDE_ACCENT } from "./wide-accents.ts";
+import { OutlineGlyphFont, ellipseRing, lineStroke } from "./outline-glyph.ts";
 import { scalePermille, spacingKey, spacingParamScales, spacingPercent, type Spacing } from "./spacing.ts";
 
 /** The parts of a kernel atom the adapter reads (duck-typed). */
@@ -414,6 +415,26 @@ const EXT_ARROWS: Record<string, ExtArrow> = {
 const EXT_HARPOONS: Record<string, [ExtArrow, ExtArrow]> = {
   "\\xrightleftharpoons": [EXT_ARROWS["\\xrightharpoonup"], EXT_ARROWS["\\xleftharpoondown"]],
   "\\xleftrightharpoons": [EXT_ARROWS["\\xleftharpoonup"], EXT_ARROWS["\\xrightharpoondown"]],
+};
+/**
+ * mhchem's paired arrows (its "font" arrows, \__mhchem_arrow_output:nnn): a right arrow over a left one, raised and
+ * lowered by `ex` (yieldsLeftRight <-->: .44ex; equilibrium: .22ex), the label above on the upper arrow, below on the
+ * lower one; `short`: the side whose arrow is 1em shorter and kerned .5em in (equilibriumRight <=>>: the lower,
+ * equilibriumLeft <<=>: the upper). The kernel's names: \xleftrightarrows and MathLive's \xtofrom (<-->),
+ * \xRightleftharpoons (<=>>), \xLeftrightharpoons (<<=>), and their \long... forms without labels.
+ */
+type MhchemPair = { upper: ExtArrow; lower: ExtArrow; ex: string; short?: "upper" | "lower" };
+const MHCHEM_ARROWS: MhchemPair = { upper: { k: [9, 9, 9, 9], fill: FILL.right }, lower: { k: [9, 9, 9, 9], fill: FILL.left }, ex: ".44" };
+const MHCHEM_RIGHT: MhchemPair = { upper: { k: [5, 9, 9, 5], fill: FILL.rightharpoonup }, lower: { k: [9, 5, 9, 9], fill: FILL.leftharpoondown }, ex: ".22", short: "lower" };
+const MHCHEM_LEFT: MhchemPair = { upper: { k: [5, 9, 9, 5], fill: FILL.rightharpoonup }, lower: { k: [9, 5, 9, 9], fill: FILL.leftharpoondown }, ex: ".22", short: "upper" };
+const MHCHEM_PAIRS: Record<string, MhchemPair> = {
+  "\\xleftrightarrows": MHCHEM_ARROWS,
+  "\\xtofrom": MHCHEM_ARROWS,
+  "\\longleftrightarrows": MHCHEM_ARROWS,
+  "\\xRightleftharpoons": MHCHEM_RIGHT,
+  "\\longRightleftharpoons": MHCHEM_RIGHT,
+  "\\xLeftrightharpoons": MHCHEM_LEFT,
+  "\\longLeftrightharpoons": MHCHEM_LEFT,
 };
 
 /**
@@ -1278,6 +1299,15 @@ export class LatexAdapter {
       out.push(...this.list(a.branch("body"), ctx));
       return true;
     }
+    if (cmd === "\\mathchoice" && Array.isArray(a.args) && a.args.length === 4) {
+      // TeX's \mathchoice{D}{T}{S}{SS}: a choice node, the list for the style it meets kept (tex.web 1171-1174)
+      // each argument as the kernel keeps it: its atoms, or a group of them
+      const atoms = (x: unknown): AtomLike[] =>
+        Array.isArray(x) ? (x as AtomLike[]) : x && typeof x === "object" && "group" in x ? ((x as { group: AtomLike[] }).group ?? []) : [];
+      const [d, t, s, ss] = (a.args as unknown[]).map((x) => this.list(atoms(x), ctx));
+      out.push({ type: CHOICE_NODE, display: d, text: t, script: s, scriptScript: ss, tag: a });
+      return true;
+    }
     if ((cmd === "\\overline" || cmd === "\\underline") && a.branch("body") !== undefined) {
       const n = newNoad(cmd === "\\overline" ? OVER_NOAD : UNDER_NOAD, a);
       n.nucleus = this.field(a.branch("body"), ctx);
@@ -1868,9 +1898,11 @@ export class LatexAdapter {
   /** A symbol LaTeX does not define (e.g. a Chinese character): its character, sized like \text, of the class `cls`. */
   private unknownSymbol(a: AtomLike, _ctx: Ctx, cls = ORD_NOAD): MItem[] {
     const text = a.value ?? a.command ?? "?";
+    // a command's name in typewriter type: OT1 roman has a quote where the backslash is
+    const family = text.startsWith("\\") && text.length > 1 ? this.text.tt : this.text.rm;
     const mk = (size: string): MItem[] => {
       const n = newNoad(ORD_NOAD, a);
-      n.nucleus = boxField(this.textBox(text, this.textId(this.text.rm, "m", "n", size), a));
+      n.nucleus = boxField(this.textBox(text, this.textId(family, "m", "n", size), a));
       return [n];
     };
     const [s0, s1, s2] = this.text.sizes;
@@ -2494,6 +2526,19 @@ export class LatexAdapter {
       const inner = hpack([block as unknown as Node, back as unknown as Node, (noad as Noad).nucleus.box!], 0, undefined, a);
       return [this.boxNoad(this.frameBox(inner, 0, a.frameColorValue ?? color(a.framecolor), a), a)];
     }
+    const offset = (a as { offset?: unknown }).offset;
+    if (cmd === "\\raisebox" || cmd === "\\raise" || cmd === "\\lower") {
+      // the kernel keeps \lower's amount negated, as a raise
+      const raise = offset && typeof offset === "object" ? this.dimenFromAtom({ type: "spacing", width: offset, branch: () => undefined }) : 0;
+      const shifted = (b: BoxNode): MItem => {
+        b.shift = -raise;
+        return this.boxNoad(hpack([b], 0, undefined, a), a);
+      };
+      // latex.ltx \raisebox{#1}{#2}: \hbox{\raise#1\hbox{#2}}, #2 text; TeX's \raise<dimen> and \lower<dimen> take a box,
+      // the kernel's math argument: a box of it in the current style
+      if (cmd === "\\raisebox") return [shifted(this.textModeBox(a.branch("body"), ctx, a))];
+      return [this.palette(a, (st) => [shifted(this.mathBox(this.styleList(st, a, [this.groupNoad(this.list(a.branch("body"), ctx), a)]), TEXT_STYLE, a))])];
+    }
     return this.fallback(a, ctx);
   }
 
@@ -2595,13 +2640,15 @@ export class LatexAdapter {
     const above = a.branch("above");
     const below = a.branch("below");
     const nonEmpty = (x: AtomLike[] | undefined) => (x ?? []).some((y) => y.type !== "first");
-    if (cmd === "\\stackrel") {
-      // \stackrel#1#2 = \mathrel{\mathop{#2}\limits^{#1}}
+    if (cmd === "\\stackrel" || cmd === "\\stackbin") {
+      // stackrel.sty: \stackrel[#1]#2#3 = \mathrel{\mathop{#3}\limits_{#1}^{#2}}, \stackbin the same in \mathbin;
+      // an empty #1 or #2 sets no script (LaTeX's own \stackrel#1#2 = \mathrel{\mathop{#2}\limits^{#1}})
       const op = newNoad(OP_NOAD, a);
       op.subtype = LIMITS;
       op.nucleus = this.field(body, ctx);
-      op.sup = this.field(above, ctx);
-      const rel = newNoad(REL_NOAD, a);
+      if (nonEmpty(below)) op.sub = this.field(below, ctx);
+      if (cmd === "\\stackrel" || nonEmpty(above)) op.sup = this.field(above, ctx);
+      const rel = newNoad(cmd === "\\stackrel" ? REL_NOAD : BIN_NOAD, a);
       rel.nucleus = this.simplify([op]);
       return [rel];
     }
@@ -2635,7 +2682,86 @@ export class LatexAdapter {
     if (ext) return [this.extArrow(a, ctx, ext)];
     const harpoons = EXT_HARPOONS[cmd];
     if (harpoons) return [this.extHarpoons(a, ctx, harpoons)];
+    const pair = MHCHEM_PAIRS[cmd];
+    if (pair) return [this.mhchemPair(a, ctx, pair)];
     return this.fallback(a, ctx);
+  }
+
+  /** The font size a style sets in (tex.web 703). */
+  private styleSize(style: number): number {
+    return style >= SCRIPT_SCRIPT_STYLE ? SCRIPT_SCRIPT_SIZE : style >= SCRIPT_STYLE ? SCRIPT_SIZE : TEXT_SIZE;
+  }
+
+  /**
+   * actuarialangle.sty's \angl{#1} = {\actuarialangle{#1\mkern1mu}} (its default thinspace option), the kernel's
+   * \enclose{actuarial}: \mathord{\mkern1mu\vbox{\kern\theta\hrule height\theta\hbox{\vbox{\kern3\theta
+   * \hbox{$#1$}}\vrule width\theta depth\dp\mathstrut}}\mkern1mu}, \theta the \fontdimen8 (default rule thickness) of
+   * family 3 at the style's size; the gap is 3\theta, the package's \thr@@ when rule and gap use the same \fontdimen.
+   */
+  private actuarialAngle(a: AtomLike, ctx: Ctx): MItem {
+    return this.palette(a, (st) => {
+      const theta = this.env.famFnt(this.role.ex, this.styleSize(st))!.param(8);
+      const body = this.mathBox(this.styleList(st, a, [this.groupNoad(this.list(a.branch("body"), ctx), a), this.muKern(PT, a)]), TEXT_STYLE, a);
+      const strut = this.mathBox(this.styleList(st, a, [this.mathChar(this.data.meanings.mathcode["("], BASE_CTX, a)]), TEXT_STYLE, a);
+      const RUNNING = -(2 ** 30);
+      const inner = vpack([newKern(3 * theta, a), body], a);
+      const row = hpack([inner, { type: RULE_NODE, width: theta, height: RUNNING, depth: strut.depth, tag: a }], 0, undefined, a);
+      const box = vpack([newKern(theta, a), { type: RULE_NODE, width: RUNNING, height: theta, depth: 0, tag: a }, row], a);
+      box.role = "actuarial-angle";
+      return [this.groupNoad([this.muKern(PT, a), this.boxNoad(box, a), this.muKern(PT, a)], a)];
+    });
+  }
+
+  /**
+   * steinmetz.sty's \phase{#2} (the kernel's \enclose{phasorangle}), a picture: the formula's box with tot = its depth +
+   * .35ex + its height, a line \linethickness{.6pt} along the bottom, \put(0,0){\line(1,2){tot/2}} rising to the left
+   * of the formula, which is \put at (tot/2, 1.5pt) raised by its depth; the picture's baseline .35ex and the depth
+   * below the formula's. pict2e draws the slope at any length (line10's characters have none shorter than 10pt): an
+   * outline .6pt wide here; the package's \circle*{.4} at the corner, a dot inside the lines' joint, is left out. The
+   * formula takes the current style (the package's optional argument defaults to \textstyle).
+   */
+  private phasorAngle(a: AtomLike, ctx: Ctx): MItem {
+    return this.palette(a, (st) => {
+      const body = this.mathBox(this.styleList(st, a, [this.groupNoad(this.list(a.branch("body"), ctx), a)]), TEXT_STYLE, a);
+      const ex = this.textRoman().param(5);
+      const below = body.depth + texScale(".35", ex);
+      const tot = below + body.height;
+      const dx = half(tot);
+      const width = body.width + dx;
+      const t = texScale(".6", PT);
+      const slope = new OutlineGlyphFont(lineStroke(0, 0, dx, tot, t), { width: dx, height: tot, depth: 0 });
+      const kern = (w: number): Node => newKern(w, a);
+      body.shift = -(texScale("1.5", PT) + body.depth);
+      const picture = hpack(
+        [newCharacter(slope, 0, a), kern(-dx), { type: RULE_NODE, width, height: half(t), depth: t - half(t), tag: a }, kern(dx - width), body, kern(width - dx - body.width)],
+        0,
+        undefined,
+        a,
+      );
+      picture.shift = below;
+      const box = hpack([picture], 0, undefined, a);
+      box.role = "phasor-angle";
+      return [this.boxNoad(box, a)];
+    });
+  }
+
+  /**
+   * MathJax's \enclose{circle}: the box grown by its padding and line (.2em and .067em) on every side, and the ellipse
+   * inscribed in it (its stroke inside the grown box), as MathJax's SVG output draws it; em of the style's size.
+   */
+  private circled(a: AtomLike, ctx: Ctx): MItem {
+    return this.palette(a, (st) => {
+      const body = this.mathBox(this.styleList(st, a, [this.groupNoad(this.list(a.branch("body"), ctx), a)]), TEXT_STYLE, a);
+      const em = this.env.famFnt(this.role.sy, this.styleSize(st))!.param(6);
+      const t = texScale(".067", em);
+      const r = texScale(".2", em) + t;
+      const w = body.width + 2 * r, h = body.height + r, d = body.depth + r;
+      const ring = new OutlineGlyphFont(ellipseRing(w / 2, (h - d) / 2, (w - t) / 2, (h + d - t) / 2, t), { width: w, height: h, depth: d });
+      const kern = (x: number): Node => newKern(x, a);
+      const box = hpack([newCharacter(ring, 0, a), kern(-w + r), body, kern(r)], 0, undefined, a);
+      box.role = "circle";
+      return [this.boxNoad(box, a)];
+    });
   }
 
   // ---------------------------------------------------------- cancel.sty --
@@ -2643,6 +2769,9 @@ export class LatexAdapter {
   private enclose(a: AtomLike, ctx: Ctx): MItem[] {
     const n = (a.notation ?? {}) as Record<string, boolean>;
     const keys = Object.keys(n).filter((k) => n[k]);
+    if (keys.length === 1 && keys[0] === "actuarial") return [this.actuarialAngle(a, ctx)];
+    if (keys.length === 1 && keys[0] === "phasorangle") return [this.phasorAngle(a, ctx)];
+    if (keys.length === 1 && keys[0] === "circle") return [this.circled(a, ctx)];
     const up = !!n.updiagonalstrike, down = !!n.downdiagonalstrike;
     if (keys.length === 0 || keys.some((k) => k !== "updiagonalstrike" && k !== "downdiagonalstrike")) return this.fallback(a, ctx);
     // \cancel = \@can@slash{}, \bcancel = \@can@slash{-}, \xcancel = \@can@slash{+}\@can@slash{-}
@@ -2927,7 +3056,7 @@ export class LatexAdapter {
    * long as \mapsto's (cmsy's \mapstochar), the bars as thick as the line.
    */
   private segmentFill(style: number, a: AtomLike): Node[] {
-    const size = style >= SCRIPT_SCRIPT_STYLE ? SCRIPT_SCRIPT_SIZE : style >= SCRIPT_STYLE ? SCRIPT_SIZE : TEXT_SIZE; // tex.web 703
+    const size = this.styleSize(style);
     const sy = this.env.famFnt(this.role.sy, size)!;
     const ex = this.env.famFnt(this.role.ex, size)!;
     const axis = sy.param(22);
@@ -2976,21 +3105,23 @@ export class LatexAdapter {
    * amsmath \ext@arrow (\xrightarrow and friends). `phantom`: the label above or below is a \phantom of itself
    * (mathtools' harpoon pairs).
    */
-  private extArrow(a: AtomLike, ctx: Ctx, spec: ExtArrow, phantom?: "above" | "below"): Noad {
+  private extArrow(a: AtomLike, ctx: Ctx, spec: ExtArrow, phantom?: "above" | "below", width?: number, phantomKern = 0): Noad {
     const [k1, k2, k3, k4] = spec.k;
     const below = a.branch("below");
     const above = a.branch("above");
     const nonEmpty = (x: AtomLike[] | undefined) => (x ?? []).some((y) => y.type !== "first");
     // the label as the macro argument: \phantom{#}, and mathtools' control spaces around it
     const label = (x: AtomLike[] | undefined, which: "above" | "below"): MItem[] => {
-      const items = phantom === which ? [this.phantomOf(() => this.list(x, ctx), a)] : this.list(x, ctx);
+      // (mhchem's short arrows: \hphantom{#}\kern-1em)
+      const kern = phantomKern ? [{ type: KERN_NODE, width: phantomKern, subtype: NORMAL, tag: a } as Node as MItem] : [];
+      const items = phantom === which ? [this.phantomOf(() => this.list(x, ctx), a), ...kern] : this.list(x, ctx);
       const space = (): MItem[] => this.controlSpace(a);
       return [...(spec.space === "pre" || spec.space === "both" ? space() : []), ...items, ...(spec.space === "post" || spec.space === "both" ? space() : [])];
     };
     const box0 = hpack(this.arrowFill(spec.fill, DISPLAY_STYLE, a), 0, undefined, a);
     const labelBox = (x: AtomLike[] | undefined, which: "above" | "below") =>
       this.mathBox([{ type: STYLE_NODE, style: SCRIPT_STYLE, tag: a }, this.muKern(k3 * PT, a), this.groupNoad(label(x, which), a), this.muKern(k4 * PT, a)], TEXT_STYLE, a);
-    const w = Math.max(labelBox(below, "below").width, labelBox(above, "above").width, box0.width);
+    const w = width ?? Math.max(labelBox(below, "below").width, labelBox(above, "above").width, box0.width);
     const arrow = hpack(box0.list, w, EXACTLY, a);
     arrow.role = "ext-arrow";
     const op = newNoad(OP_NOAD, a);
@@ -3021,6 +3152,35 @@ export class LatexAdapter {
     box0.shift = shift;
     const rel = newNoad(REL_NOAD, a);
     rel.nucleus = mlistField([this.boxNoad(top, a), { type: KERN_NODE, width: -box0.width, subtype: NORMAL, tag: a } as Node, this.boxNoad(box0, a)]);
+    return rel;
+  }
+
+  /**
+   * mhchem's paired arrows (MHCHEM_PAIRS): \mathrel{\rlap{\raisebox{<ex>}{$upper$}}\raisebox{-<ex>}{$lower$}} (the short
+   * arrow in the \rlap when there is one), each
+   * arrow amsmath's \ext@arrow with the other's label as a phantom so both are as long; the short one 1em shorter
+   * and set .5em in.
+   */
+  private mhchemPair(a: AtomLike, ctx: Ctx, pair: MhchemPair): Noad {
+    const inner: Ctx = { ...ctx, display: false };
+    const shift = texScale(pair.ex, this.textRoman().param(5));
+    const em = this.textRoman().param(6);
+    const natural = (spec: ExtArrow, phantom: "above" | "below") => this.mathBox([this.extArrow(a, inner, spec, phantom)], TEXT_STYLE, a).width;
+    // mhchem's arrows are at least \__mhchem_arrow_options_minLength:n = 2em long
+    const full = Math.max(natural(pair.upper, "below"), natural(pair.lower, "above"), 2 * em);
+    const arrow = (spec: ExtArrow, phantom: "above" | "below", short: boolean, raise: number): MItem[] => {
+      const box = this.mathBox([this.extArrow(a, inner, spec, phantom, short ? full - em : full, short ? -em : 0)], TEXT_STYLE, a);
+      box.shift = -raise;
+      const kern = short ? [{ type: KERN_NODE, width: em / 2, subtype: NORMAL, tag: a } as Node] : [];
+      return [...kern, this.boxNoad(hpack([box], 0, undefined, a), a)] as MItem[];
+    };
+    const top = this.mathBox(arrow(pair.upper, "below", pair.short === "upper", shift), TEXT_STYLE, a);
+    const bottom = this.mathBox(arrow(pair.lower, "above", pair.short === "lower", -shift), TEXT_STYLE, a);
+    // \rlap = \hb@xt@\z@{#1\hss}: the short arrow (else the upper one) takes no width, the other sets the relation's
+    const hss: Node = { type: GLUE_NODE, spec: { width: 0, stretch: PT, stretchOrder: 1, shrink: PT, shrinkOrder: 1 }, subtype: NORMAL, tag: a };
+    const [lapped, rest] = pair.short === "lower" ? [bottom, top] : [top, bottom];
+    const rel = newNoad(REL_NOAD, a);
+    rel.nucleus = mlistField([this.boxNoad(hpack([hpack([lapped, hss], 0, EXACTLY, a), rest], 0, undefined, a), a)]);
     return rel;
   }
 

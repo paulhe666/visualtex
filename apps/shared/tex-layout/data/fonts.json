@@ -254,5 +254,49 @@
 {
 "tfm": "eurm10",
 "family": "VTX Euler Roman 10"
+},
+{
+"tfm": "cmcsc10",
+"family": "VTX Roman Caps 10"
+},
+{
+"tfm": "cmsl10",
+"family": "VTX Roman Slanted 10"
+},
+{
+"tfm": "cmsl8",
+"family": "VTX Roman Slanted 8"
+},
+{
+"tfm": "cmbxti10",
+"family": "VTX Roman Bold Italic 10"
+},
+{
+"tfm": "cmbxsl10",
+"family": "VTX Roman Bold Slanted 10"
+},
+{
+"tfm": "cmssbx10",
+"family": "VTX Sans Bold 10"
+},
+{
+"tfm": "cmssi10",
+"family": "VTX Sans Italic 10"
+},
+{
+"tfm": "cmssi8",
+"family": "VTX Sans Italic 8"
+},
+{
+"tfm": "cmitt10",
+"family": "VTX Typewriter Italic 10"
+},
+{
+"tfm": "cmtcsc10",
+"family": "VTX Typewriter Caps 10"
+},
+{
+"tfm": "cmsltt10",
+"family": "VTX Typewriter Slanted 10"
 }
-]
+]
