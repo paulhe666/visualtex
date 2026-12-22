@@ -92,6 +92,7 @@ export type SystemGlyphCategory =
   | "basic-italic"
   | "math-alphanumeric"
   | "greek"
+  | "cyrillic"
   | "operators"
   | "relations"
   | "arrows"
@@ -105,6 +106,7 @@ export const SYSTEM_GLYPH_CATEGORY_LABELS: Record<
   "basic-italic": { zh: "字母与数字", en: "Letters & digits" },
   "math-alphanumeric": { zh: "数学字母扩展", en: "Math alphanumerics" },
   greek: { zh: "希腊字母", en: "Greek" },
+  cyrillic: { zh: "西里尔字母", en: "Cyrillic" },
   operators: { zh: "运算符", en: "Operators" },
   relations: { zh: "关系与逻辑", en: "Relations & logic" },
   arrows: { zh: "箭头", en: "Arrows" },
@@ -169,7 +171,9 @@ function definitionsFromRanges(
 const basicCharacters =
   "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 const greekCharacters =
-  "ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩαβγδεζηθικλμνξοπρστυφχψωϑϕϖϱϵϰ";
+  "ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩαβγδεζηθικλμνξοπρςστυφχψωϑϕϖϱϵϰ";
+const cyrillicCharacters =
+  "АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдеёжзийклмнопрстуфхцчшщъыьэюя";
 
 const categoryDefinitions: Record<
   SystemGlyphCategory,
@@ -183,6 +187,7 @@ const categoryDefinitions: Record<
     "math-alphanumeric",
   ),
   greek: definitionsFromCharacters(greekCharacters, "greek"),
+  cyrillic: definitionsFromCharacters(cyrillicCharacters, "cyrillic"),
   operators: definitionsFromRanges(
     [
       [0x2200, 0x223f],
@@ -295,7 +300,51 @@ export async function detectSystemMathFontAvailability(native: SystemGlyphNative
   return result;
 }
 
-function characterEncodesMathematicalStyle(character: string) {
+// Mathematical Italic characters (Unicode's Mathematical Alphanumeric Symbols): a math font's italic letters
+const MATH_ITALIC_VARIANTS: Record<number, number> = {
+  0x68: 0x210e, // h: the Planck constant's
+  0x131: 0x1d6a4, // dotless i
+  0x237: 0x1d6a5, // dotless j
+  0x2207: 0x1d6fb, // nabla
+  0x2202: 0x1d715, // partial
+  0x3f5: 0x1d716, // lunate epsilon
+  0x3d1: 0x1d717, // theta symbol
+  0x3f0: 0x1d718, // kappa symbol
+  0x3d5: 0x1d719, // phi symbol
+  0x3f1: 0x1d71a, // rho symbol
+  0x3d6: 0x1d71b, // pi symbol
+  0x3f4: 0x1d6f3, // capital theta symbol
+};
+
+/** The Mathematical Italic character of a Latin or Greek letter, \partial or \nabla; null for others. */
+export function mathItalicCharacter(character: string): string | null {
+  const characters = Array.from(character);
+  if (characters.length !== 1) return null;
+  const codePoint = characters[0].codePointAt(0) ?? 0;
+  const variant = MATH_ITALIC_VARIANTS[codePoint];
+  if (variant) return String.fromCodePoint(variant);
+  if (codePoint >= 0x41 && codePoint <= 0x5a) return String.fromCodePoint(0x1d434 + codePoint - 0x41);
+  if (codePoint >= 0x61 && codePoint <= 0x7a) return String.fromCodePoint(0x1d44e + codePoint - 0x61);
+  if (codePoint >= 0x391 && codePoint <= 0x3a9 && codePoint !== 0x3a2) return String.fromCodePoint(0x1d6e2 + codePoint - 0x391);
+  if (codePoint >= 0x3b1 && codePoint <= 0x3c9) return String.fromCodePoint(0x1d6fc + codePoint - 0x3b1);
+  return null;
+}
+
+/** The fonts whose italic letters are their Mathematical Italic characters (all but the text serif). */
+export function isMathFontPreset(font: SystemMathFontPreset) {
+  return font.id !== "system-serif";
+}
+
+/**
+ * The character a font is asked for: a math font's italic of a letter, \partial or \nabla is its Mathematical
+ * Italic character (drawn as it is, not slanted); others are the character itself.
+ */
+export function systemGlyphCharacter(character: string, font: SystemMathFontPreset, italic: boolean) {
+  return (italic && isMathFontPreset(font) && mathItalicCharacter(character)) || character;
+}
+
+/** A Mathematical Alphanumeric character (or a letterlike one in its place): its style is its own. */
+export function characterEncodesMathematicalStyle(character: string) {
   const codePoint = character.codePointAt(0) ?? 0;
   return (
     (codePoint >= 0x1d400 && codePoint <= 0x1d7ff) ||
@@ -377,7 +426,8 @@ export interface CreatedSystemFontGlyphAsset {
   warning?: string;
 }
 
-function applySyntheticMathItalic(asset: CustomSymbolGlyphAsset) {
+/** A drawing slanted 12° about its middle (a font's upright glyph where it has no italic). */
+export function applySyntheticMathItalic(asset: CustomSymbolGlyphAsset) {
   const originX = (asset.metrics.widthEm * 1000) / 2;
   const originY =
     ((asset.metrics.ascentEm + asset.metrics.descentEm) * 1000) / 2;
@@ -401,11 +451,14 @@ export async function createSystemFontGlyphAssetAsync(
 ): Promise<CreatedSystemFontGlyphAsset> {
   const requestedFamily = options.font.primaryFamily;
   const fontFamilies = systemFontFamilyList(options.font.family);
+  // a math font's italic letter is its own glyph; what has none is slanted
+  const character = systemGlyphCharacter(options.character, options.font, options.italic);
+  options = { ...options, character };
   try {
-    const native = await service.extract(options.character, fontFamilies);
+    const native = await service.extract(character, fontFamilies);
     if (native) {
       const asset =
-        options.italic && !characterEncodesMathematicalStyle(options.character)
+        options.italic && !characterEncodesMathematicalStyle(character)
           ? applySyntheticMathItalic(native.asset)
           : native.asset;
       return {

@@ -26,7 +26,7 @@
     "test:application-data": "tsx --import ../shared/visualtex-app/testing/node-loader.mjs --import ../shared/visualtex-app/testing/kernel-node.mts scripts/application_data_regression.mts",
     "test:candidate-panel": "npm run build:desktop && node ../shared/visualtex-app/tests/candidate_panel_audit.mjs --digits",
     "test:candidate-theme-colors": "npm run build:desktop && node ../shared/visualtex-app/tests/candidate_theme_colors_regression.mjs",
-    "test:custom-symbol-designer": "npm run build:desktop && tsx --import ../shared/visualtex-app/testing/node-loader.mjs ../shared/custom-symbol-designer/tests/tex_export.test.mts && tsx --import ../shared/visualtex-app/testing/node-loader.mjs ../shared/custom-symbol-designer/tests/tex_native_compare.test.mts && node ../shared/visualtex-app/tests/custom_symbol_designer_regression.mjs",
+    "test:custom-symbol-designer": "npm run build:desktop && tsx --import ../shared/visualtex-app/testing/node-loader.mjs ../shared/custom-symbol-designer/tests/tex_export.test.mts && tsx --import ../shared/visualtex-app/testing/node-loader.mjs ../shared/custom-symbol-designer/tests/references.test.mts && tsx --import ../shared/visualtex-app/testing/node-loader.mjs ../shared/custom-symbol-designer/tests/tex_native_compare.test.mts && node ../shared/visualtex-app/tests/custom_symbol_designer_regression.mjs",
     "test:caret-underline": "npm run build:desktop && node ../shared/visualtex-app/tests/caret_underline_regression.mjs",
     "test:caret-operand": "npm run build:desktop && node ../shared/visualtex-app/tests/caret_operand_regression.mjs",
     "test:exam-zh-signs": "npm run build:desktop && node ../shared/visualtex-app/tests/exam_zh_signs_regression.mjs",

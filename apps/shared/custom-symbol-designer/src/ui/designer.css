@@ -607,6 +607,140 @@
   }
 }
 
+/* reference characters (the canvas toolbar's menu) */
+
+.csd-reference-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 372px;
+  max-width: calc(100vw - 48px);
+  max-height: min(600px, calc(100vh - 150px));
+  overflow: auto;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: var(--shadow-md);
+}
+
+.csd-reference-chosen {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.csd-reference-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 2px 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-sunken);
+  white-space: nowrap;
+}
+
+.csd-reference-chip.is-missing {
+  border-style: dashed;
+  color: var(--text-faint);
+}
+
+.csd-reference-chip-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 14px;
+  font-size: 16px;
+}
+
+.csd-reference-chip-font {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.csd-reference-chip > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.csd-reference-chip > button:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.csd-reference-clear {
+  height: 28px;
+  margin-left: auto;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.csd-reference-clear:hover {
+  background: var(--surface-hover);
+  color: var(--danger);
+}
+
+.csd-reference-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.csd-reference-row > select {
+  flex: 1;
+}
+
+.csd-grid.csd-reference-grid {
+  grid-template-columns: repeat(auto-fill, minmax(36px, 1fr));
+}
+
+.csd-reference-grid > button {
+  height: 38px;
+  font-size: 22px;
+  line-height: 1;
+}
+
+.csd-reference-grid > button.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.csd-reference-pending {
+  color: var(--text-faint);
+}
+
+.csd-reference-glyph {
+  display: block;
+  flex: none;
+}
+
+.csd-reference-menu .csd-message {
+  margin: 0;
+}
+
 /* stage */
 
 .csd-toolbar {
@@ -746,6 +880,11 @@
 .csd-reference {
   color: var(--text-faint);
   opacity: 0.55;
+}
+
+.csd-reference-label {
+  fill: var(--text-faint);
+  font-family: system-ui, sans-serif;
 }
 
 .csd-hit {
@@ -1248,12 +1387,14 @@
     order: 2;
   }
 
-  .csd-library-menu {
+  .csd-library-menu,
+  .csd-reference-menu {
     position: fixed;
     top: 60px;
     right: 12px;
     left: 12px;
     width: auto;
+    max-width: none;
   }
 }
 

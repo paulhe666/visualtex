@@ -29,12 +29,25 @@ import {
 
 export type DesignerTool = "select" | "pan" | "eraser";
 
+/** A reference character beside the symbol: its drawing and the name of its font (under it). */
+export interface CanvasReference {
+  key: string;
+  character: string;
+  font: string;
+  label: string;
+  asset: CustomSymbolGlyphAsset;
+}
+
+/** Between two reference characters, and between the last one and the symbol (units: 1000 per em). */
+const REFERENCE_GAP = 160;
+const REFERENCE_MARGIN = 320;
+
 interface Props {
   document: CustomSymbolDesignerDocument;
   selectedId: string | null;
   tool: DesignerTool;
   eraserSize: number;
-  reference: { asset: CustomSymbolGlyphAsset; label: string } | null;
+  references: readonly CanvasReference[];
   /** the registered symbol's box (its base character's, or the ink's) */
   crop: CustomSymbolBox | null;
   /** Changes when the view should frame the symbol again. */
@@ -99,7 +112,7 @@ function handleGeometry(handle: Handle, box: { x: number; y: number; width: numb
   return { hx, hy, ax, ay };
 }
 
-function ShapeElement({ shape, clipId, paint }: { shape: CustomSymbolVectorShape; clipId: string; paint: string }) {
+export function ShapeElement({ shape, clipId, paint }: { shape: CustomSymbolVectorShape; clipId: string; paint: string }) {
   const { fill, strokeWidth } = shapePaint(shape);
   const common = {
     fill: fill ? paint : "none",
@@ -152,7 +165,7 @@ export function DesignerCanvas({
   selectedId,
   tool,
   eraserSize,
-  reference,
+  references,
   crop,
   fitKey,
   isEn,
@@ -189,19 +202,26 @@ export function DesignerCanvas({
     return () => observer.disconnect();
   }, []);
 
-  const referencePlacement = useCallback(() => {
-    if (!reference) return null;
+  // the references in a row on the baseline, left of the symbol, in the order they were chosen
+  const referencePlacements = useCallback(() => {
+    if (!references.length) return [];
     const content = crop
       ? { x: crop.left }
       : contentBounds(document) ?? { x: 0 };
-    const width = reference.asset.metrics.widthEm * 1000;
-    return {
-      x: content.x - width - 320,
-      y: baseline - reference.asset.metrics.ascentEm * 1000,
-      width,
-      height: (reference.asset.metrics.ascentEm + reference.asset.metrics.descentEm) * 1000,
-    };
-  }, [baseline, crop, document, reference]);
+    const widths = references.map((reference) => reference.asset.metrics.widthEm * 1000);
+    let x = content.x - REFERENCE_MARGIN - widths.reduce((sum, width) => sum + width + REFERENCE_GAP, -REFERENCE_GAP);
+    return references.map((reference, index) => {
+      const placement = {
+        reference,
+        x,
+        y: baseline - reference.asset.metrics.ascentEm * 1000,
+        width: widths[index],
+        height: (reference.asset.metrics.ascentEm + reference.asset.metrics.descentEm) * 1000,
+      };
+      x += widths[index] + REFERENCE_GAP;
+      return placement;
+    });
+  }, [baseline, crop, document, references]);
 
   const fit = useCallback(() => {
     const boxes: Array<{ x: number; y: number; width: number; height: number }> = [];
@@ -215,8 +235,7 @@ export function DesignerCanvas({
     }
     const content = contentBounds(document);
     if (content) boxes.push(content);
-    const ref = referencePlacement();
-    if (ref) boxes.push(ref);
+    boxes.push(...referencePlacements());
     if (!crop && !content) boxes.push({ x: 0, y: baseline - 800, width: 800, height: 1100 });
     const x = Math.min(...boxes.map((box) => box.x));
     const y = Math.min(...boxes.map((box) => box.y));
@@ -231,7 +250,7 @@ export function DesignerCanvas({
     const cx = (x + right) / 2;
     const cy = (y + bottom) / 2;
     setView({ x: cx - width / 2, y: cy - height / 2, width, height });
-  }, [baseline, crop, document, referencePlacement, size]);
+  }, [baseline, crop, document, referencePlacements, size]);
 
   // Frame the symbol when asked (a document opened, the first material added, the window resized at first).
   const fitRef = useRef(fit);
@@ -485,7 +504,9 @@ export function DesignerCanvas({
   const eraseLayers = visible.filter(isErase);
   const liveErase = gesture?.kind === "erase" ? buildSmoothCustomSymbolEraserPath(gesture.points) : "";
   const masked = eraseLayers.length > 0 || Boolean(liveErase);
-  const ref = referencePlacement();
+  const placements = referencePlacements();
+  // the fonts' names on one line under the lowest reference
+  const labelY = baseline + Math.max(0, ...placements.map((placement) => placement.reference.asset.metrics.descentEm * 1000));
   const selected = visible.find((layer) => layer.id === selectedId) ?? null;
   const zoomPercent = Math.round(pxPerUnit * 1000 * (100 / PX_PER_EM_AT_100));
   const px = (value: number) => value * unitsPerPx;
@@ -641,13 +662,23 @@ export function DesignerCanvas({
           </g>
         ) : null}
 
-        {reference && ref ? (
-          <g className="csd-reference" transform={`translate(${ref.x} ${ref.y})`} pointerEvents="none" data-csd-reference={reference.label}>
-            {reference.asset.shapes.map((shape, index) => (
-              <ShapeElement key={index} shape={shape} clipId={`csd-ref-${index}`} paint="currentColor" />
-            ))}
+        {placements.map(({ reference, x, y, width }, order) => (
+          <g key={reference.key} pointerEvents="none">
+            <g
+              className="csd-reference"
+              transform={`translate(${x} ${y})`}
+              data-csd-reference={reference.character}
+              data-csd-reference-font={reference.font}
+            >
+              {reference.asset.shapes.map((shape, index) => (
+                <ShapeElement key={index} shape={shape} clipId={`csd-ref-${order}-${index}`} paint="currentColor" />
+              ))}
+            </g>
+            <text className="csd-reference-label" x={x + width / 2} y={labelY + px(18)} fontSize={px(12)} textAnchor="middle">
+              {reference.label}
+            </text>
           </g>
-        ) : null}
+        ))}
 
         <g className="csd-artwork" mask={masked ? "url(#csd-erase-mask)" : undefined}>
           {paintLayers.map((layer) => (

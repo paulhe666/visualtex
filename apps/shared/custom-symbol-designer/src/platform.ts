@@ -23,8 +23,11 @@ export interface DesignerCommand {
  * Windows.
  */
 export interface CustomSymbolDesignerPlatform {
-  /** The engine's drawing of one material at 1000 px per em (see glyphAsset.ts). */
-  drawMaterial(latex: string): Promise<EngineGlyphDrawing>;
+  /**
+   * The engine's drawing of one material at 1000 px per em (see glyphAsset.ts), in the formula font chosen now or
+   * in `font` (a reference character: Computer Modern or newtxmath).
+   */
+  drawMaterial(latex: string, font?: "cm" | "ntx"): Promise<EngineGlyphDrawing>;
   /** Font outlines from the operating system. */
   systemGlyphs: SystemGlyphNative;
   /** Palette commands and custom symbols, and the palette's category names. */

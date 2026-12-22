@@ -36,10 +36,20 @@ import { createDesignerId } from "../ids.ts";
 import type { CustomSymbolDesignerPlatform } from "../platform.ts";
 import { customSymbolSvgMarkup } from "../svg.ts";
 import type { CustomSymbolDefinition } from "../symbolTypes.ts";
+import {
+  MAX_REFERENCES,
+  REFERENCE_FONTS,
+  createReferenceAsset,
+  readStoredReferences,
+  referenceFontById,
+  referenceKey,
+  storeReferences,
+  type DesignerReference,
+} from "../references.ts";
 import { createSystemFontGlyphAssetAsync, systemFontPresetById, type SystemMathFontId } from "../systemGlyphs.ts";
 import { customSymbolTexExport } from "../tex.ts";
 import { CodePanel } from "./CodePanel.tsx";
-import { DesignerCanvas, type DesignerTool } from "./DesignerCanvas.tsx";
+import { DesignerCanvas, type CanvasReference, type DesignerTool } from "./DesignerCanvas.tsx";
 import { InspectorPanel, type LayerAction } from "./InspectorPanel.tsx";
 import {
   MATH_AXIS,
@@ -52,6 +62,7 @@ import {
 } from "./layerMath.ts";
 import { LayersPanel } from "./LayersPanel.tsx";
 import { MaterialsPanel, normalizeMaterialLatex, shapeLabel } from "./MaterialsPanel.tsx";
+import { ReferencePicker, type ReferencePickerState } from "./ReferencePicker.tsx";
 import { RegistrationPanel, commandProblem } from "./RegistrationPanel.tsx";
 import { useDesignerHistory } from "./useDesignerHistory.ts";
 import "./designer.css";
@@ -62,15 +73,6 @@ export interface CustomSymbolDesignerProps {
   platform: CustomSymbolDesignerPlatform;
   onClose: () => void;
 }
-
-const REFERENCES = [
-  { label: "x", latex: "x" },
-  { label: "α", latex: "\\alpha" },
-  { label: "∂", latex: "\\partial" },
-  { label: "=", latex: "=" },
-  { label: "∫", latex: "\\displaystyle\\int" },
-  { label: "Σ", latex: "\\displaystyle\\sum" },
-] as const;
 
 type SideTab = "properties" | "layers" | "register";
 
@@ -105,9 +107,13 @@ export function CustomSymbolDesigner({ open, language, platform, onClose }: Cust
   const [tool, setTool] = useState<DesignerTool>("select");
   const [eraserSize, setEraserSize] = useState(80);
   const [sideTab, setSideTab] = useState<SideTab>("properties");
-  const [referenceLatex, setReferenceLatex] = useState<string>("x");
+  // the reference characters beside the symbol: as chosen before, or none yet (then x in the formula font)
+  const [chosenReferences, setChosenReferences] = useState<DesignerReference[] | null>(readStoredReferences);
   const [showReference, setShowReference] = useState(true);
-  const [referenceAsset, setReferenceAsset] = useState<CustomSymbolGlyphAsset | null>(null);
+  const [referencesOpen, setReferencesOpen] = useState(false);
+  const [picker, setPicker] = useState<Partial<ReferencePickerState>>({});
+  const [referenceAssets, setReferenceAssets] = useState<Record<string, CustomSymbolGlyphAsset | null>>({});
+  const referencesRef = useRef<HTMLDivElement>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [materialError, setMaterialError] = useState("");
   const [materialStatus, setMaterialStatus] = useState("");
@@ -182,19 +188,97 @@ export function CustomSymbolDesigner({ open, language, platform, onClose }: Cust
   const problem = commandProblem(doc.command, takenBy, isEn);
   const canRegister = !problem && paintedShapes > 0 && (!registeredSymbol || dirty);
 
+  // until references are chosen: x in the formula font chosen now (Computer Modern where the app names none)
+  const formulaFont = mathFont ?? (platform.mathFont ? null : "cm");
+  const references = useMemo<DesignerReference[]>(
+    () => chosenReferences ?? (formulaFont ? [{ character: "x", font: formulaFont, italic: true }] : []),
+    [chosenReferences, formulaFont],
+  );
+  // the reference fonts the application's font service has (some the web view cannot draw: the Mac's leaves out
+  // ~/Library/Fonts); null without a service, undefined until it has answered
+  const [nativeFamilies, setNativeFamilies] = useState<ReadonlySet<string> | null | undefined>(undefined);
   useEffect(() => {
+    if (!open || nativeFamilies !== undefined) return;
     let cancelled = false;
-    setReferenceAsset(null);
-    void platform
-      .drawMaterial(referenceLatex)
-      .then((drawing) => {
-        if (!cancelled) setReferenceAsset(glyphAssetFromEngineDrawing(referenceLatex, drawing));
-      })
-      .catch(() => undefined);
+    const families = REFERENCE_FONTS.flatMap((font) => font.families ?? []);
+    void platform.systemGlyphs
+      .probe(families)
+      .catch(() => null)
+      .then((probes) => {
+        if (cancelled) return;
+        setNativeFamilies(probes ? new Set(probes.filter((probe) => probe.available).map((probe) => probe.requestedFamily)) : null);
+      });
     return () => {
       cancelled = true;
     };
-  }, [platform, referenceLatex]);
+  }, [nativeFamilies, open, platform]);
+  // each reference's drawing, made once (a font without the character: null)
+  const referenceAssetCache = useRef(new Map<string, Promise<CustomSymbolGlyphAsset | null>>());
+  const loadReferenceAsset = useCallback(
+    (reference: DesignerReference) => {
+      const key = `${referenceKey(reference)}:${nativeFamilies === undefined ? "web" : "native"}`;
+      let pending = referenceAssetCache.current.get(key);
+      if (!pending) {
+        pending = createReferenceAsset(reference, (latex, font) => platform.drawMaterial(latex, font), {
+          installed: nativeFamilies ?? null,
+          extract: (character, families) => platform.systemGlyphs.extract(character, families),
+        });
+        referenceAssetCache.current.set(key, pending);
+      }
+      return pending;
+    },
+    [nativeFamilies, platform],
+  );
+  useEffect(() => {
+    // installed fonts wait for the font service's answer (it may have the ones the web view lacks)
+    if (nativeFamilies === undefined && references.some((reference) => !referenceFontById(reference.font)?.engine)) return;
+    let cancelled = false;
+    for (const reference of references) {
+      const key = referenceKey(reference);
+      if (key in referenceAssets) continue;
+      void loadReferenceAsset(reference).then((asset) => {
+        if (!cancelled) setReferenceAssets((current) => (key in current ? current : { ...current, [key]: asset }));
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [loadReferenceAsset, nativeFamilies, referenceAssets, references]);
+  const canvasReferences = useMemo<CanvasReference[]>(
+    () =>
+      showReference
+        ? references.flatMap((reference) => {
+            const key = referenceKey(reference);
+            const asset = referenceAssets[key];
+            const font = referenceFontById(reference.font);
+            return asset && font ? [{ key, character: reference.character, font: font.id, label: font.short, asset }] : [];
+          })
+        : [],
+    [referenceAssets, references, showReference],
+  );
+  // the view frames the symbol and its references again when the references shown change
+  const referenceSignature = canvasReferences.map((reference) => reference.key).join("|");
+  const framedReferences = useRef(referenceSignature);
+  useEffect(() => {
+    if (framedReferences.current === referenceSignature) return;
+    framedReferences.current = referenceSignature;
+    setFitNonce((value) => value + 1);
+  }, [referenceSignature]);
+  const changeReferences = (next: DesignerReference[]) => {
+    setChosenReferences(next);
+    storeReferences(next);
+    setShowReference(true);
+  };
+  const toggleReference = (reference: DesignerReference) => {
+    const key = referenceKey(reference);
+    if (references.some((item) => referenceKey(item) === key)) changeReferences(references.filter((item) => referenceKey(item) !== key));
+    else if (references.length < MAX_REFERENCES) changeReferences([...references, reference]);
+  };
+  const pickerState: ReferencePickerState = {
+    font: picker.font ?? references[references.length - 1]?.font ?? formulaFont ?? "cm",
+    italic: picker.italic ?? true,
+    group: picker.group ?? "latin",
+  };
 
   useEffect(() => {
     if (open) setFitNonce((value) => value + 1);
@@ -413,7 +497,8 @@ export function CustomSymbolDesigner({ open, language, platform, onClose }: Cust
       const mod = event.metaKey || event.ctrlKey;
       if (event.key === "Escape") {
         event.preventDefault();
-        if (libraryOpen) setLibraryOpen(false);
+        if (referencesOpen) setReferencesOpen(false);
+        else if (libraryOpen) setLibraryOpen(false);
         else if (isTypingTarget(event.target)) (event.target as HTMLElement).blur();
         else if (tool !== "select") setTool("select");
         else if (selectedId) setSelectedId(null);
@@ -469,9 +554,17 @@ export function CustomSymbolDesigner({ open, language, platform, onClose }: Cust
     return () => window.removeEventListener("pointerdown", onPointerDown);
   }, [libraryOpen]);
 
+  useEffect(() => {
+    if (!referencesOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (!referencesRef.current?.contains(event.target as Node)) setReferencesOpen(false);
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    return () => window.removeEventListener("pointerdown", onPointerDown);
+  }, [referencesOpen]);
+
   if (!open) return null;
   const { MathPreview } = platform;
-  const reference = showReference && referenceAsset ? { asset: referenceAsset, label: referenceLatex } : null;
 
   return createPortal(
     <div className="csd-backdrop" data-csd-backdrop onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
@@ -575,14 +668,30 @@ export function CustomSymbolDesigner({ open, language, platform, onClose }: Cust
                 </label>
               ) : null}
               <span className="csd-toolbar-spacer" />
-              <label className="csd-inline-field">
-                <span>{t("参考字符", "Reference")}</span>
-                <select value={referenceLatex} data-csd-reference-select onChange={(event) => { setReferenceLatex(event.currentTarget.value); setShowReference(true); }}>
-                  {REFERENCES.map((item) => (
-                    <option key={item.latex} value={item.latex}>{item.label}</option>
-                  ))}
-                </select>
-              </label>
+              <div className="csd-library csd-references" ref={referencesRef}>
+                <button
+                  type="button"
+                  className="csd-library-button"
+                  aria-expanded={referencesOpen}
+                  onClick={() => setReferencesOpen(!referencesOpen)}
+                  data-csd-reference-button
+                >
+                  {t("参考字符", "Reference")} <b>{references.length}</b> <ChevronDown size={13} />
+                </button>
+                {referencesOpen ? (
+                  <ReferencePicker
+                    isEn={isEn}
+                    references={references}
+                    nativeFamilies={nativeFamilies}
+                    state={pickerState}
+                    onState={(state) => setPicker(state)}
+                    loadAsset={loadReferenceAsset}
+                    onToggle={toggleReference}
+                    onRemove={(key) => changeReferences(references.filter((item) => referenceKey(item) !== key))}
+                    onClear={() => changeReferences([])}
+                  />
+                ) : null}
+              </div>
               <button
                 type="button"
                 className={`csd-icon-button${showReference ? " is-active" : ""}`}
@@ -599,7 +708,7 @@ export function CustomSymbolDesigner({ open, language, platform, onClose }: Cust
               selectedId={selectedId}
               tool={tool}
               eraserSize={eraserSize}
-              reference={reference}
+              references={canvasReferences}
               crop={crop}
               fitKey={`${doc.symbolId ?? "draft"}:${fitNonce}`}
               isEn={isEn}

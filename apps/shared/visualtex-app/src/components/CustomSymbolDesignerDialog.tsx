@@ -6,6 +6,7 @@ import { categoryLabels, categoryLabelsEn, commandRegistry } from "../autocomple
 import { customSymbolCommands } from "../autocomplete/runtimeCommandRegistry";
 import { renderEngineSvg } from "../export/engineSvg";
 import { formulaLayoutReady } from "../editor/visualTexLayoutRuntime";
+import { DEFAULT_FORMULA_CHINESE_FONT, readPersistedFormulaFontPreferences } from "../editor/formulaFontPreferences";
 import { latexToMathMl } from "../export/runtime";
 import { registerCustomSymbolSafely, updateCustomSymbolSafely } from "../math/customSymbolRegistration";
 import { deleteCustomSymbol, readCustomSymbolLibrary } from "../math/customSymbolRegistry";
@@ -18,8 +19,21 @@ import { MathPreview } from "./MathPreview";
 // what it needs from the application.
 
 const designerPlatform: CustomSymbolDesignerPlatform = {
-  // the editor's layout engine, at the designer's 1000 units per em
-  drawMaterial: (latex) => renderEngineSvg(latex, { displayMode: false, fontSizePx: 1000, color: "#000000" }),
+  // the editor's layout engine, at the designer's 1000 units per em; a reference character in the font it names
+  drawMaterial: (latex, font) =>
+    renderEngineSvg(latex, {
+      displayMode: false,
+      fontSizePx: 1000,
+      color: "#000000",
+      ...(font
+        ? {
+            fonts: {
+              letter: font === "ntx" ? "times" : "katex",
+              chinese: readPersistedFormulaFontPreferences().formulaChineseFont ?? DEFAULT_FORMULA_CHINESE_FONT,
+            },
+          }
+        : {}),
+    }),
   // the system font outlines (src-tauri system_math_glyphs: DirectWrite on Windows, Core Text on macOS)
   systemGlyphs: {
     probe: (families) => probeNativeSystemMathFonts(families),
