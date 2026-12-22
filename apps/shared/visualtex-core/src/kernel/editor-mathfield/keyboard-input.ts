@@ -1457,8 +1457,6 @@ export function visualTexAutoExitScriptAfterDirectInput(mathfield: _Mathfield, a
   if (key.visualTexBracedScript) return false;
   const consumed = (mathfield.visualTexConsumedScriptAutoExitKeys ??= new WeakSet());
   if (consumed.has(key)) return false;
-  // A minus sign that starts a script belongs to what follows it (10^{-3}, e^{-x}): the next symbol leaves the script.
-  if (atom!.leftSibling === key && atom!.isLastSibling && (atom!.value === "-" || atom!.value === "\u2212")) return false;
   consumed.add(key);
   return visualTexLeaveScript(mathfield, atom!);
 }

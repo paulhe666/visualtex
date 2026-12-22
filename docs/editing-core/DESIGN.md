@@ -305,13 +305,12 @@ across rows dropped at the top level of a row stays rows (the first part joins t
 the row after it, the rows between come along); dropped inside a structure its parts go in as one. Moved, the rows it
 leaves are joined as Delete joins them.
 
-### 6.13 Braces and a minus sign in scripts
+### 6.13 Braces in scripts
 Braces typed around a script are LaTeX's grouping: `{` in an empty script types nothing and keeps the caret there (no
 exit after one character) until `}` at the script's end, which leaves it. A second `{` is the sign (`2^{{a,b}}` gives
 2^{\{a,b\}}), as are braces typed outside scripts and a `}` that closes such a brace. The mark sits on the script's first
 atom; `restore.ts` carries it through a rewrite (§6.10) and the kernel's saved states keep it.
-With the exit after one character on, a minus sign typed first in a script does not leave it; the next symbol does
-(`10^-3` is 10^{-3}; for a lone minus, `0^-`, leave with Tab or Right). Test: the `script-braces` editor scenario.
+Test: the `script-braces` editor scenario.
 
 ## 7. Input and app boundary
 

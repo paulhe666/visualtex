@@ -1,5 +1,5 @@
-// LaTeX's own spelling of scripts: "{" in an empty script holds the caret there until "}", and a minus sign that
-// starts a script waits for what follows it. Scripts leave after one character (the default setting) otherwise.
+// LaTeX's own spelling of scripts: "{" in an empty script holds the caret there until "}".
+// Scripts leave after one character (the default setting) otherwise.
 
 import assert from "node:assert/strict";
 
@@ -25,10 +25,10 @@ const CASES = [
   ["{a,b}", String.raw`\left\lbrace a,b\right\rbrace`],
   ["{x^{ab}}+1", String.raw`\left\lbrace x^{ab}\right\rbrace+1`],
   ["{x^2}+1", String.raw`\left\lbrace x^2\right\rbrace+1`],
-  // a leading minus waits for the next symbol
-  ["10^-3+1", "10^{-3}+1"],
-  ["x_-1y", "x_{-1}y"],
-  // any other single character still leaves
+  ["10^{-3}+1", "10^{-3}+1"],
+  ["x_{-1}y", "x_{-1}y"],
+  // a single character still leaves, a minus sign too
+  ["10^-3", "10^{-}3"],
   ["x^2+1", "x^2+1"],
   ["x_ij", "x_{i}j"],
   ["R^+x", "R^{+}x"],
