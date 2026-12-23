@@ -18,6 +18,8 @@ export interface CoreAtom {
   captureSelection?: boolean;
   skipBoundary?: boolean;
   parentPrompt?: unknown;
+  /** On the first atom of a script opened with a typed "{": it is left with "}", not after one character. */
+  visualTexBracedScript?: boolean;
   children: readonly CoreAtom[];
   leftSibling?: CoreAtom;
   rightSibling?: CoreAtom;
