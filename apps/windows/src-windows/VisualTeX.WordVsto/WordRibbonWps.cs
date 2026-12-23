@@ -100,6 +100,11 @@ public sealed partial class ThisAddIn
               </menu>
             </box>
           </box>
+          <menu id="VisualTeX.WordVsto.ResetFormulaScale" label="恢复&#10;原始比例" size="large" enableLineBreak="true" screentip="恢复公式原始比例" supertip="检查并把被手动拉伸或缩放变形的 MathType / VisualTeX OLE 公式还原为 100% 原始排版比例并重新对齐基线；公式内容、字号、编号与引用保持不变，可撤销。" imageMso="Refresh" getEnabled="GetFormulaKindFontSizeEnabled">
+            <button id="VisualTeX.WordVsto.ResetFormulaScaleSelection" label="还原所选公式为原始比例" onAction="OnResetFormulaScaleSelection" />
+            <menuSeparator id="VisualTeX.WordVsto.ResetFormulaScaleSeparator" />
+            <button id="VisualTeX.WordVsto.ResetFormulaScaleDocument" label="检查全文并还原为原始比例" onAction="OnResetFormulaScaleDocument" />
+          </menu>
         </group>
         <group id="VisualTeX.WordVsto.CompatibilityRepairGroup" label="兼容修复">
           <button id="VisualTeX.WordVsto.RepairDisplayFormulas" label="修复&#10;行间公式" size="large" enableLineBreak="true" screentip="修复行间公式" imageMso="CenterAlignTabs" onAction="OnRepairDisplayFormulas" />
@@ -194,6 +199,11 @@ public sealed partial class ThisAddIn
               </menu>
             </box>
           </box>
+          <menu id="VisualTeX.WordVsto.ResetFormulaScale" label="Reset &#10;Proportions" size="large" enableLineBreak="true" screentip="Reset equation proportions" supertip="Detect and restore manually stretched or scaled MathType and VisualTeX OLE equations back to 100% native proportions with realigned baselines; equation content, font size, numbering and references stay unchanged." imageMso="Refresh" getEnabled="GetFormulaKindFontSizeEnabled">
+            <button id="VisualTeX.WordVsto.ResetFormulaScaleSelection" label="Reset Selected Equations" onAction="OnResetFormulaScaleSelection" />
+            <menuSeparator id="VisualTeX.WordVsto.ResetFormulaScaleSeparator" />
+            <button id="VisualTeX.WordVsto.ResetFormulaScaleDocument" label="Scan Document &amp; Reset Proportions" onAction="OnResetFormulaScaleDocument" />
+          </menu>
         </group>
         <group id="VisualTeX.WordVsto.CompatibilityRepairGroup" label="Compatibility Repair">
           <button id="VisualTeX.WordVsto.RepairDisplayFormulas" label="Repair Display &#10;Formulas" size="large" enableLineBreak="true" screentip="Repair Display Formulas" imageMso="CenterAlignTabs" onAction="OnRepairDisplayFormulas" />

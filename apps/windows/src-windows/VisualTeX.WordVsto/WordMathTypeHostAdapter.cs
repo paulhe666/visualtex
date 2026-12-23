@@ -42,15 +42,24 @@ internal static class WordMathTypeHostAdapter
     // equation of a document takes about 90 ms each.
     internal static IReadOnlyList<WordFormulaHostDescriptor> CaptureLayoutIndex(Document document)
     {
-        var result = new List<WordFormulaHostDescriptor>();
         Range? content = null;
+        try
+        {
+            content = document.Content;
+            return CaptureLayoutIndex(content);
+        }
+        finally { Release(content); }
+    }
+
+    internal static IReadOnlyList<WordFormulaHostDescriptor> CaptureLayoutIndex(Range scope)
+    {
+        var result = new List<WordFormulaHostDescriptor>();
         InlineShapes? shapes = null;
         InlineShape? shape = null;
         Range? range = null;
         try
         {
-            content = document.Content;
-            shapes = content.InlineShapes;
+            shapes = scope.InlineShapes;
             for (var index = 1; index <= shapes.Count; index++)
             {
                 shape = shapes[index];
@@ -86,7 +95,6 @@ internal static class WordMathTypeHostAdapter
             Release(range);
             Release(shape);
             Release(shapes);
-            Release(content);
         }
     }
 
