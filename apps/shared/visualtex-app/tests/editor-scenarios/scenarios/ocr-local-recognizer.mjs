@@ -112,7 +112,9 @@ export async function run({ evaluate, sleep, waitForEvaluation }) {
   await waitForEvaluation(`(() => ({
         ready: Boolean(document.querySelector('[data-header-menu="recognize"]')),
       }))()`, "OCR menu");
-  await waitForEvaluation(`({ ready: (window.__visualtexOcrProbe?.warmups.length ?? 0) > 0 })`, "start-up warm-up");
+  // the page leaves the start-up warm-up to the app (schedule_startup_warmup, 15 s after the start)
+  await sleep(500);
+  assert.equal(await evaluate(`window.__visualtexOcrProbe?.warmups.length ?? 0`), 0, "no warm-up while the app starts");
 
   const start = await evaluate(recognizers);
   const local = start.ids.filter((id) => id.startsWith("local:"));

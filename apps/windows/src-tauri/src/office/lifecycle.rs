@@ -633,7 +633,8 @@ pub async fn get_word_formula_shortcut_conflicts() -> String {
     }
 }
 
-#[tauri::command]
+/// Off the main thread: the window cannot move while a command runs there.
+#[tauri::command(async)]
 pub fn get_office_platform_status(
     state: tauri::State<'_, OfficeCompanionState>,
 ) -> OfficePlatformStatus {

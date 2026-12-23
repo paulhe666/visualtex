@@ -1348,6 +1348,26 @@ export function FormulaToolbar({
     return () => root.removeEventListener("wheel", handleHorizontalWheel);
   }, [layout]);
 
+  // The matrix builder's sizes follow the toolbar's height. They are set on the
+  // builder itself: on the toolbar's root, every pixel of a resize recalculates
+  // the style of all its previews. A builder mounted later gets them on render.
+  const matrixSizesRef = useRef<{ picker: number; panel?: number } | null>(null);
+  const applyMatrixSizes = () => {
+    const sizes = matrixSizesRef.current;
+    if (!sizes) return;
+    toolbarRef.current
+      ?.querySelectorAll<HTMLElement>(".matrix-builder")
+      .forEach((builder) => {
+        builder.style.setProperty("--matrix-picker-size", `${sizes.picker}px`);
+        if (sizes.panel === undefined) {
+          builder.style.removeProperty("--matrix-panel-height");
+        } else {
+          builder.style.setProperty("--matrix-panel-height", `${sizes.panel}px`);
+        }
+      });
+  };
+  useLayoutEffect(applyMatrixSizes);
+
   useLayoutEffect(() => {
     if (layout !== "horizontal" || activeView !== "tools") return;
     const root = toolbarRef.current;
@@ -1413,16 +1433,13 @@ export function FormulaToolbar({
         );
 
         root.style.setProperty("--toolbar-row-count", String(nextRowCount));
-        root.style.setProperty("--matrix-picker-size", `${matrixPickerSize}px`);
+        matrixSizesRef.current = { picker: matrixPickerSize };
+        applyMatrixSizes();
         root.style.setProperty(
           "--matrix-delimiter-columns",
           String(delimiterColumns),
         );
         root.style.setProperty("--matrix-delimiter-rows", String(delimiterRows));
-        root.style.setProperty(
-          "--matrix-panel-height",
-          `${Math.max(56, Math.floor(availableHeight))}px`,
-        );
         root.dataset.toolbarRowCount = String(nextRowCount);
         setHorizontalRowCount((current) =>
           current === nextRowCount ? current : nextRowCount,
@@ -1501,8 +1518,11 @@ export function FormulaToolbar({
           ),
         );
 
-        root.style.setProperty("--matrix-picker-size", `${matrixPickerSize}px`);
-        root.style.setProperty("--matrix-panel-height", `${matrixPanelHeight}px`);
+        matrixSizesRef.current = {
+          picker: matrixPickerSize,
+          panel: matrixPanelHeight,
+        };
+        applyMatrixSizes();
         root.dataset.matrixPickerSize = String(matrixPickerSize);
       });
     };

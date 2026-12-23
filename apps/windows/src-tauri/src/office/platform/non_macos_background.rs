@@ -101,16 +101,7 @@ pub fn hide_main_window(app: &AppHandle) -> Result<(), String> {
 
 #[cfg(target_os = "windows")]
 fn startup_registered() -> bool {
-    std::process::Command::new("reg.exe")
-        .args([
-            "query",
-            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
-            "/v",
-            "VisualTeXOffice",
-        ])
-        .output()
-        .map(|output| output.status.success())
-        .unwrap_or(false)
+    crate::office::windows_backend::background_start_enabled()
 }
 
 #[cfg(not(target_os = "windows"))]

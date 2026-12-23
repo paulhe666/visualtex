@@ -802,6 +802,8 @@ export function EditorWorkspace({
     return Math.max(MIN_CLASSIC_DOCK_HEIGHT, editorHeight - 120);
   };
 
+  // A drag (persist = false) only sets the CSS variable; the state follows on
+  // release, so the workspace is not rendered again for every frame.
   const commitClassicPanelSize = (
     target: ClassicResizeTarget,
     value: number,
@@ -817,8 +819,10 @@ export function EditorWorkspace({
         "--classic-tile-width",
         `${next}px`,
       );
-      setClassicTileWidth(next);
-      if (persist) persistClassicTileWidth(next);
+      if (persist) {
+        setClassicTileWidth(next);
+        persistClassicTileWidth(next);
+      }
       return next;
     }
 
@@ -831,8 +835,10 @@ export function EditorWorkspace({
       "--classic-dock-height",
       `${next}px`,
     );
-    setClassicDockHeight(next);
-    if (persist) persistClassicDockHeight(next);
+    if (persist) {
+      setClassicDockHeight(next);
+      persistClassicDockHeight(next);
+    }
     return next;
   };
 
@@ -988,8 +994,8 @@ export function EditorWorkspace({
       "--standard-panel-width",
       `${next}px`,
     );
-    setStandardPanelWidth(next);
     if (persist) {
+      setStandardPanelWidth(next);
       writeLocalStorage(standardPanelWidthStorageKey(mode), String(next));
     }
     return next;
@@ -1801,6 +1807,7 @@ export function EditorWorkspace({
               style={
                 {
                   "--classic-dock-height": `${classicDockHeight}px`,
+                  "--classic-dock-height-set": `${classicDockHeight}px`,
                 } as CSSProperties
               }
             >

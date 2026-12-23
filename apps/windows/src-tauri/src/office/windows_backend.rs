@@ -2,11 +2,18 @@
 
 use crate::office::platform::{OfficeIntegrationMode, OfficePlatformStatus};
 use crate::office::state::OfficePaths;
+use crate::office::wps_status::{self, registry_dword, registry_string};
 use std::fs;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
+use windows::core::HSTRING;
+use windows::Win32::System::Registry::{
+    RegCloseKey, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ,
+    KEY_WOW64_32KEY, KEY_WOW64_64KEY, REG_ROUTINE_FLAGS, REG_SAM_FLAGS, RRF_SUBKEY_WOW6432KEY,
+    RRF_SUBKEY_WOW6464KEY,
+};
 
 const WORD_VSTO_KEY: &str =
     r"HKLM\Software\Microsoft\Office\Word\Addins\VisualTeX.WordVsto";
@@ -40,6 +47,22 @@ impl RegistryView {
             Self::Native => None,
             Self::Registry32 => Some("/reg:32"),
             Self::Registry64 => Some("/reg:64"),
+        }
+    }
+
+    fn api_flag(self) -> REG_ROUTINE_FLAGS {
+        match self {
+            Self::Native => REG_ROUTINE_FLAGS(0),
+            Self::Registry32 => RRF_SUBKEY_WOW6432KEY,
+            Self::Registry64 => RRF_SUBKEY_WOW6464KEY,
+        }
+    }
+
+    fn access_flag(self) -> REG_SAM_FLAGS {
+        match self {
+            Self::Native => REG_SAM_FLAGS(0),
+            Self::Registry32 => KEY_WOW64_32KEY,
+            Self::Registry64 => KEY_WOW64_64KEY,
         }
     }
 }
@@ -782,88 +805,75 @@ fn windows_certificate_trusted(paths: &OfficePaths) -> bool {
 }
 
 fn registry_default_string_value_in_view(key: &str, view: RegistryView) -> Option<String> {
-    let mut command = hidden_command("reg.exe");
-    command.args(["query", key, "/ve"]);
-    append_registry_view_flag(&mut command, view);
-    let output = command.output().ok()?;
-    parse_registry_string_output(&output.stdout, None)
+    registry_string_value_in_view(key, "", view)
 }
 
 fn registry_string_value(key: &str, value: &str) -> Option<String> {
     registry_string_value_in_view(key, value, RegistryView::Native)
 }
 
+// Read through the registry API: a reg.exe process per value took about 25 ms, and the
+// status reads some 30 values.
 fn registry_string_value_in_view(
     key: &str,
     value: &str,
     view: RegistryView,
 ) -> Option<String> {
-    let mut command = hidden_command("reg.exe");
-    command.args(["query", key, "/v", value]);
-    append_registry_view_flag(&mut command, view);
-    let output = command.output().ok()?;
-    parse_registry_string_output(&output.stdout, Some(value))
+    let (root, sub_key) = registry_root(key)?;
+    registry_string(root, sub_key, value, view.api_flag())
+        .map(|text| text.trim().to_string())
+        .filter(|text| !text.is_empty())
 }
 
-fn parse_registry_string_output(bytes: &[u8], value: Option<&str>) -> Option<String> {
-    let text = String::from_utf8_lossy(bytes);
-    for line in text.lines() {
-        if value.is_some_and(|value| !line.contains(value)) || !line.contains("REG_SZ") {
-            continue;
-        }
-        let (_, remainder) = line.split_once("REG_SZ")?;
-        let result = remainder.trim();
-        if !result.is_empty() {
-            return Some(result.to_string());
-        }
+fn registry_root(key: &str) -> Option<(HKEY, &str)> {
+    let (root, sub_key) = key.split_once('\\')?;
+    match root {
+        "HKLM" => Some((HKEY_LOCAL_MACHINE, sub_key)),
+        "HKCU" => Some((HKEY_CURRENT_USER, sub_key)),
+        _ => None,
     }
-    None
 }
 
 fn registry_key_exists_in_view(key: &str, view: RegistryView) -> bool {
-    let mut command = hidden_command("reg.exe");
-    command.args(["query", key]);
-    append_registry_view_flag(&mut command, view);
-    command
-        .output()
-        .map(|output| output.status.success())
-        .unwrap_or(false)
+    let Some((root, sub_key)) = registry_root(key) else {
+        return false;
+    };
+    let mut handle = HKEY::default();
+    let opened = unsafe {
+        RegOpenKeyExW(root, &HSTRING::from(sub_key), None, KEY_READ | view.access_flag(), &mut handle)
+    };
+    if opened.is_err() {
+        return false;
+    }
+    unsafe {
+        let _ = RegCloseKey(handle);
+    }
+    true
 }
 
 fn registry_value_exists(key: &str, value: &str) -> bool {
-    let mut command = hidden_command("reg.exe");
-    command.args(["query", key, "/v", value]);
-    command
-        .output()
-        .map(|output| output.status.success())
-        .unwrap_or(false)
+    registry_root(key).is_some_and(|(root, sub_key)| {
+        wps_status::registry_value_exists(root, sub_key, value, RegistryView::Native.api_flag())
+    })
 }
 
 fn registry_dword_equals(key: &str, value: &str, expected: u32) -> bool {
     registry_dword_equals_in_view(key, value, expected, RegistryView::Native)
 }
 
+/// A DWORD, or its number written as text.
 fn registry_dword_equals_in_view(
     key: &str,
     value: &str,
     expected: u32,
     view: RegistryView,
 ) -> bool {
-    let mut command = hidden_command("reg.exe");
-    command.args(["query", key, "/v", value]);
-    append_registry_view_flag(&mut command, view);
-    let output = match command.output() {
-        Ok(output) if output.status.success() => output,
-        _ => return false,
+    let Some((root, sub_key)) = registry_root(key) else {
+        return false;
     };
-    let text = String::from_utf8_lossy(&output.stdout);
-    text.split_whitespace().any(|token| {
-        token
-            .strip_prefix("0x")
-            .and_then(|hex| u32::from_str_radix(hex, 16).ok())
-            .is_some_and(|actual| actual == expected)
-            || token.parse::<u32>().is_ok_and(|actual| actual == expected)
-    })
+    registry_dword(root, sub_key, value, view.api_flag())
+        .or_else(|| registry_string_value_in_view(key, value, view)?.parse().ok())
+        == Some(expected)
 }
 
 #[cfg(test)]
@@ -878,5 +888,30 @@ mod tests {
         );
         assert_eq!(registry_text(&"x".repeat(2000)).chars().count(), 600);
         assert_eq!(registry_text(""), "");
+    }
+
+    #[test]
+    fn registry_reads_what_was_written() {
+        const KEY: &str = r"HKCU\Software\VisualTeX\RegistryReadTest";
+        registry_set_string(KEY, "Text", "公式 编辑器").unwrap();
+        registry_set_dword(KEY, "Number", 3).unwrap();
+        registry_set_string(KEY, "NumberText", "3").unwrap();
+        registry_set_string(KEY, "Empty", "").unwrap();
+
+        assert_eq!(registry_string_value(KEY, "Text").as_deref(), Some("公式 编辑器"));
+        assert_eq!(registry_string_value(KEY, "Empty"), None);
+        assert_eq!(registry_string_value(KEY, "Missing"), None);
+        assert_eq!(registry_default_string_value_in_view(KEY, RegistryView::Native), None);
+        assert!(registry_dword_equals(KEY, "Number", 3));
+        assert!(registry_dword_equals(KEY, "NumberText", 3));
+        assert!(!registry_dword_equals(KEY, "Number", 1));
+        assert!(!registry_dword_equals(KEY, "Missing", 0));
+        assert!(registry_value_exists(KEY, "Empty"));
+        assert!(!registry_value_exists(KEY, "Missing"));
+        assert!(registry_key_exists_in_view(KEY, RegistryView::Native));
+
+        let deleted = hidden_command("reg.exe").args(["delete", KEY, "/f"]).output().unwrap();
+        assert!(deleted.status.success());
+        assert!(!registry_key_exists_in_view(KEY, RegistryView::Native));
     }
 }

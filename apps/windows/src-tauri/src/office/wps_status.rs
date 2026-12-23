@@ -261,7 +261,7 @@ fn path_from_file_uri(uri: &str) -> Option<PathBuf> {
     Some(PathBuf::from(String::from_utf8_lossy(&decoded).replace('/', "\\")))
 }
 
-fn registry_string(root: HKEY, key: &str, value: &str, view: REG_ROUTINE_FLAGS) -> Option<String> {
+pub(super) fn registry_string(root: HKEY, key: &str, value: &str, view: REG_ROUTINE_FLAGS) -> Option<String> {
     let key = HSTRING::from(key);
     let value = HSTRING::from(value);
     let mut size = 0u32;
@@ -281,7 +281,7 @@ fn registry_string(root: HKEY, key: &str, value: &str, view: REG_ROUTINE_FLAGS) 
     Some(String::from_utf16_lossy(&buffer[..length]))
 }
 
-fn registry_dword(root: HKEY, key: &str, value: &str, view: REG_ROUTINE_FLAGS) -> Option<u32> {
+pub(super) fn registry_dword(root: HKEY, key: &str, value: &str, view: REG_ROUTINE_FLAGS) -> Option<u32> {
     let key = HSTRING::from(key);
     let value = HSTRING::from(value);
     let mut data = 0u32;
@@ -292,7 +292,7 @@ fn registry_dword(root: HKEY, key: &str, value: &str, view: REG_ROUTINE_FLAGS) -
     status.is_ok().then_some(data)
 }
 
-fn registry_value_exists(root: HKEY, key: &str, value: &str, view: REG_ROUTINE_FLAGS) -> bool {
+pub(super) fn registry_value_exists(root: HKEY, key: &str, value: &str, view: REG_ROUTINE_FLAGS) -> bool {
     let key = HSTRING::from(key);
     let value = HSTRING::from(value);
     unsafe { RegGetValueW(root, &key, &value, RRF_RT_ANY | view, None, None, None) }.is_ok()

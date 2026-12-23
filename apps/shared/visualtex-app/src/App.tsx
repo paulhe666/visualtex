@@ -417,20 +417,6 @@ function App() {
   }, []);
 
   useEffect(() => {
-    if (
-      !isTauriEnvironment() ||
-      !ocrProviderLoaded ||
-      activeOcrProvider !== "local"
-    ) {
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      void warmupOcrModel().catch(() => undefined);
-    }, 50);
-    return () => window.clearTimeout(timer);
-  }, [activeOcrProvider, ocrProviderLoaded]);
-
-  useEffect(() => {
     if (!isTauriEnvironment()) return;
     let cancelled = false;
     void configureSilentOcr(

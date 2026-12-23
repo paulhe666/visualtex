@@ -106,7 +106,7 @@
     position: fixed;
     top: auto;
     right: auto;
-    bottom: calc(var(--classic-dock-height, 240px) + 21px);
+    bottom: calc(var(--classic-dock-height-set, 240px) + 21px);
     left: 8px;
     max-width: min(196px, calc(100vw - 16px));
     z-index: var(--z-popover, 190);
@@ -199,7 +199,7 @@
     position: fixed;
     top: auto;
     right: auto;
-    bottom: calc(var(--classic-dock-height, 240px) + 21px);
+    bottom: calc(var(--classic-dock-height-set, 240px) + 21px);
     left: 8px;
     max-width: min(196px, calc(100vw - 16px));
     z-index: var(--z-popover, 190);
