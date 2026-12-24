@@ -1114,11 +1114,24 @@ Private Function VTAnyOpenDocumentHasEquationNumbers() As Boolean
     Dim candidateField As Field
     Dim helperParagraph As Range
 
+    ' A positive hint is cheap to revalidate. Never cache absence: the last
+    ' deleted equation can still leave a detached SEQ needing cleanup.
+    Static lastNumberBookmark As String
+    If Len(lastNumberBookmark) > 0 Then
+        For Each documentObject In Documents
+            If documentObject.Bookmarks.Exists(lastNumberBookmark) Then
+                VTAnyOpenDocumentHasEquationNumbers = True
+                Exit Function
+            End If
+        Next documentObject
+        lastNumberBookmark = ""
+    End If
     For Each documentObject In Documents
         For Each candidateBookmark In documentObject.Bookmarks
             If Left$(candidateBookmark.Name, _
                Len(VT_WORD_NUMBER_BOOKMARK_PREFIX)) = _
                VT_WORD_NUMBER_BOOKMARK_PREFIX Then
+                lastNumberBookmark = candidateBookmark.Name
                 VTAnyOpenDocumentHasEquationNumbers = True
                 Exit Function
             End If
@@ -1148,6 +1161,7 @@ Public Sub VTEnsureOrphanWatchScheduled()
     If Documents.Count = 0 Then Exit Sub
     If Not VTAnyOpenDocumentHasEquationNumbers() Then Exit Sub
 
+    VT_WORD_ORPHAN_DUE = DateAdd("s", VT_WORD_IDLE_WATCH_SECONDS, Now)
     VT_WORD_ORPHAN_WATCH_SCHEDULED = True
     VTScheduleWordIdleTasks VT_WORD_IDLE_WATCH_SECONDS
     Exit Sub

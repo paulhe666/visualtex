@@ -22,10 +22,15 @@ Private VT_WORD_DOUBLE_CLICK_TRACE_BUFFER As String
 Private VT_WORD_DOUBLE_CLICK_TRACE_STARTED_AT As Single
 Private VT_WORD_IMAGE_MACRO_MIGRATION_SCHEDULED As Boolean
 Private VT_WORD_IMAGE_MACRO_MIGRATION_RUNNING As Boolean
-Private VT_WORD_IMAGE_WATCH_SECONDS_SINCE_SCAN As Long
+Private Const VT_WORD_SCAN_BATCH As Long = 8
+Private VT_WORD_SCAN_NEXT As Long
+Private VT_WORD_SCAN_DOCUMENT As String
+Private VT_WORD_SCAN_STATE() As String
+Private VT_WORD_SCAN_COUNT As Long
+Private VT_WORD_SCAN_FOUND As Boolean
+Private VT_WORD_SCAN_DUE As Date
 Private VT_WORD_IDLE_TASKS_RUNNING As Boolean
 Private VT_WORD_TYPOGRAPHY_FINGERPRINT As String
-Private VT_WORD_DOCUMENT_TYPOGRAPHY_FINGERPRINT As String
 Private VT_WORD_SELECTED_IMAGE_FINGERPRINT As String
 Private VT_WORD_IMAGE_FONT_CONTROL_STATE As String
 Private VT_WORD_REFERENCE_MENU_DOCUMENT As Document
@@ -274,6 +279,30 @@ StabilizeFailed:
     On Error GoTo 0
 End Sub
 
+' A healthy native REF already points exactly at the local SEQ bookmark.
+' Verify the live result and formatting rather than trusting a cached ordinal.
+Private Function VTAlreadyAlignedWordReference( _
+    ByVal target As Range, ByVal refField As Field) As Boolean
+    Dim mark As Bookmark
+    Dim id As String
+    Dim expected As String
+    On Error GoTo Uncertain
+    If target.Start >= target.End Then Exit Function
+    For Each mark In target.Bookmarks
+        id = VTFormulaIdFromSequenceBookmarkName(mark.Name)
+        If Len(id) > 0 Then
+            If mark.Range.Start <> target.Start Or mark.Range.End <> target.End Then Exit Function
+            expected = VTEquationNumberTextForFormula(target.Document, id)
+            If Len(expected) = 0 Then Exit Function
+            If Not VTReferenceResultMatchesEquationNumber(refField.Result.Text, expected) Then Exit Function
+            VTAlreadyAlignedWordReference = VTBodyEquationReferenceFormattingMatches( _
+                target.Document, refField.Result)
+            Exit Function
+        End If
+    Next mark
+Uncertain:
+End Function
+
 Public Function VTRepairSelectedWordNativeEquationCrossReference( _
     ByVal selectedRange As Range, _
     Optional ByRef diagnosticText As String) As Boolean
@@ -326,21 +355,21 @@ Public Function VTRepairSelectedWordNativeEquationCrossReference( _
                 "; ref=" & targetBookmarkName & _
                 "/result[" & Trim$(candidateField.Result.Text) & "]"
             If Left$(targetBookmarkName, 4) = "_Ref" Then
-                ' SelectionChange also runs for ordinary typing and formula
-                ' edits. Enumerate document-wide identities only when this
-                ' local paragraph actually contains a native private REF.
-                If Not IsArray(formulaIds) Then
-                    formulaIds = VTValidNumberedFormulaIds(documentObject)
-                    diagnosticText = diagnosticText & _
-                        "; formulas=" & CStr(VTVariantArrayCount(formulaIds))
-                    If Not IsArray(formulaIds) Then Exit Function
-                End If
                 Set targetRange = Nothing
                 If VTTryGetBookmarkRangeIncludingHidden( _
                    documentObject, targetBookmarkName, targetRange) Then
                     diagnosticText = diagnosticText & _
                         "/target=" & CStr(targetRange.Start) & "-" & _
                             CStr(targetRange.End)
+                    If VTAlreadyAlignedWordReference(targetRange, candidateField) Then _
+                        GoTo ReferenceAlreadyCorrect
+                    ' Keep full recovery for missing, damaged and ambiguous helpers.
+                    If Not IsArray(formulaIds) Then
+                        formulaIds = VTValidNumberedFormulaIds(documentObject)
+                        diagnosticText = diagnosticText & _
+                            "; formulas=" & CStr(VTVariantArrayCount(formulaIds))
+                        If Not IsArray(formulaIds) Then GoTo ReferenceAlreadyCorrect
+                    End If
                     targetKind = ""
                     formulaId = VTFormulaIdForReferenceTarget( _
                         documentObject, targetBookmarkName, targetKind, _
@@ -2191,27 +2220,55 @@ Public Sub VTResetWordImageObservationCache()
     Set VT_WORD_IMAGE_CROP_CACHE = Nothing
     VT_WORD_SELECTED_IMAGE_FINGERPRINT = ""
     VT_WORD_TYPOGRAPHY_FINGERPRINT = ""
-    VT_WORD_DOCUMENT_TYPOGRAPHY_FINGERPRINT = ""
+    Erase VT_WORD_SCAN_STATE
+    VT_WORD_SCAN_DOCUMENT = ""
+    VT_WORD_SCAN_NEXT = 1
+    VT_WORD_SCAN_COUNT = 0
+    VT_WORD_SCAN_FOUND = False
+    VT_WORD_SCAN_DUE = 0
 End Sub
 
-Public Sub VTSynchronizeWordImageTypography(ByVal contextRange As Range)
+Private Sub VTApplyWordImageTypographyShape( _
+    ByVal shape As InlineShape, ByVal contextRange As Range, _
+    ByVal formulaId As String, ByVal displayMode As String, ByVal numbered As Boolean)
+    Dim numberRange As Range
+    ' Actual synchronization may restore legacy carriers; queries
+    ' and fingerprints use the read-only default.
+    VTTryWordImageTypographyReference shape, formulaId, displayMode, numbered, True
+    If displayMode = "inline" Then
+        ' Inline formulas keep their Position until they are edited
+        ' or resized, or the user runs Update Equation Format.
+    ElseIf numbered Then
+        Set numberRange = VTStaticImageEquationNumberRange(shape.Range, formulaId)
+        If Not numberRange Is Nothing Then
+            VTApplyNumberedImageFormulaVerticalAlignment shape, numberRange, _
+                VTVisibleEquationNumberFontSize(contextRange.Document), "Word typography"
+        Else
+            VTApplyWordImagePosition shape, VTExpectedImageFormulaPosition( _
+                shape, VTVisibleEquationNumberFontSize(contextRange.Document), "Word typography")
+        End If
+    Else
+        VTApplyWordImagePosition shape, VTExpectedImageFormulaPosition( _
+            shape, VTVisibleEquationNumberFontSize(contextRange.Document), "Word typography")
+    End If
+End Sub
+
+Public Sub VTSynchronizeWordImageTypography(ByVal contextRange As Range, _
+    Optional ByVal observed As String = "")
     Dim paragraph As Paragraph
     Dim shape As InlineShape
     Dim formulaId As String
     Dim displayMode As String
     Dim numbered As Boolean
-    Dim fingerprint As String
     Dim mutationStarted As Boolean
-    Dim numberRange As Range
     Dim keptNumberFormat As Boolean
     On Error GoTo Finished
+    keptNumberFormat = VT_WORD_KEEP_NUMBER_FORMAT
     If contextRange Is Nothing Or VTWordInternalMutationActive() Then Exit Sub
     If contextRange.Document.ReadOnly Or _
        contextRange.Document.ProtectionType <> wdNoProtection Then Exit Sub
-    fingerprint = VTImageTypographyFingerprint(contextRange)
-    If fingerprint = VT_WORD_TYPOGRAPHY_FINGERPRINT Then Exit Sub
-    ' Re-align pictures to their numbers as the user formatted them.
-    keptNumberFormat = VT_WORD_KEEP_NUMBER_FORMAT
+    If Len(observed) = 0 Then observed = VTImageTypographyFingerprint(contextRange)
+    If observed = VT_WORD_TYPOGRAPHY_FINGERPRINT Then Exit Sub
     VT_WORD_KEEP_NUMBER_FORMAT = True
     For Each paragraph In contextRange.Paragraphs
         For Each shape In paragraph.Range.InlineShapes
@@ -2220,52 +2277,42 @@ Public Sub VTSynchronizeWordImageTypography(ByVal contextRange As Range)
                     VTBeginWordInternalMutation
                     mutationStarted = True
                 End If
-                ' Actual synchronization may restore legacy carriers; queries
-                ' and fingerprints use the read-only default.
-                VTTryWordImageTypographyReference shape, formulaId, displayMode, numbered, True
-                If displayMode = "inline" Then
-                    ' Inline formulas keep their Position until they are edited
-                    ' or resized, or the user runs Update Equation Format.
-                ElseIf numbered Then
-                    Set numberRange = VTStaticImageEquationNumberRange(shape.Range, formulaId)
-                    If Not numberRange Is Nothing Then
-                        VTApplyNumberedImageFormulaVerticalAlignment shape, numberRange, _
-                            VTVisibleEquationNumberFontSize(contextRange.Document), "Word typography"
-                    Else
-                        VTApplyWordImagePosition shape, VTExpectedImageFormulaPosition( _
-                            shape, VTVisibleEquationNumberFontSize(contextRange.Document), "Word typography")
-                    End If
-                Else
-                    VTApplyWordImagePosition shape, VTExpectedImageFormulaPosition( _
-                        shape, VTVisibleEquationNumberFontSize(contextRange.Document), "Word typography")
-                End If
+                VTApplyWordImageTypographyShape shape, contextRange, formulaId, displayMode, numbered
             End If
         Next shape
     Next paragraph
-    VT_WORD_TYPOGRAPHY_FINGERPRINT = VTImageTypographyFingerprint(contextRange)
+    If mutationStarted Then observed = VTImageTypographyFingerprint(contextRange)
+    VT_WORD_TYPOGRAPHY_FINGERPRINT = observed
 Finished:
     VT_WORD_KEEP_NUMBER_FORMAT = keptNumberFormat
     If mutationStarted Then VTEndWordInternalMutation
 End Sub
 
 Public Sub VisualTeX_SynchronizeSelectedImageFormulaSize( _
-    ByVal selected As Selection)
+    ByVal selected As Selection, Optional ByVal refreshRibbon As Boolean = False)
 
     Dim formulaShape As InlineShape
     Dim internalMutationStarted As Boolean
+    Dim observed As String
+    Dim resolved As Boolean
     Dim fingerprint As String
     Dim legacyField As Field
 
     On Error GoTo SynchronizeFinished
     If selected Is Nothing Or VTWordInternalMutationActive() Then Exit Sub
     If selected.Range.Document.ReadOnly Or _
-       selected.Range.Document.ProtectionType <> wdNoProtection Then Exit Sub
+       selected.Range.Document.ProtectionType <> wdNoProtection Then
+        If refreshRibbon Then VTInvalidateWordImageFontSizeControl
+        Exit Sub
+    End If
     ' The selection's font size is part of it: changing it in Word's font size
     ' box resizes the formula, and changes nothing else this compares.
+    observed = VTImageTypographyFingerprint(selected.Range)
     fingerprint = CStr(selected.Range.Start) & ":" & CStr(selected.Range.End) & _
-        ":" & VTSelectionFontSizeText(selected) & ":" & VTImageTypographyFingerprint(selected.Range)
+        ":" & VTSelectionFontSizeText(selected) & ":" & observed
     If fingerprint = VT_WORD_SELECTED_IMAGE_FINGERPRINT Then GoTo SynchronizeFinished
     Set formulaShape = VTVisualTeXInlineShapeAtSelection(selected)
+    resolved = True
     If formulaShape Is Nothing Then GoTo RepairParagraphTypography
     Set legacyField = VTContainingFieldForInlineShape(formulaShape)
     If Not legacyField Is Nothing Then
@@ -2277,21 +2324,29 @@ Public Sub VisualTeX_SynchronizeSelectedImageFormulaSize( _
         internalMutationStarted = False
     End If
     VTSynchronizeWordImageFormulaShape formulaShape
+    observed = VTImageTypographyFingerprint(selected.Range)
 
 RepairParagraphTypography:
-    VTSynchronizeWordImageTypography selected.Range
+    VTSynchronizeWordImageTypography selected.Range, observed
     VT_WORD_SELECTED_IMAGE_FINGERPRINT = _
         CStr(selected.Range.Start) & ":" & CStr(selected.Range.End) & ":" & _
-        VTSelectionFontSizeText(selected) & ":" & VTImageTypographyFingerprint(selected.Range)
+        VTSelectionFontSizeText(selected) & ":" & VT_WORD_TYPOGRAPHY_FINGERPRINT
 SynchronizeFinished:
     If internalMutationStarted Then VTEndWordInternalMutation
+    On Error Resume Next
+    If refreshRibbon Then
+        If resolved And selected.Range.Start = selected.Range.End Then
+            VTInvalidateWordImageFontSizeControl True, formulaShape
+        Else
+            VTInvalidateWordImageFontSizeControl
+        End If
+    End If
     VTEnsureImageSizeWatchScheduled
 End Sub
 
 Public Sub VisualTeX_RunWordIdleTasks()
     ' Word has one pending OnTime slot. Every requester therefore uses this
-    ' callback; the earliest schedule drains all outstanding work. Individual
-    ' tasks retain their guards and reschedule through this same dispatcher.
+    ' callback. Each watcher checks its own deadline before running.
     If VT_WORD_IDLE_TASKS_RUNNING Then Exit Sub
     VT_WORD_IDLE_TASKS_RUNNING = True
     VT_WORD_IDLE_TASK_DUE_AT = 0
@@ -2300,57 +2355,137 @@ Public Sub VisualTeX_RunWordIdleTasks()
         VisualTeX_PrewarmWordApplication
     If VT_WORD_IMAGE_MACRO_MIGRATION_SCHEDULED Then _
         VisualTeX_MigrateImageMacroButtons
-    If VT_WORD_ORPHAN_WATCH_SCHEDULED Then _
-        VisualTeX_WatchOrphanedNumberedDisplay
-    If VT_WORD_IMAGE_SIZE_WATCH_SCHEDULED Then _
-        VisualTeX_WatchSelectedImageFormulaSize
+    ' The earliest callback must not pull slower watchers forward.
+    If VT_WORD_ORPHAN_WATCH_SCHEDULED Then
+        If Now >= VT_WORD_ORPHAN_DUE Then
+            VisualTeX_WatchOrphanedNumberedDisplay
+        Else
+            VTScheduleWordIdleTasks DateDiff("s", Now, VT_WORD_ORPHAN_DUE)
+        End If
+    End If
+    If VT_WORD_IMAGE_SIZE_WATCH_SCHEDULED Then
+        If Now >= VT_WORD_IMAGE_DUE Then
+            VisualTeX_WatchSelectedImageFormulaSize
+        Else
+            VTScheduleWordIdleTasks DateDiff("s", Now, VT_WORD_IMAGE_DUE)
+        End If
+    End If
     On Error GoTo 0
     VT_WORD_IDLE_TASKS_RUNNING = False
 End Sub
 
+Private Sub VTScanWordImageTypographyBatch(ByVal doc As Document, _
+    Optional ByRef finishedWithoutFormulas As Boolean = False)
+    Dim shape As InlineShape
+    Dim total As Long, idx As Long, remaining As Long
+    Dim state As String, formulaId As String, displayMode As String
+    Dim numbered As Boolean, mutationStarted As Boolean, keptNumberFormat As Boolean
+    On Error GoTo Failed
+    If doc.ReadOnly Or doc.ProtectionType <> wdNoProtection Then Exit Sub
+    total = doc.InlineShapes.Count
+    If total = 0 Then
+        VT_WORD_SCAN_NEXT = 1
+        VT_WORD_SCAN_COUNT = 0
+        Erase VT_WORD_SCAN_STATE
+        Exit Sub
+    End If
+    If VT_WORD_SCAN_DOCUMENT <> doc.FullName Or VT_WORD_SCAN_COUNT <> total Then
+        VT_WORD_SCAN_NEXT = 1
+        ReDim VT_WORD_SCAN_STATE(1 To total)
+        VT_WORD_SCAN_COUNT = total
+        VT_WORD_SCAN_DOCUMENT = doc.FullName
+    End If
+    If VT_WORD_SCAN_NEXT = 1 Then VT_WORD_SCAN_FOUND = False
+    remaining = VT_WORD_SCAN_BATCH
+    Do While remaining > 0
+        idx = VT_WORD_SCAN_NEXT
+        VT_WORD_SCAN_NEXT = idx + 1
+        remaining = remaining - 1
+        Set shape = doc.InlineShapes(idx)
+        If VTTryWordImageTypographyReference(shape, formulaId, displayMode, numbered) Then
+            VT_WORD_SCAN_FOUND = True
+            state = VTWordImageObservation(shape, formulaId, displayMode, numbered)
+            If state <> VT_WORD_SCAN_STATE(idx) Then
+                keptNumberFormat = VT_WORD_KEEP_NUMBER_FORMAT
+                VT_WORD_KEEP_NUMBER_FORMAT = True
+                VTBeginWordInternalMutation
+                mutationStarted = True
+                VTApplyWordImageTypographyShape shape, shape.Range, formulaId, displayMode, numbered
+                VT_WORD_KEEP_NUMBER_FORMAT = keptNumberFormat
+                VTEndWordInternalMutation
+                mutationStarted = False
+                VT_WORD_SCAN_STATE(idx) = VTWordImageObservation(shape, formulaId, displayMode, numbered)
+                VT_WORD_TYPOGRAPHY_FINGERPRINT = ""
+                VT_WORD_SELECTED_IMAGE_FINGERPRINT = ""
+            End If
+        Else
+            VT_WORD_SCAN_STATE(idx) = ""
+        End If
+NextImage:
+        If VT_WORD_SCAN_NEXT > total Then
+            VT_WORD_SCAN_NEXT = 1
+            finishedWithoutFormulas = Not VT_WORD_SCAN_FOUND
+            VT_WORD_SCAN_DUE = DateAdd("s", VT_WORD_IDLE_WATCH_SECONDS, Now)
+            Exit Sub
+        End If
+    Loop
+    Exit Sub
+Failed:
+    If mutationStarted Then
+        VT_WORD_KEEP_NUMBER_FORMAT = keptNumberFormat
+        VTEndWordInternalMutation
+        mutationStarted = False
+    End If
+    If idx > 0 Then
+        VT_WORD_SCAN_FOUND = True
+        VT_WORD_SCAN_STATE(idx) = ""
+        Resume NextImage
+    End If
+End Sub
+
 Public Sub VisualTeX_WatchSelectedImageFormulaSize()
-    Dim fingerprint As String
+    Dim finishedWithoutFormulas As Boolean
     VT_WORD_IMAGE_SIZE_WATCH_SCHEDULED = False
     If VT_WORD_IMAGE_SIZE_WATCH_RUNNING Then Exit Sub
-
     VT_WORD_IMAGE_SIZE_WATCH_RUNNING = True
     On Error Resume Next
     If Documents.Count > 0 And Not VTWordInternalMutationActive() Then
         VisualTeX_SynchronizeSelectedImageFormulaSize Selection
-        ' While a formula is selected the watch runs every second; the whole
-        ' document is still compared only every VT_WORD_IDLE_WATCH_SECONDS.
-        VT_WORD_IMAGE_WATCH_SECONDS_SINCE_SCAN = _
-            VT_WORD_IMAGE_WATCH_SECONDS_SINCE_SCAN + VT_WORD_IMAGE_WATCH_LAST_DELAY
-        If VT_WORD_IMAGE_WATCH_SECONDS_SINCE_SCAN >= VT_WORD_IDLE_WATCH_SECONDS Then
-        VT_WORD_IMAGE_WATCH_SECONDS_SINCE_SCAN = 0
 #If VT_WORD_DIAGNOSTICS Then
         If Not VT_WORD_TYPOGRAPHY_REGRESSION_RUNNING Then
 #End If
-            fingerprint = VTDocumentImageTypographyFingerprint(ActiveDocument)
-            If fingerprint <> VT_WORD_DOCUMENT_TYPOGRAPHY_FINGERPRINT Then
-                VT_WORD_TYPOGRAPHY_FINGERPRINT = ""
-                VTSynchronizeWordImageTypography ActiveDocument.Content
-                VT_WORD_DOCUMENT_TYPOGRAPHY_FINGERPRINT = _
-                    VTDocumentImageTypographyFingerprint(ActiveDocument)
-            End If
+        ' Direct diagnostic calls are synchronous. Timers yield to active typing.
+        If Not VT_WORD_IDLE_TASKS_RUNNING Or _
+           (Now >= VT_WORD_SCAN_DUE And VTTimerElapsedSeconds(VT_WORD_LAST_CARET_AT, Timer) >= 0.35) Then
+            VTScanWordImageTypographyBatch ActiveDocument, finishedWithoutFormulas
+        End If
 #If VT_WORD_DIAGNOSTICS Then
         End If
 #End If
-        End If
     End If
-    On Error GoTo 0
     VT_WORD_IMAGE_SIZE_WATCH_RUNNING = False
-    VTEnsureImageSizeWatchScheduled
+    ' A picture-only document needs no recurring watcher. Another formula
+    ' selection, document activation or insertion can start observation again.
+    If Not finishedWithoutFormulas Then VTEnsureImageSizeWatchScheduled (VT_WORD_SCAN_NEXT > 1)
 End Sub
 
-Public Sub VTInvalidateWordImageFontSizeControl()
+Public Sub VTInvalidateWordImageFontSizeControl( _
+    Optional ByVal caretResolved As Boolean = False, _
+    Optional ByVal caretShape As InlineShape = Nothing)
     Dim formulaCount As Long
     Dim mixedSizes As Boolean
     Dim fontSizePt As Double
     Dim controlState As String
     On Error GoTo Finished
     If VT_WORD_RIBBON Is Nothing Then Exit Sub
-    VTWordSelectedImageFormulaState formulaCount, mixedSizes, fontSizePt
+    If caretResolved Then
+        If Not caretShape Is Nothing Then
+            formulaCount = 1
+            fontSizePt = VTWordImageFormulaFontSize(caretShape)
+        End If
+    Else
+        VTWordSelectedImageFormulaState formulaCount, mixedSizes, fontSizePt
+    End If
     controlState = CStr(formulaCount) & ":" & CStr(mixedSizes) & ":" & _
         VTJsonNumber(fontSizePt)
     If controlState = VT_WORD_IMAGE_FONT_CONTROL_STATE Then Exit Sub

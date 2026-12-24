@@ -90,7 +90,9 @@ Public VT_WORD_IMAGE_SIZE_WATCH_SCHEDULED As Boolean
 ' formulas: Equation numbers then keep the size, font and colour they have,
 ' and only creating, resizing or renumbering a formula sets them.
 Public VT_WORD_KEEP_NUMBER_FORMAT As Boolean
-Public VT_WORD_IMAGE_WATCH_LAST_DELAY As Long
+Public VT_WORD_LAST_CARET_AT As Single
+Public VT_WORD_ORPHAN_DUE As Date
+Public VT_WORD_IMAGE_DUE As Date
 Public VT_WORD_IDLE_TASK_DUE_AT As Date
 Public VT_WORD_IMAGE_SIZE_WATCH_RUNNING As Boolean
 Public VT_WORD_IMAGE_CROP_CACHE As Collection
