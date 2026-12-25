@@ -357,11 +357,20 @@ internal sealed class MtefStructureReader
             for (var columnIndex = 0; columnIndex < columnCount; columnIndex++)
             {
                 SkipFormattingRecords();
-                if (Peek() != RecordLine)
+                if (Peek() == RecordLine)
+                {
+                    var cell = ReadLine();
+                    row.Add(new XElement("mtd", cell.Nodes()));
+                }
+                else if (Peek() == RecordPile)
+                {
+                    row.Add(new XElement("mtd", ReadPile()));
+                }
+                else
+                {
                     throw new InvalidDataException(
-                        $"MathType MATRIX cell {rowIndex},{columnIndex} is not a LINE record.");
-                var cell = ReadLine();
-                row.Add(new XElement("mtd", cell.Nodes()));
+                        $"MathType MATRIX cell {rowIndex},{columnIndex} is not a LINE or PILE record (actual={Peek()}).");
+                }
             }
             table.Add(row);
         }
@@ -1658,6 +1667,11 @@ internal sealed class MtefStructureReader
                 slots.Add(ReadLine());
                 continue;
             }
+            if (Peek() == RecordPile)
+            {
+                slots.Add(new XElement("mrow", ReadPile()));
+                continue;
+            }
             SkipOneObject();
         }
     }
@@ -1746,6 +1760,8 @@ internal sealed class MtefStructureReader
     private XElement ReadNextLineSlot()
     {
         SkipFormattingRecords();
+        if (Peek() == RecordPile)
+            return new XElement("mrow", ReadPile());
         if (Peek() != RecordLine)
             throw new InvalidDataException(
                 $"Expected MathType template LINE slot at offset {_position}, actual={Peek()}.");
