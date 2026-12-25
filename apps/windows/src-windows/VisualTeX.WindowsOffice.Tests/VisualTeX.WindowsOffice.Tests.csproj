@@ -130,6 +130,9 @@
     <Compile Include="..\VisualTeX.PowerPointVsto\PowerPointUndoHistory.cs" Link="PowerPointUndoHistory.cs" />
     <Compile Include="..\VisualTeX.WindowsOffice.VstoShared\NativePreviewRetry.cs" Link="NativePreviewRetry.cs" />
     <Compile Include="..\VisualTeX.WindowsOffice.VstoShared\MathTypeCompObj.cs" Link="MathTypeCompObj.cs" />
+    <Compile Include="..\VisualTeX.WindowsOffice.VstoShared\MathTypeOleInterop.cs" Link="MathTypeOleInterop.cs" />
+    <Compile Include="..\VisualTeX.WindowsOffice.VstoShared\MathTypeOleStorage.cs" Link="MathTypeOleStorage.cs" />
+    <Compile Include="..\VisualTeX.WindowsOffice.VstoShared\MathTypeOleClipboardProxy.cs" Link="MathTypeOleClipboardProxy.cs" />
     <Compile Include="..\VisualTeX.WordVsto\WordCoordinateShifts.cs" Link="WordCoordinateShifts.cs" />
     <ProjectReference Include="..\VisualTeX.WindowsOffice.Contracts\VisualTeX.WindowsOffice.Contracts.csproj" />
   </ItemGroup>
