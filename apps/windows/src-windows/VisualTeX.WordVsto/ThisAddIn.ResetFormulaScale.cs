@@ -53,12 +53,12 @@ public sealed partial class ThisAddIn
             progress.Dispose();
             progress = null;
 
-            var skipped = report.UnreadableCount + report.UnrenderableCount;
+            var skipped = report.UnreadableCount;
             var skippedNote = skipped == 0
                 ? string.Empty
                 : T(
-                    $"\r\n\r\n另有 {skipped} 个公式无法读取或无法排版，保持不变。",
-                    $"\r\n\r\n{skipped} equation(s) could not be read or rendered and will stay unchanged.");
+                    $"\r\n\r\n另有 {skipped} 个公式无法读取，保持不变。",
+                    $"\r\n\r\n{skipped} equation(s) could not be read and will stay unchanged.");
 
             if (report.TotalChecked == 0)
             {
@@ -86,7 +86,7 @@ public sealed partial class ThisAddIn
                 return;
             }
 
-            if (report.StretchedCount == 0)
+            if (report.Targets.Count == 0)
             {
                 var allGood = wholeDocument
                     ? T($"扫描完成。已检查 {report.TotalChecked} 个公式，均已是 100% 原始比例，无需还原。",
@@ -114,10 +114,10 @@ public sealed partial class ThisAddIn
                 var confirmed = await dispatcher.InvokeAsync(() =>
                     AutomationMessageBox.Show(
                         T(
-                            $"扫描完成（共检查 {report.TotalChecked} 个公式），发现 {report.StretchedCount} 个被手动拉伸或缩放变形的公式。\r\n\r\n"
+                            $"扫描完成（共检查 {report.TotalChecked} 个公式），发现 {report.Targets.Count} 个被手动拉伸或缩放变形的公式。\r\n\r\n"
                             + "将把这些公式还原为 100% 原始排版比例并重新对齐基线，公式内容、字号、编号和交叉引用保持不变；可撤销。"
                             + skippedNote + "\r\n\r\n是否继续？",
-                            $"Scan complete ({report.TotalChecked} equation(s) checked): {report.StretchedCount} equation(s) have stretched or non-native proportions.\r\n\r\n"
+                            $"Scan complete ({report.TotalChecked} equation(s) checked): {report.Targets.Count} equation(s) have stretched or non-native proportions.\r\n\r\n"
                             + "These equations will be restored to 100% native proportions with realigned baselines. Equation content, font size, numbering and cross-references stay unchanged, and changes can be undone."
                             + skippedNote + "\r\n\r\nContinue?"),
                         title,
@@ -141,10 +141,10 @@ public sealed partial class ThisAddIn
                 .ConfigureAwait(false);
 
             BeginFormulaFormatMutation();
-            WordFormulaScaleResetResult result;
+            int restored;
             try
             {
-                result = await dispatcher.InvokeAsync(() => service.ApplyFormulaScaleResets(report))
+                restored = await dispatcher.InvokeAsync(() => service.ApplyFormulaScaleResets(report))
                     .ConfigureAwait(false);
             }
             finally { EndFormulaFormatMutation(); }
@@ -152,27 +152,9 @@ public sealed partial class ThisAddIn
             progress.Dispose();
             progress = null;
 
-            var status = result.Failures.Count == 0
-                ? T(
-                    $"已将 {result.Restored} 个公式还原为 100% 原始比例（共检查 {report.TotalChecked} 个），公式内容、字号与编号未修改。",
-                    $"Restored {result.Restored} equation(s) to 100% native proportions ({report.TotalChecked} checked); content, font size and numbering were unchanged.")
-                : T(
-                    $"已将 {result.Restored} 个公式还原为原始比例，{result.Failures.Count} 个失败：{result.Failures[0]}",
-                    $"Restored {result.Restored} equation(s); {result.Failures.Count} failed: {result.Failures[0]}");
-            SetStatus(status);
-
-            if (result.Failures.Count > 0)
-            {
-                await dispatcher.InvokeAsync(() =>
-                {
-                    _ = AutomationMessageBox.Show(
-                        status,
-                        title,
-                        System.Windows.Forms.MessageBoxButtons.OK,
-                        System.Windows.Forms.MessageBoxIcon.Warning);
-                    return 0;
-                }).ConfigureAwait(false);
-            }
+            SetStatus(T(
+                $"已将 {restored} 个公式恢复为原始比例（共检查 {report.TotalChecked} 个）。",
+                $"Restored {restored} of {report.TotalChecked} formulas to their original proportions."));
         }
         catch (OperationCanceledException)
         {

@@ -5,35 +5,17 @@ namespace VisualTeX.WindowsOffice.Tests;
 
 public sealed class WordResetFormulaScaleTests
 {
-    [Fact]
-    public void NormalMathTypeRoundingDifferencesAreNotFlaggedAsStretched()
-    {
-        // Word VML sizes round to 0.5pt while MathType's native renderer rounds to whole points.
-        Assert.False(WordMathTypePresentation.IsEquationGeometryStretched(
-            widthPt: 7.5f, heightPt: 12.5f,
-            originalWidthPt: 7.3f, originalHeightPt: 12.3f,
-            nativeWidthPt: 7f, nativeHeightPt: 12f));
-        Assert.False(WordMathTypePresentation.IsEquationGeometryStretched(
-            widthPt: 113f, heightPt: 18.5f,
-            originalWidthPt: 113f, originalHeightPt: 18.25f,
-            nativeWidthPt: 113f, nativeHeightPt: 18f));
-    }
-
-    [Fact]
-    public void ManuallyDraggedAndDriftedEquationsAreFlaggedAsStretched()
-    {
-        // Dragged handle in Word (displayed differs from dxaOrig/dyaOrig by > 0.55pt).
-        Assert.True(WordMathTypePresentation.IsEquationGeometryStretched(
-            widthPt: 8.5f, heightPt: 12.5f,
-            originalWidthPt: 7.3f, originalHeightPt: 12.3f,
-            nativeWidthPt: 7f, nativeHeightPt: 12f));
-
-        // Corrupted dxaOrig + displayed dimensions drifted from native size by > 1.0pt.
-        Assert.True(WordMathTypePresentation.IsEquationGeometryStretched(
-            widthPt: 15f, heightPt: 12.5f,
-            originalWidthPt: 15f, originalHeightPt: 12.5f,
-            nativeWidthPt: 7f, nativeHeightPt: 12f));
-    }
+    [Theory]
+    // the shown size only rounded by Word
+    [InlineData(7.5f, 12.5f, 7.3f, 12.3f, false)]
+    [InlineData(113f, 18.5f, 113f, 18.25f, false)]
+    // dragged at a side, at the bottom, at a corner
+    [InlineData(8.5f, 12.5f, 7.3f, 12.3f, true)]
+    [InlineData(26f, 26.5f, 26f, 33.1f, true)]
+    [InlineData(52f, 66.2f, 26f, 33.1f, true)]
+    public void OnlyASizeWordDidNotRoundCountsAsStretched(
+        float width, float height, float originalWidth, float originalHeight, bool expected) =>
+        Assert.Equal(expected, WordMathTypePresentation.IsFormulaStretched(width, height, originalWidth, originalHeight));
 
     [Fact]
     public void ResetScaleRibbonVectorIconRendersAtExpectedSize()

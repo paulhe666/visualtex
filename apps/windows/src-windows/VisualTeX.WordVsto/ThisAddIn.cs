@@ -426,16 +426,15 @@ public sealed partial class ThisAddIn : IDTExtensibility2, Office.IRibbonExtensi
             <toggleButton id="VisualTeX.WordVsto.OmmlMathFontTermes" getLabel="GetOmmlMathFontLabel" tag="termes" screentip="TeX Gyre Termes Math（内置）" supertip="VisualTeX 自带的 TeX Gyre Termes Math（Times 风格，接近 LaTeX 的 newtxmath；TrueType 版，另存为 PDF 时可嵌入）。" getEnabled="GetOmmlMathFontEnabled" getPressed="GetOmmlMathFontPressed" onAction="OnOmmlMathFontChanged" />
             <toggleButton id="VisualTeX.WordVsto.OmmlMathFontLatinModern" getLabel="GetOmmlMathFontLabel" tag="latin-modern" screentip="Latin Modern Math（内置）" supertip="VisualTeX 自带的 Latin Modern Math（TrueType 版，另存为 PDF 时可嵌入）。" getEnabled="GetOmmlMathFontEnabled" getPressed="GetOmmlMathFontPressed" onAction="OnOmmlMathFontChanged" />
           </menu>
-          <menu id="VisualTeX.WordVsto.ResetFormulaScale" label="恢复原始比例" size="large" screentip="恢复公式原始比例" supertip="检查并把被手动拉伸或缩放变形的 MathType / VisualTeX OLE 公式还原为 100% 原始排版比例并重新对齐基线；公式内容、字号、编号与交叉引用保持不变，可撤销。" tag="resetScale" getImage="GetRibbonImage" getEnabled="GetFormulaKindFontSizeEnabled">
-            <button id="VisualTeX.WordVsto.ResetFormulaScaleSelection" label="还原所选公式为原始比例" onAction="OnResetFormulaScaleSelection" />
-            <menuSeparator id="VisualTeX.WordVsto.ResetFormulaScaleSeparator" />
-            <button id="VisualTeX.WordVsto.ResetFormulaScaleDocument" label="检查全文并还原为原始比例" onAction="OnResetFormulaScaleDocument" />
-          </menu>
         </group>
         <group id="VisualTeX.WordVsto.CompatibilityRepairGroup" label="兼容修复">
           <button id="VisualTeX.WordVsto.RepairDisplayFormulas" label="修复行间公式" size="large" screentip="修复行间公式" tag="repairDisplay" getImage="GetRibbonImage" onAction="OnRepairDisplayFormulas" />
           <button id="VisualTeX.WordVsto.RepairInlineBaselines" label="修复公式偏移" size="large" screentip="扫描并修复行内公式垂直偏移" supertip="扫描全文中的 MathType / VisualTeX 行内 OLE；VisualTeX 公式优先按自身保存的渲染基线校准，MathType 公式按文档稳定基线检测上浮或下沉。确认后仅修复垂直偏移，不修改公式内容、字号、编号或引用。" tag="repairBaseline" getImage="GetRibbonImage" onAction="OnRepairInlineFormulaBaselines" />
           <button id="VisualTeX.WordVsto.RepairMathTypeDisplays" label="修复公式显示" size="large" screentip="用 MathType 自身排版重新生成公式图像" supertip="扫描全文 MathType 公式，用 VisualTeX 内置的 MathType 排版服务按公式原有数据重新生成显示图像，修复缺少 MathType 字体时生成的错误符号。只替换显示图像并按 MathType 基线重新对齐，公式数据、编号和引用保持不变。" tag="repairBaseline" getImage="GetRibbonImage" onAction="OnRepairMathTypeDisplays" />
+          <menu id="VisualTeX.WordVsto.ResetFormulaScale" label="恢复原始比例" size="large" screentip="恢复公式原始比例" supertip="把文档中被拉伸变形的 MathType / VisualTeX 公式恢复为原始大小和基线，公式内容、字号、编号和引用保持不变，撤销一次即可全部还原。" tag="resetScale" getImage="GetRibbonImage" getEnabled="GetFormulaKindFontSizeEnabled">
+            <button id="VisualTeX.WordVsto.ResetFormulaScaleSelection" label="所选公式" onAction="OnResetFormulaScaleSelection" />
+            <button id="VisualTeX.WordVsto.ResetFormulaScaleDocument" label="全文公式" onAction="OnResetFormulaScaleDocument" />
+          </menu>
         </group>
       </tab>
     </tabs>
