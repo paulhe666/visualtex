@@ -13,6 +13,7 @@ public sealed partial class ThisAddIn
     {
         "VisualTeX.WordVsto.InlineFontSize",
         "VisualTeX.WordVsto.DisplayFontSize",
+        "VisualTeX.WordVsto.ResetFormulaScale",
     };
 
     private static bool IsDisplayFontSizeControl(Office.IRibbonControl? control) =>

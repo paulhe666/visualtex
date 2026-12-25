@@ -218,6 +218,12 @@ public interface IWordRibbonCallbacks
     [DispId(70)]
     string GetCustomNumberFormatLabel(Office.IRibbonControl control);
 
+    [DispId(71)]
+    void OnResetFormulaScaleSelection(object control);
+
+    [DispId(72)]
+    void OnResetFormulaScaleDocument(object control);
+
 }
 
 [ComVisible(true)]
@@ -419,6 +425,11 @@ public sealed partial class ThisAddIn : IDTExtensibility2, Office.IRibbonExtensi
             <toggleButton id="VisualTeX.WordVsto.OmmlMathFontStix" getLabel="GetOmmlMathFontLabel" tag="stix" screentip="STIX Two Math（内置）" supertip="VisualTeX 自带的 STIX Two Math（官方 TrueType 版，Times 风格，另存为 PDF 时可嵌入）。" getEnabled="GetOmmlMathFontEnabled" getPressed="GetOmmlMathFontPressed" onAction="OnOmmlMathFontChanged" />
             <toggleButton id="VisualTeX.WordVsto.OmmlMathFontTermes" getLabel="GetOmmlMathFontLabel" tag="termes" screentip="TeX Gyre Termes Math（内置）" supertip="VisualTeX 自带的 TeX Gyre Termes Math（Times 风格，接近 LaTeX 的 newtxmath；TrueType 版，另存为 PDF 时可嵌入）。" getEnabled="GetOmmlMathFontEnabled" getPressed="GetOmmlMathFontPressed" onAction="OnOmmlMathFontChanged" />
             <toggleButton id="VisualTeX.WordVsto.OmmlMathFontLatinModern" getLabel="GetOmmlMathFontLabel" tag="latin-modern" screentip="Latin Modern Math（内置）" supertip="VisualTeX 自带的 Latin Modern Math（TrueType 版，另存为 PDF 时可嵌入）。" getEnabled="GetOmmlMathFontEnabled" getPressed="GetOmmlMathFontPressed" onAction="OnOmmlMathFontChanged" />
+          </menu>
+          <menu id="VisualTeX.WordVsto.ResetFormulaScale" label="恢复原始比例" size="large" screentip="恢复公式原始比例" supertip="检查并把被手动拉伸或缩放变形的 MathType / VisualTeX OLE 公式还原为 100% 原始排版比例并重新对齐基线；公式内容、字号、编号与交叉引用保持不变，可撤销。" tag="resetScale" getImage="GetRibbonImage" getEnabled="GetFormulaKindFontSizeEnabled">
+            <button id="VisualTeX.WordVsto.ResetFormulaScaleSelection" label="还原所选公式为原始比例" onAction="OnResetFormulaScaleSelection" />
+            <menuSeparator id="VisualTeX.WordVsto.ResetFormulaScaleSeparator" />
+            <button id="VisualTeX.WordVsto.ResetFormulaScaleDocument" label="检查全文并还原为原始比例" onAction="OnResetFormulaScaleDocument" />
           </menu>
         </group>
         <group id="VisualTeX.WordVsto.CompatibilityRepairGroup" label="兼容修复">

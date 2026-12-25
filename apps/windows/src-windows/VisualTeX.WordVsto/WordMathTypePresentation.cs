@@ -248,6 +248,27 @@ internal static class WordMathTypePresentation
         target[offset + 3] = (byte)(value >> 24);
     }
 
+    internal const float DisplayedVsOriginalScaleTolerancePt = 0.55f;
+    internal const float DisplayedVsNativeScaleTolerancePt = 1.0f;
+
+    internal static bool IsEquationGeometryStretched(
+        float widthPt,
+        float heightPt,
+        float originalWidthPt,
+        float originalHeightPt,
+        float nativeWidthPt,
+        float nativeHeightPt)
+    {
+        var draggedFromOriginal =
+            originalWidthPt > 0f && originalHeightPt > 0f
+            && (Math.Abs(widthPt - originalWidthPt) > DisplayedVsOriginalScaleTolerancePt
+                || Math.Abs(heightPt - originalHeightPt) > DisplayedVsOriginalScaleTolerancePt);
+        var driftedFromNative =
+            Math.Abs(widthPt - nativeWidthPt) > DisplayedVsNativeScaleTolerancePt
+            || Math.Abs(heightPt - nativeHeightPt) > DisplayedVsNativeScaleTolerancePt;
+        return draggedFromOriginal || driftedFromNative;
+    }
+
     private static int MathTypeOriginalTwips(float valuePt) =>
         checked(Math.Max(
             1,

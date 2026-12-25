@@ -174,6 +174,11 @@ public sealed partial class ThisAddIn
             <toggleButton id="VisualTeX.WordVsto.OmmlMathFontTermes" getLabel="GetOmmlMathFontLabel" tag="termes" screentip="TeX Gyre Termes Math (bundled)" supertip="The TeX Gyre Termes Math that ships with VisualTeX (Times-style, close to LaTeX's newtxmath; TrueType build, embedded by Save as PDF)." getEnabled="GetOmmlMathFontEnabled" getPressed="GetOmmlMathFontPressed" onAction="OnOmmlMathFontChanged" />
             <toggleButton id="VisualTeX.WordVsto.OmmlMathFontLatinModern" getLabel="GetOmmlMathFontLabel" tag="latin-modern" screentip="Latin Modern Math (bundled)" supertip="The Latin Modern Math that ships with VisualTeX (TrueType build, embedded by Save as PDF)." getEnabled="GetOmmlMathFontEnabled" getPressed="GetOmmlMathFontPressed" onAction="OnOmmlMathFontChanged" />
           </menu>
+          <menu id="VisualTeX.WordVsto.ResetFormulaScale" label="Reset Proportions" size="large" screentip="Reset equation proportions" supertip="Detect and restore manually stretched or scaled MathType and VisualTeX OLE equations back to 100% native proportions with realigned baselines; equation content, font size, numbering and references stay unchanged, and changes can be undone." tag="resetScale" getImage="GetRibbonImage" getEnabled="GetFormulaKindFontSizeEnabled">
+            <button id="VisualTeX.WordVsto.ResetFormulaScaleSelection" label="Reset Selected Equations" onAction="OnResetFormulaScaleSelection" />
+            <menuSeparator id="VisualTeX.WordVsto.ResetFormulaScaleSeparator" />
+            <button id="VisualTeX.WordVsto.ResetFormulaScaleDocument" label="Scan Document &amp; Reset Proportions" onAction="OnResetFormulaScaleDocument" />
+          </menu>
         </group>
         <group id="VisualTeX.WordVsto.CompatibilityRepairGroup" label="Compatibility Repair">
           <button id="VisualTeX.WordVsto.RepairDisplayFormulas" label="Repair Display Formulas" size="large" screentip="Repair Display Formulas" tag="repairDisplay" getImage="GetRibbonImage" onAction="OnRepairDisplayFormulas" />
