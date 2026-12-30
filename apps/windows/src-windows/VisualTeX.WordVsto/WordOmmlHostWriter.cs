@@ -527,46 +527,15 @@ internal static class WordOmmlHostWriter
                             markRunProperties = null;
                         markRunProperties ??= ReadEmptyParagraphMarkRunProperties(target);
                     }
-                    // At the end of a formatted paragraph Word merges the package
-                    // paragraph into it and maps a list's numbering to a new list;
-                    // with text to its right the package paragraph mark stays and is
-                    // removed again, keeping the paragraph's own list. A stand-in
-                    // character gives the end of the paragraph that text for the import.
-                    // The export writes the paragraph's spacing as Word lays it out
-                    // between list items; the snapshot puts back the spacing it had.
-                    var snapshot = formattedParagraph
-                        ? WordParagraphSnapshot.TryCapture(target)
-                        : null;
-                    var standInFrom = formattedParagraph
-                        ? InsertImportStandIn(document, target)
-                        : -1;
-                    WordFormulaHostWriteResult written;
-                    try
-                    {
-                        written = InsertPreparedNative(
+                    var written = formattedParagraph
+                        ? InsertPreparedNativeInFormattedParagraph(
+                            document, target, request, preparedOmml, markRunProperties, paragraphStyle)
+                        : InsertPreparedNative(
                             document,
                             target,
                             request,
                             preparedOmml,
-                            paragraphMarkRunProperties: markRunProperties,
-                            paragraphStyleDefinition: paragraphStyle);
-                    }
-                    catch
-                    {
-                        if (standInFrom >= 0) RemoveImportStandIn(document, standInFrom);
-                        throw;
-                    }
-                    if (standInFrom >= 0) RemoveImportStandIn(document, written.Host.Range.End);
-                    if (snapshot is not null)
-                    {
-                        Range? formula = null;
-                        try
-                        {
-                            formula = document.Range(written.Host.Range.Start, written.Host.Range.End);
-                            snapshot.Restore(formula);
-                        }
-                        finally { Release(formula); }
-                    }
+                            paragraphMarkRunProperties: markRunProperties);
                     WordFormulaMutationTransaction.TraceBoundary(application, "omml-writer-complete");
                     return written;
                 }
@@ -617,6 +586,78 @@ internal static class WordOmmlHostWriter
             Release(target);
             Release(inserted);
         }
+    }
+
+    // An inline equation written into a paragraph with its own style or list number.
+    // At the end of a formatted paragraph Word merges the package paragraph into it
+    // and maps a list's numbering to a new list; with text to its right the package
+    // paragraph mark stays and is removed again, keeping the paragraph's own list. A
+    // stand-in character gives the end of the paragraph that text for the import.
+    // The export writes the paragraph's spacing as Word lays it out between list
+    // items; the snapshot puts back the spacing it had.
+    internal static WordFormulaHostWriteResult InsertPreparedNativeInFormattedParagraph(
+        Document document, Range target, WordFormulaHostWriteRequest request,
+        string preparedOmml, string? paragraphProperties, string? paragraphStyleDefinition)
+    {
+        var snapshot = WordParagraphSnapshot.TryCapture(target);
+        var standInFrom = InsertImportStandIn(document, target);
+        WordFormulaHostWriteResult written;
+        try
+        {
+            written = InsertPreparedNative(
+                document,
+                target,
+                request,
+                preparedOmml,
+                paragraphMarkRunProperties: paragraphProperties,
+                paragraphStyleDefinition: paragraphStyleDefinition);
+        }
+        catch
+        {
+            if (standInFrom >= 0) RemoveImportStandIn(document, standInFrom);
+            throw;
+        }
+        if (standInFrom >= 0) RemoveImportStandIn(document, written.Host.Range.End);
+        if (snapshot is not null)
+        {
+            Range? formula = null;
+            try
+            {
+                formula = document.Range(written.Host.Range.Start, written.Host.Range.End);
+                snapshot.Restore(formula);
+            }
+            finally { Release(formula); }
+        }
+        return written;
+    }
+
+    // Single insert and edit: the preflight already holds the paragraph's export. Only
+    // an inline equation keeps the style: a new display formula is a line of its own.
+    internal static WordFormulaHostWriteResult InsertPreparedNativeKeepingParagraph(
+        Document document, Range target, WordFormulaHostWriteRequest request,
+        string preparedOmml, string? paragraphProperties, string? paragraphStyleDefinition) =>
+        string.Equals(request.DisplayMode, "inline", StringComparison.OrdinalIgnoreCase)
+        && (paragraphStyleDefinition is not null
+            || WordOmmlInsertionXml.HasListNumbering(paragraphProperties)
+            || IsStyledCellParagraph(target))
+            ? InsertPreparedNativeInFormattedParagraph(
+                document, target, request, preparedOmml, paragraphProperties, paragraphStyleDefinition)
+            : InsertPreparedNative(
+                document, target, request, preparedOmml,
+                paragraphMarkRunProperties: paragraphProperties);
+
+    // The export of a paragraph in a table cell wraps it in the table, where the
+    // preflight does not read its style; the snapshot puts that style back.
+    private static bool IsStyledCellParagraph(Range target)
+    {
+        Tables? tables = null;
+        try
+        {
+            tables = target.Tables;
+            return tables.Count > 0
+                && WordParagraphSnapshot.TryCapture(target) is { UsesDefaultStyle: false };
+        }
+        finally { Release(tables); }
     }
 
     // An inline equation imported into a paragraph gives it the package paragraph's
@@ -695,21 +736,30 @@ internal static class WordOmmlHostWriter
 
     private const string ImportStandIn = "\u200B";
 
-    // A stand-in character right of a caret that ends its paragraph (none in a
-    // table cell, whose end the writer checks itself). Returns where it was
-    // written, or -1 when the caret already has text to its right.
-    private static int InsertImportStandIn(Document document, Range caret)
+    // A stand-in character right of a caret or replaced equation that ends its
+    // paragraph (none in a table cell, whose end the writer checks itself). Returns
+    // where it was written, or -1 when there already is text to the right. Word
+    // takes a character written right after an equation into that equation, so a
+    // replaced equation is cleared first; with changes tracked it would stay in the
+    // document as a deletion, and there is no stand-in.
+    private static int InsertImportStandIn(Document document, Range target)
     {
-        var position = caret.Start;
+        var position = target.End;
         Range? next = null;
         Range? standIn = null;
         try
         {
             next = document.Range(position, position + 1);
             if (next.Text != "\r") return -1;
+            if (target.Start != target.End)
+            {
+                if (document.TrackRevisions) return -1;
+                position = target.Start;
+                target.Text = string.Empty;
+            }
             standIn = document.Range(position, position);
             standIn.InsertAfter(ImportStandIn);
-            caret.SetRange(position, position);
+            target.SetRange(position, position);
             return position;
         }
         finally

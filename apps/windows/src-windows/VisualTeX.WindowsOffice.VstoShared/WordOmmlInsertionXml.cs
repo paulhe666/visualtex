@@ -63,6 +63,12 @@ internal static class WordOmmlInsertionXml
         return copy.HasElements ? copy.ToString(SaveOptions.DisableFormatting) : null;
     }
 
+    // Paragraph properties (as ParagraphProperties returns them) with a list number
+    // or bullet of their own.
+    internal static bool HasListNumbering(string? paragraphProperties) =>
+        !string.IsNullOrWhiteSpace(paragraphProperties)
+        && XElement.Parse(paragraphProperties!, LoadOptions.PreserveWhitespace).Element(Word + "numPr") is not null;
+
     // Paragraph properties without a display host's own layout: tab stops and
     // justification belong to the VisualTeX display layout, not to the paragraph.
     internal static string? WithoutDisplayLayout(string? paragraphProperties)

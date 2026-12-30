@@ -307,6 +307,7 @@ internal static class WordFormulaHostMutationKernel
             recovery = MathTypeLocalEditScope.Capture(document, evidence);
             location.CaptureBoundaryBookmarks(document, recovery.ParagraphXml);
             var markRunProperties = WordOmmlInsertionXml.ParagraphProperties(recovery.ParagraphXml);
+            var paragraphStyle = WordOmmlInsertionXml.ParagraphStyleDefinition(recovery.ParagraphXml);
             var omml = WordOmmlConverter.TransformMathMlToOmml(request.MathMl!);
             if (string.Equals(request.DisplayMode, "inline", StringComparison.OrdinalIgnoreCase))
             {
@@ -349,9 +350,8 @@ internal static class WordFormulaHostMutationKernel
                         // split or equation import can expand that empty bookmark.
                         location.BindBoundaryBookmarks(document, evidence, detach: true);
                         insertion = preparedTarget?.Duplicate ?? location.Materialize();
-                        var written = WordOmmlHostWriter.InsertPreparedNative(
-                            document, insertion, request, omml,
-                            paragraphMarkRunProperties: markRunProperties).Host;
+                        var written = WordOmmlHostWriter.InsertPreparedNativeKeepingParagraph(
+                            document, insertion, request, omml, markRunProperties, paragraphStyle).Host;
                         written = WordFormulaMutationValidator.ValidateInsertedHost(document, request, written);
                         exact = WordFormulaHostSemanticReader.CreateRange(document, written.Range);
                         location.BindBoundaryBookmarks(document, exact, detach: false);
