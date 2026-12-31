@@ -1513,6 +1513,15 @@
     display: none;
   }
 
+  /* the elements below that use the dragged width, and those between them and
+     the workspace */
+  .workspace.is-classic-layout > .classic-tile-resizer,
+  .workspace.is-classic-layout > .classic-tile-toolbar,
+  .workspace.is-classic-layout > .formula-workspace,
+  .workspace.is-classic-layout > .formula-workspace > .classic-editor-pane-body {
+    --classic-tile-width: inherit;
+  }
+
   .office-dialog-shell
     .workspace.is-office-workspace.is-classic-layout.has-sidebar
     > .classic-tile-resizer {

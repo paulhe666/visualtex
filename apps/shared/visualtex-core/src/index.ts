@@ -10,7 +10,7 @@ import { rectHitTest, type RectHitView } from "./rectHit.ts";
 import { extend, extendTo, select, selectGroup, selectItem, selectSlot } from "./selection.ts";
 import { caretMode, inTextRun } from "./text.ts";
 import { ampersandAction, collapseToEnd, enterAction, escapeAction, type AmpersandAction, type EnterAction, type EscapeAction, type KeyModifiers } from "./keys.ts";
-import { captureCaret, restoreCaret, type CaretSnapshot } from "./restore.ts";
+import { bracedScriptOffsets, captureCaret, markBracedScripts, restoreCaret, type CaretSnapshot } from "./restore.ts";
 import { allowedStops, isAllowedStop, type CoreModel } from "./stops.ts";
 import { isTransparentWrapper, slotOrder, type CoreAtom, type FractionOrder, type Slot, type SlotKey } from "./structures.ts";
 
@@ -127,6 +127,11 @@ export interface EditingCore {
   captureCaret(model: CoreModel): CaretSnapshot;
   /** After the replacement: the caret where its atom went (after the replacement when that atom was rewritten). */
   restoreCaret(model: CoreModel, snapshot: CaretSnapshot): boolean;
+
+  /** The scripts around the caret opened with a typed "{" (§6.13), as offsets: for a saved state. */
+  bracedScriptOffsets(model: CoreModel): number[];
+  /** Mark them again in the state read back. */
+  markBracedScripts(model: CoreModel, offsets: readonly number[]): void;
 
   // --- empty slots (DESIGN §6.7) ---
   /** Put the caret at an offset; a placeholder's offset means its empty slot. */
@@ -357,6 +362,8 @@ export function createEditingCore(): EditingCore {
     collapseToEnd,
     captureCaret,
     restoreCaret,
+    bracedScriptOffsets,
+    markBracedScripts,
     goToStop,
     firstEmptySlotStop,
     enterSlot,

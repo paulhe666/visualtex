@@ -16,6 +16,9 @@ internal sealed class EquationReferenceDialog : Form
     // takes seconds to list): until then it shows "reading" and Insert is off.
     private readonly Func<IReadOnlyList<EquationReferenceTarget>>? _loadTargets;
     private readonly Button _insertButton = new();
+    private readonly Button _closeButton = new();
+    // (while the dialog shows: Word's thread hands it its keys, see ModelessDialogKeys)
+    private ModelessDialogKeys? _keys;
     private readonly ComboBox _sourceBox = new();
     private readonly TextBox _searchBox = new();
     private readonly TargetListBox _listBox = new();
@@ -99,6 +102,13 @@ internal sealed class EquationReferenceDialog : Form
     /// The document has no numbered equation to reference (the dialog closed after reading).
     public bool NoTargets { get; private set; }
 
+    /// Puts a reference to the target at Word's caret; false when it did not (the dialog stays open either way, as
+    /// Word's own Cross-reference dialog does, so that one reference after another can be put in).
+    public Func<EquationReferenceTarget, EquationReferenceStyle, bool>? Insert { get; set; }
+
+    /// How many references were put in while the dialog showed.
+    public int InsertedCount { get; private set; }
+
     public EquationReferenceSource CurrentSource =>
         (_sourceBox.SelectedItem as SourceOption)?.Source
         ?? EquationReferenceSource.VisualTeX;
@@ -177,7 +187,7 @@ internal sealed class EquationReferenceDialog : Form
 
         _listBox.SetBounds(18, 94, 602, 270);
         _listBox.IntegralHeight = false;
-        _listBox.DoubleClick += (_, _) => ConfirmSelection();
+        _listBox.DoubleClick += (_, _) => InsertSelection();
 
         _styleLabel.Text = T("引用格式：", "Reference format:");
         _styleLabel.AutoSize = true;
@@ -187,28 +197,16 @@ internal sealed class EquationReferenceDialog : Form
 
         var insertButton = _insertButton;
         insertButton.Text = T("插入引用", "Insert Reference");
-        insertButton.DialogResult = DialogResult.OK;
         insertButton.Location = new Point(434, 424);
         insertButton.Size = new Size(90, 32);
-        insertButton.Click += (_, _) =>
-        {
-            if (SelectedTarget is not null) return;
-            DialogResult = DialogResult.None;
-            MessageBox.Show(
-                this,
-                T("请先选择一个带编号公式。", "Select a numbered equation first."),
-                "VisualTeX",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Information);
-        };
+        insertButton.Click += (_, _) => InsertSelection();
 
-        var cancelButton = new Button
-        {
-            Text = T("取消", "Cancel"),
-            DialogResult = DialogResult.Cancel,
-            Location = new Point(530, 424),
-            Size = new Size(90, 32),
-        };
+        // "Cancel" until a reference is in, "Close" after (as in Word's Cross-reference dialog)
+        var cancelButton = _closeButton;
+        cancelButton.Text = T("取消", "Cancel");
+        cancelButton.Location = new Point(530, 424);
+        cancelButton.Size = new Size(90, 32);
+        cancelButton.Click += (_, _) => Close();
 
         Controls.AddRange(new Control[]
         {
@@ -230,12 +228,18 @@ internal sealed class EquationReferenceDialog : Form
         _previewTimer.Tick += (_, _) => FillPreviews();
         Shown += (_, _) =>
         {
+            if (!Modal) _keys = new ModelessDialogKeys(this);
             WordDoubleClickHook.TraceMessage("reference-dialog-shown");
             if (_loadTargets is null) _previewTimer.Start();
             // (after the first paint: the targets are read on Word's thread and that blocks the dialog)
             else BeginInvoke(new Action(LoadTargets));
         };
-        FormClosed += (_, _) => _previewTimer.Stop();
+        FormClosed += (_, _) =>
+        {
+            _previewTimer.Stop();
+            _keys?.Dispose();
+            _keys = null;
+        };
         ResumeLayout(false);
         PerformLayout();
     }
@@ -329,8 +333,47 @@ internal sealed class EquationReferenceDialog : Form
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) _previewTimer.Dispose();
+        if (disposing)
+        {
+            _previewTimer.Dispose();
+            _keys?.Dispose();
+            _keys = null;
+        }
         base.Dispose(disposing);
+    }
+
+    /// Reads the targets again (the document changed, or another document is Word's active one), keeping the source,
+    /// the search and the picked equation where they still are.
+    public void ReloadTargets()
+    {
+        if (IsDisposed || _loadTargets is null || !LoadStarted) return;
+        var source = CurrentSource;
+        var style = _styleBox.SelectedIndex;
+        var picked = SelectedTarget;
+        LoadStarted = false;
+        SetLoading(true);
+        LoadTargets();
+        if (IsDisposed || !LoadStarted) return;
+        for (var index = 0; index < _sourceBox.Items.Count; index++)
+        {
+            if (_sourceBox.Items[index] is SourceOption option && option.Source == source)
+            {
+                _sourceBox.SelectedIndex = index;
+                if (style >= 0 && style < _styleBox.Items.Count) _styleBox.SelectedIndex = style;
+                break;
+            }
+        }
+        if (picked is null) return;
+        for (var index = 0; index < _listBox.Items.Count; index++)
+        {
+            if (_listBox.Items[index] is EquationReferenceTarget target
+                && target.Source == picked.Source
+                && string.Equals(target.NumberText, picked.NumberText, StringComparison.Ordinal))
+            {
+                _listBox.SelectedIndex = index;
+                break;
+            }
+        }
     }
 
     /// Reads previews for about 30 ms: the listed targets first (in list order), then the other
@@ -420,11 +463,23 @@ internal sealed class EquationReferenceDialog : Form
             _previewTimer.Start();
     }
 
-    private void ConfirmSelection()
+    private void InsertSelection()
     {
-        if (SelectedTarget is null) return;
-        DialogResult = DialogResult.OK;
-        Close();
+        if (!_insertButton.Enabled) return;
+        var target = SelectedTarget;
+        if (target is null)
+        {
+            MessageBox.Show(
+                this,
+                T("请先选择一个带编号公式。", "Select a numbered equation first."),
+                "VisualTeX",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+            return;
+        }
+        if (Insert is null || !Insert(target, SelectedStyle)) return;
+        InsertedCount++;
+        _closeButton.Text = T("关闭", "Close");
     }
 }
 

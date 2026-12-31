@@ -172,13 +172,13 @@ const environment = {
 if (args.downloads) environment.VISUALTEX_UPDATE_MANIFEST_URL = `${downloads}/updates/${args.platform}/latest.json`;
 const check =
   APP === "windows"
-    ? // (the Windows Rust test runner gives the test program the manifest it needs; its own target folder)
+    ? // (the Windows Rust test runner gives the test program the manifest it needs)
       spawnSync(
         process.execPath,
         [join(APP_DIR, "scripts", "run_windows_rust_tests.mjs"), "the_release_folder_checks_out", "--", "--ignored", "--nocapture"],
         {
           cwd: APP_DIR,
-          env: { ...environment, CARGO_TARGET_DIR: process.env.CARGO_TARGET_DIR ?? join(APP_DIR, ".cache", "target-release-check") },
+          env: environment,
           stdio: "inherit",
         },
       )

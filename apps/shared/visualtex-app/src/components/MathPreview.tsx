@@ -1,3 +1,7 @@
+import {
+  cancelBatchedMeasurement,
+  scheduleBatchedMeasurement,
+} from "./measureBatch";
 import { memo, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { convertVisualTexLatexToMarkup } from "../editor/mathLiveIntegralCompatibility";
 import { inspectMathLiveSourceSafety } from "../editor/mathLiveSourceSafety";
@@ -159,12 +163,13 @@ function MathPreviewComponent({
     if (staticLayout) {
       host.style.removeProperty("--math-preview-fluid-height");
       host.style.removeProperty("--math-preview-intrinsic-width");
-      let staticAnimationFrame = 0;
       let disposed = false;
-      const measureStatic = () => {
-        staticAnimationFrame = 0;
+      let scale = 1;
+      const prepareStatic = () => {
         content.style.setProperty("--math-preview-fit-scale", "1");
-        let scale = 1;
+      };
+      const readStatic = () => {
+        scale = 1;
         if (fit) {
           const visualRoot =
             content.querySelector<HTMLElement>(".ML__latex") ?? content;
@@ -195,6 +200,8 @@ function MathPreviewComponent({
             Math.min(maximumFitScale, containedScale),
           );
         }
+      };
+      const applyStatic = () => {
         content.style.setProperty(
           "--math-preview-fit-scale",
           scale.toFixed(4),
@@ -202,21 +209,26 @@ function MathPreviewComponent({
         host.dataset.fitReady = "static";
         host.dataset.fitScale = scale.toFixed(4);
       };
-      const scheduleStaticMeasure = () => {
-        if (disposed) return;
-        if (staticAnimationFrame) cancelAnimationFrame(staticAnimationFrame);
-        staticAnimationFrame = requestAnimationFrame(measureStatic);
+      const staticMeasurement = {
+        prepare: prepareStatic,
+        read: readStatic,
+        apply: applyStatic,
       };
-      measureStatic();
+      const scheduleStaticMeasure = () => {
+        if (!disposed) scheduleBatchedMeasurement(staticMeasurement);
+      };
+      prepareStatic();
+      readStatic();
+      applyStatic();
       scheduleStaticMeasure();
       void document.fonts?.ready.then(scheduleStaticMeasure);
       return () => {
         disposed = true;
-        if (staticAnimationFrame) cancelAnimationFrame(staticAnimationFrame);
+        cancelBatchedMeasurement(staticMeasurement);
       };
     }
 
-    let animationFrame = 0;
+    let disposed = false;
     // Fit-to-width previews change their own height, which can toggle a
     // tile list's classic scroll bar and hand the width back; the guard
     // settles that loop on the narrower width instead of re-scaling every
@@ -224,13 +236,22 @@ function MathPreviewComponent({
     const stableHostWidth = createLayoutOscillationGuard();
     let lastInputs = "";
     let lastScale = "";
-    const measure = () => {
-      animationFrame = 0;
+    let naturalWidth = 1;
+    let naturalHeight = 1;
+    let hostWidth = 0;
+    let hostHeight = 0;
+    // The scale is a transform, so a host that only changed its own size leaves
+    // the formula's natural size as it was: nothing to unscale and measure.
+    let naturalSizeKnown = false;
+    const prepare = () => {
+      if (naturalSizeKnown) return;
       // Always measure the unscaled MathLive formula itself. WebView2 can report
       // a zero/near-zero outer inline-flex box during the first toolbar layout
       // pass; feeding that value back into the fit scale makes the preview appear
       // blank even though MathLive already produced valid markup.
       content.style.setProperty("--math-preview-fit-scale", "1");
+    };
+    const readNaturalSize = () => {
       const visualRoot =
         content.querySelector<HTMLElement>(".ML__latex") ?? content;
       const visualRect = visualRoot.getBoundingClientRect();
@@ -239,23 +260,30 @@ function MathPreviewComponent({
       // Include the unscaled fit-content box itself so the containment scale
       // is based on what is actually painted, rather than an inner estimate.
       const contentRect = content.getBoundingClientRect();
-      const naturalWidth = Math.max(
+      naturalWidth = Math.max(
         1,
         content.scrollWidth,
         contentRect.width,
         visualRect.width,
       );
-      const naturalHeight = Math.max(
+      naturalHeight = Math.max(
         1,
         content.offsetHeight,
         contentRect.height,
         visualRect.height,
       );
-      const hostWidth = stableHostWidth(host.clientWidth);
+    };
+    const read = () => {
+      if (!naturalSizeKnown) readNaturalSize();
+      naturalSizeKnown = fit;
+      hostWidth = stableHostWidth(host.clientWidth);
+      hostHeight = host.clientHeight;
+    };
+    const apply = () => {
       // Writing the fluid row height resizes the host and re-triggers the
       // observer; with unchanged inputs there is nothing to recompute, only
       // the scale removed for measuring has to be put back.
-      const inputs = `${hostWidth}|${fluidHeight ? "" : host.clientHeight}|${naturalWidth}|${naturalHeight}`;
+      const inputs = `${hostWidth}|${fluidHeight ? "" : hostHeight}|${naturalWidth}|${naturalHeight}`;
       if (inputs === lastInputs && lastScale) {
         content.style.setProperty("--math-preview-fit-scale", lastScale);
         return;
@@ -309,7 +337,7 @@ function MathPreviewComponent({
         host.style.setProperty("--math-preview-fluid-height", `${rowHeight}px`);
       } else {
         host.style.removeProperty("--math-preview-fluid-height");
-        const availableHeight = Math.max(1, host.clientHeight * fitInsetRatio);
+        const availableHeight = Math.max(1, hostHeight * fitInsetRatio);
         const containedScale = Math.min(
           availableWidth / naturalWidth,
           availableHeight / naturalHeight,
@@ -329,19 +357,22 @@ function MathPreviewComponent({
       host.dataset.fitReady = "true";
       host.dataset.fitScale = scale.toFixed(4);
     };
+    const measurement = { prepare, read, apply };
     const scheduleMeasure = () => {
-      if (animationFrame) cancelAnimationFrame(animationFrame);
-      animationFrame = requestAnimationFrame(measure);
+      naturalSizeKnown = false;
+      if (!disposed) scheduleBatchedMeasurement(measurement);
     };
 
     // Establish a usable fit state in the same layout phase so large toolbar
     // batches never expose an unmeasured preview for a full animation frame.
     // Keep the scheduled pass as a geometry/font refinement after paint.
-    measure();
+    prepare();
+    read();
+    apply();
     scheduleMeasure();
     void document.fonts?.ready.then(scheduleMeasure);
     let observedHostWidth = host.clientWidth;
-    const resizeObserver = new ResizeObserver(() => {
+    const resizeObserver = new ResizeObserver((entries) => {
       if (fluidHeight) {
         // A fluid tile writes its own measured height back to the host. Watching
         // that height creates a feedback loop on fractional-DPI WebView2 setups:
@@ -353,7 +384,11 @@ function MathPreviewComponent({
         if (nextWidth === observedHostWidth) return;
         observedHostWidth = nextWidth;
       }
-      scheduleMeasure();
+      if (entries.every((entry) => entry.target === host)) {
+        scheduleBatchedMeasurement(measurement);
+      } else {
+        scheduleMeasure();
+      }
     });
     resizeObserver.observe(host);
     if (!fluidHeight) {
@@ -363,7 +398,8 @@ function MathPreviewComponent({
     }
 
     return () => {
-      if (animationFrame) cancelAnimationFrame(animationFrame);
+      disposed = true;
+      cancelBatchedMeasurement(measurement);
       resizeObserver.disconnect();
     };
   }, [

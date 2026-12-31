@@ -316,7 +316,7 @@ impl AppRunMode {
         !matches!(self, Self::OfficeBootstrap)
     }
 
-    pub fn schedules_ocr_warmup(self) -> bool {
+    pub fn uses_ocr(self) -> bool {
         !matches!(self, Self::OfficeBootstrap)
     }
 }
@@ -670,7 +670,7 @@ mod tests {
         assert!(AppRunMode::Desktop.creates_main_window());
         assert!(!AppRunMode::OfficeBackground.creates_main_window());
         assert!(!AppRunMode::OfficeBootstrap.starts_companion());
-        assert!(!AppRunMode::OfficeBootstrap.schedules_ocr_warmup());
+        assert!(!AppRunMode::OfficeBootstrap.uses_ocr());
     }
 
     #[test]

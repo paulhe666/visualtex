@@ -65,6 +65,11 @@ const MAIN_USAGE = {
   "greek-alpha": { commandId: "greek-alpha", useCount: 7, lastUsedAt: usageTime - 1000, recentUses: [usageTime - 1000], acceptedPrefixes: {}, contextCounts: {}, pinned: true },
 };
 let session = createSession("word", 12);
+// the main app's LaTeX format (its gather/align choice is what Shift+Enter makes); changed while the page is open
+let latexFormatProfile = {
+  inlineWrapper: "dollar", inlineTextPolicy: "outside-math", displayWrapper: "double-dollar", numbered: false,
+  multilineEnvironment: "align",
+};
 
 function writeJson(response, status, value) {
   response.writeHead(status, {
@@ -90,7 +95,7 @@ const server = createServer(async (request, response) => {
       return writeJson(response, 200, {
         powerpointDefaultFontSizePt: 28,
         editorPreferences: {
-          settings: { sourceOpen: false, language: "cn", candidateStyle: "bar", suggestionCount: 9, personalize: false },
+          settings: { sourceOpen: false, language: "cn", candidateStyle: "bar", suggestionCount: 9, personalize: false, latexFormatProfile },
           commandUsage: MAIN_USAGE,
         },
       });
@@ -195,6 +200,30 @@ try {
   assert.equal(stored.frac, 42, `the main app's usage of \\frac did not arrive: ${JSON.stringify(stored)}`);
   assert.equal(stored.alphaPinned, true, `the main app's pinned command did not arrive: ${JSON.stringify(stored)}`);
 
+  // Shift+Enter breaks the formula into the main app's rows, and follows a change made there while this page is open
+  const pressKey = async (key, code, vk, modifiers) => {
+    const event = { key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers };
+    await client.send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...event });
+    await client.send("Input.dispatchKeyEvent", { type: "keyUp", ...event });
+  };
+  const fieldValue = (test, description) => waitForEvaluation(client, `(() => {
+    const value = document.querySelector("math-field.visual-mathfield")?.value ?? "";
+    return { ready: (${test})(value), value };
+  })()`, description);
+  for (const [multilineEnvironment, rows] of [["align", "aligned"], ["gather", "gathered"]]) {
+    latexFormatProfile = { ...latexFormatProfile, multilineEnvironment };
+    await waitForEvaluation(client, `(() => {
+      const profile = JSON.parse(localStorage.getItem("visualtex-editor") || "{}").state?.latexFormatProfile;
+      return { ready: profile?.multilineEnvironment === "${multilineEnvironment}", profile };
+    })()`, `the main app's ${multilineEnvironment} choice in the Office editor`);
+    await client.evaluate(`(() => { const f = document.querySelector("math-field.visual-mathfield"); f.focus();
+      f.shadowRoot?.querySelector('[part="keyboard-sink"]')?.focus({ preventScroll: true }); return true; })()`);
+    await pressKey("Enter", "Enter", 13, 8);
+    await fieldValue(`(value) => value.includes("begin{${rows}}")`, `Shift+Enter with ${multilineEnvironment} makes ${rows} rows`);
+    await pressKey("z", "KeyZ", 90, 2);
+    await fieldValue(`(value) => !value.includes("begin{")`, "the row break undone");
+  }
+
   // typing a command: the list is as long as the main app's count
   await client.evaluate(`(() => { const f = document.querySelector("math-field.visual-mathfield"); f.focus();
     f.shadowRoot?.querySelector('[part="keyboard-sink"]')?.focus({ preventScroll: true }); return true; })()`);
@@ -210,7 +239,7 @@ try {
     return { ready: items.length > 0, count: items.length };
   })()`, "the candidate list");
   assert.equal(list.count, 9, `the candidate list has ${list.count} items, the main app shows 9`);
-  console.log("Office editor candidates follow the main app: look bar, 9 items, personalized order off, usage merged: passed");
+  console.log("Office editor candidates follow the main app: look bar, 9 items, personalized order off, usage merged; Shift+Enter makes its align or gather rows: passed");
 } finally {
   await browser?.close();
   await new Promise((resolve) => server.close(resolve));

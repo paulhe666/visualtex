@@ -721,15 +721,19 @@ internal sealed partial class WordFormulaService
                     if (nativeNumberReferences.Count > 0)
                     {
                         // VisualTeX numbers are final only after the batch
-                        // refresh above; bind references to the fresh hosts.
+                        // refresh above; bind references to the fresh hosts,
+                        // all at once: moving them per equation changes REF
+                        // results and shifts the hosts captured for the rest.
                         var convertedHosts = WordFormulaHostResolver.CaptureDocumentIndex(document).VisualTeX;
-                        foreach (var pending in nativeNumberReferences)
-                        {
-                            var formulaId = preparedWrites[pending.Key].FormulaId;
-                            var host = convertedHosts.Single(candidate => string.Equals(
-                                candidate.FormulaId, formulaId, StringComparison.OrdinalIgnoreCase));
-                            WordFormulaHostMutationKernel.MigrateConvertedNumberReferences(document, host, pending.Value);
-                        }
+                        WordFormulaHostMutationKernel.MigrateConvertedNumberReferences(
+                            document,
+                            nativeNumberReferences.Select(pending =>
+                            {
+                                var formulaId = preparedWrites[pending.Key].FormulaId;
+                                var host = convertedHosts.Single(candidate => string.Equals(
+                                    candidate.FormulaId, formulaId, StringComparison.OrdinalIgnoreCase));
+                                return (host, pending.Value);
+                            }).ToList());
                     }
 
                     if (mathTypeNumberAliases.Count > 0)

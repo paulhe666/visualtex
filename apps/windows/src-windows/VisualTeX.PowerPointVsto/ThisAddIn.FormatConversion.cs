@@ -760,8 +760,8 @@ public sealed partial class ThisAddIn
             RenderFontSizePt = formula.RenderFontSizePt,
             FormulaLetterFont = item.SourceMetadata?.FormulaLetterFont,
             FormulaChineseFont = item.SourceMetadata?.FormulaChineseFont,
-            CreatedWithVersion = "1.3.3",
-            UpdatedWithVersion = "1.3.3",
+            CreatedWithVersion = "1.3.4",
+            UpdatedWithVersion = "1.3.4",
             CreatedAt = now,
             UpdatedAt = now,
         };

@@ -825,6 +825,9 @@ function takeCaptionLabel(tokens: Token[], i: number, kind: "figure" | "table"):
  * before that paragraph (its title "Figure 1: …" the caption). Every image line, board and table is a figure or a
  * table float, as in the editor (a table's caption above it and empty when the file says nothing).
  */
+/** What the document's own file writes before a figure's caption, on the line under the picture (markdownFile.ts). */
+export const FILE_FIGURE_LABEL = "Figure: ";
+
 /** What follows a table that has no caption (documentToMarkdown; readers show nothing). */
 export const NO_CAPTION = /^\s*<!--\s*no caption\s*-->\s*$/i;
 
@@ -1469,11 +1472,13 @@ function serializerFor(
       const { body, caption } = figureParts(node);
       if (!body) return;
       if (file) {
-        // the picture's line, its caption the line under it
+        // the picture's line, its caption the line under it after "Figure: " (as a table's after Pandoc's "Table: "),
+        // so the text alone reads it as the caption
         state.render(body, node, 0);
         if (caption.content.size) {
           // (one newline, not the blank line between two blocks; the serializer's types leave the method out)
           (state as unknown as { flushClose(size: number): void }).flushClose(1);
+          state.write(FILE_FIGURE_LABEL);
           state.renderInline(caption);
           state.closeBlock(caption);
         }

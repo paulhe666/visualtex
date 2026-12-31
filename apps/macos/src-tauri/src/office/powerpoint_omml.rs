@@ -77,7 +77,9 @@ fn parse(xml: &str) -> Result<Node, String> {
 fn property<'a>(node: &'a Node, name: &str, key: &str) -> Option<&'a str> {
     node.children.iter().find(|n| n.name == name)?.attrs.iter().find(|(k,_)| k == key).map(|(_,v)| v.as_str())
 }
-fn run_properties(word: Option<&Node>, size: i64, language: Option<&str>) -> String {
+/// A math font by its family name ("Cambria Math", "STIX Two Math", "VisualTeX TeX Gyre Termes Math", ...).
+fn is_math_font(family: &str) -> bool { family.trim().ends_with(" Math") }
+fn run_properties(word: Option<&Node>, size: i64, language: Option<&str>, math_font: Option<&str>) -> String {
     let mut flags = String::new();
     if let Some(word) = word {
         for (w,a) in [("w:b","b"),("w:i","i")] {
@@ -97,7 +99,10 @@ fn run_properties(word: Option<&Node>, size: i64, language: Option<&str>) -> Str
         }
     }
     for (key,tag,fallback) in [("w:ascii","a:latin",Some("Cambria Math")),("w:eastAsia","a:ea",None),("w:cs","a:cs",None)] {
-        if let Some(font) = word.and_then(|n| property(n,"w:rFonts",key)).or(fallback) {
+        let font = word.and_then(|n| property(n,"w:rFonts",key)).or(fallback);
+        // WPS's "WPS 公式字体": a run in a math font (or none) takes it; one in a text font (\text) keeps its own
+        let font = match (font, math_font) { (Some(font), Some(chosen)) if key == "w:ascii" && is_math_font(font) => Some(chosen), _ => font };
+        if let Some(font) = font {
             xml.push_str(&format!("<{tag} typeface=\"{}\"/>", escape(font)));
         }
     }
@@ -113,9 +118,9 @@ const ON_OFF: [&str; 30] = [
     "m:plcHide", "m:show", "m:smallFrac", "m:strikeBLTR", "m:strikeH", "m:strikeTLBR", "m:strikeV",
     "m:subHide", "m:supHide", "m:transp", "m:wrapRight", "m:zeroAsc", "m:zeroDesc", "m:zeroWid",
 ];
-fn serialize(node: &Node, size: i64, language: Option<&str>) -> Result<String, String> {
+fn serialize(node: &Node, size: i64, language: Option<&str>, math_font: Option<&str>) -> Result<String, String> {
     if let Some(text) = &node.text { return Ok(escape(text)); }
-    if node.name == "w:rPr" { return Ok(run_properties(Some(node), size, language)); }
+    if node.name == "w:rPr" { return Ok(run_properties(Some(node), size, language, math_font)); }
     if !node.name.starts_with("m:") { return Err(format!("Unsupported element in native math: {}", node.name)); }
     let mut xml = format!("<{}", node.name);
     for (k,v) in &node.attrs {
@@ -130,9 +135,9 @@ fn serialize(node: &Node, size: i64, language: Option<&str>) -> Result<String, S
     let mut inserted = node.children.iter().any(|n| n.name == "w:rPr");
     for child in &node.children {
         if node.name == "m:r" && !inserted && child.name != "m:rPr" && child.text.is_none() {
-            xml.push_str(&run_properties(None, size, language)); inserted = true;
+            xml.push_str(&run_properties(None, size, language, math_font)); inserted = true;
         }
-        xml.push_str(&serialize(child, size, language)?);
+        xml.push_str(&serialize(child, size, language, math_font)?);
     }
     xml.push_str(&format!("</{}>", node.name)); Ok(xml)
 }
@@ -159,17 +164,21 @@ fn presentation_theme() -> String {
 /// m: prefixes are declared by the element that holds them. `language` is the
 /// runs' language (a BCP 47 tag) from the text at the caret: next to WPS text,
 /// runs without one got digits and operators tagged Arabic, which WPS draws
-/// mirrored (VisualTeX for Windows' PowerPointMathClipboard.Entries).
+/// mirrored (VisualTeX for Windows' PowerPointMathClipboard.Entries). `math_font`:
+/// WPS Presentation's "WPS 公式字体" (none: Cambria Math, PowerPoint's only math
+/// font that survives reopening a presentation) for the runs in a math font.
 pub(super) fn native_paragraphs(
     omml: &str, font_size: f64, display: bool, leading_paragraph: bool, trailing_paragraph: bool, language: Option<&str>,
+    math_font: Option<&str>,
 ) -> Result<String, String> {
+    if math_font.is_some_and(|font| !is_math_font(font)) { return Err("The native equation font must be a math font".into()); }
     if !font_size.is_finite() || !(1.0..=512.0).contains(&font_size) { return Err("Invalid native equation font size".into()); }
     if !display && (leading_paragraph || trailing_paragraph) { return Err("Inline math must not introduce paragraphs".into()); }
     if language.is_some_and(|tag| tag.is_empty() || tag.len() > 35 || !tag.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')) {
         return Err("Invalid native equation language".into());
     }
     let size = (font_size * 100.0).round() as i64;
-    let math = serialize(&parse(omml)?,size,language)?;
+    let math = serialize(&parse(omml)?,size,language,math_font)?;
     let mut paragraphs = String::new();
     if leading_paragraph { paragraphs.push_str("<a:p/>"); }
     paragraphs.push_str("<a:p>");
@@ -183,10 +192,12 @@ pub(super) fn native_paragraphs(
 /// a14:m element as WPS saved it) with the new equation in place of its own,
 /// so it keeps its justification and inline or display form (VisualTeX for
 /// Windows' PowerPointMathClipboard.EditEntries).
-pub(super) fn native_edit_paragraph(omml: &str, font_size: f64, zone: &str, language: Option<&str>) -> Result<String, String> {
+pub(super) fn native_edit_paragraph(
+    omml: &str, font_size: f64, zone: &str, language: Option<&str>, math_font: Option<&str>,
+) -> Result<String, String> {
     let generated = parse_node(&format!(
         "<a:p xmlns:a=\"{A}\" xmlns:a14=\"{A14}\" xmlns:m=\"{M}\">{}</a:p>",
-        native_paragraphs(omml, font_size, false, false, false, language)?
+        native_paragraphs(omml, font_size, false, false, false, language, math_font)?
             .strip_prefix("<a:p>").and_then(|rest| rest.strip_suffix("</a:p>")).ok_or("Unexpected native paragraph")?
     ))?;
     let math = first_node(&generated, "m:oMath").ok_or("New native equation is missing")?.clone();
@@ -285,7 +296,7 @@ pub(super) fn wps_equation_slide_boxes(boxes: &[String]) -> Vec<(String, String)
 pub(super) fn clipboard_entries(
     omml: &str, font_size: f64, display: bool, leading_paragraph: bool, trailing_paragraph: bool,
 ) -> Result<Vec<(String, String)>, String> {
-    let paragraphs = native_paragraphs(omml, font_size, display, leading_paragraph, trailing_paragraph, None)?;
+    let paragraphs = native_paragraphs(omml, font_size, display, leading_paragraph, trailing_paragraph, None, None)?;
     let xfrm = "<a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/></a:xfrm>";
     let drawing = format!("<a:graphic xmlns:a=\"{A}\" xmlns:a14=\"{A14}\" xmlns:m=\"{M}\"><a:graphicData uri=\"{LC}\"><lc:lockedCanvas xmlns:lc=\"{LC}\"><a:nvGrpSpPr><a:cNvPr id=\"0\" name=\"\"/><a:cNvGrpSpPr/></a:nvGrpSpPr><a:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/><a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"0\" cy=\"0\"/></a:xfrm></a:grpSpPr><a:sp><a:nvSpPr><a:cNvPr id=\"0\" name=\"\"/><a:cNvSpPr/></a:nvSpPr><a:spPr>{xfrm}<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></a:spPr><a:txSp><a:txBody><a:bodyPr><a:noAutofit/></a:bodyPr><a:lstStyle/>{paragraphs}</a:txBody>{xfrm}</a:txSp></a:sp></lc:lockedCanvas></a:graphicData></a:graphic>");
     Ok(vec![
@@ -553,7 +564,7 @@ mod tests {
     }
     #[test] fn preserves_math_structure_fonts_and_escaped_symbols() {
         let source=sample().replace("<m:t>x+1</m:t>","<w:rPr><w:rFonts w:ascii=\"Times New Roman\"/><w:b/><w:color w:val=\"123ABC\"/></w:rPr><m:t>α &amp; β &amp;amp;</m:t>");
-        let xml=serialize(&parse(&source).unwrap(),1800,None).unwrap();
+        let xml=serialize(&parse(&source).unwrap(),1800,None,None).unwrap();
         assert!(xml.contains("typeface=\"Times New Roman\"")); assert!(xml.contains("b=\"1\""));
         assert!(xml.contains("α &amp; β &amp;amp;")); assert!(xml.contains("<m:f>"));
     }
@@ -569,7 +580,7 @@ mod tests {
         assert!(preserve_leading_paragraph(clipboard_entries(&sample(),24.0,true,true,true).unwrap(),b"invalid",1).is_err());
     }
     #[test] fn wps_equation_slide_is_a_one_slide_presentation_with_the_paragraphs() {
-        let paragraphs = native_paragraphs(&sample(), 20.0, true, false, false, None).unwrap();
+        let paragraphs = native_paragraphs(&sample(), 20.0, true, false, false, None, None).unwrap();
         assert!(paragraphs.starts_with("<a:p><a:pPr algn=\"ctr\">"));
         let entries = wps_equation_slide_entries(&paragraphs);
         let bytes = super::super::macos_offline::build_stored_zip(&entries).unwrap();
@@ -600,8 +611,8 @@ mod tests {
         assert_eq!(archive.len(), 11);
     }
     #[test] fn a_redraw_slide_has_one_box_per_equation() {
-        let first = native_paragraphs(&sample(), 20.0, false, false, false, None).unwrap();
-        let second = native_paragraphs(&sample(), 28.0, true, false, false, None).unwrap();
+        let first = native_paragraphs(&sample(), 20.0, false, false, false, None, None).unwrap();
+        let second = native_paragraphs(&sample(), 28.0, true, false, false, None, None).unwrap();
         let entries = wps_equation_slide_boxes(&[first, second]);
         let slide = &entries.iter().find(|(name, _)| name == "ppt/slides/slide1.xml").unwrap().1;
         assert_eq!(slide.matches("<p:sp>").count(), 2);
@@ -611,22 +622,43 @@ mod tests {
     }
     #[test] fn runs_carry_the_text_language_when_given() {
         let omml = format!("<m:oMath xmlns:m=\"{M}\"><m:r><m:t>a</m:t></m:r><m:r><m:t>&gt;</m:t></m:r></m:oMath>");
-        let tagged = native_paragraphs(&omml, 18.0, false, false, false, Some("en-US")).unwrap();
+        let tagged = native_paragraphs(&omml, 18.0, false, false, false, Some("en-US"), None).unwrap();
         assert_eq!(tagged.matches("<a:rPr lang=\"en-US\" altLang=\"en-US\" sz=\"1800\">").count(), 2);
-        assert!(!native_paragraphs(&omml, 18.0, false, false, false, None).unwrap().contains("lang="));
-        assert!(native_paragraphs(&omml, 18.0, false, false, false, Some("en\"US")).is_err());
+        assert!(!native_paragraphs(&omml, 18.0, false, false, false, None, None).unwrap().contains("lang="));
+        assert!(native_paragraphs(&omml, 18.0, false, false, false, Some("en\"US"), None).is_err());
     }
     #[test] fn an_edit_keeps_its_zone_and_replaces_only_the_equation() {
         let zone = format!("<a14:m xmlns:a14=\"{A14}\" xmlns:m=\"{M}\" xmlns:a=\"{A}\"><m:oMathPara><m:oMathParaPr><m:jc m:val=\"left\"/></m:oMathParaPr><m:oMath><m:r><m:t>old</m:t></m:r></m:oMath></m:oMathPara></a14:m>");
-        let paragraph = native_edit_paragraph(&sample(), 18.0, &zone, None).unwrap();
+        let paragraph = native_edit_paragraph(&sample(), 18.0, &zone, None, None).unwrap();
         assert!(paragraph.starts_with("<a:p><a14:m "), "{paragraph}");
         assert!(paragraph.ends_with("<a:endParaRPr sz=\"1800\"/></a:p>"), "{paragraph}");
         assert!(paragraph.contains("<m:jc m:val=\"left\">") && paragraph.contains("<m:t>x+1</m:t>") && !paragraph.contains("old"));
         assert!(!paragraph.contains("algn="));
         let two = zone.replace("</m:oMathPara>", "<m:oMath><m:r><m:t>b</m:t></m:r></m:oMath></m:oMathPara>");
-        assert!(native_edit_paragraph(&sample(), 18.0, &two, None).is_err());
-        assert!(native_edit_paragraph(&sample(), 18.0, &format!("<m:oMath xmlns:m=\"{M}\"/>"), None).is_err());
-        assert!(native_edit_paragraph(&sample(), 18.0, "<a14:m", None).is_err());
+        assert!(native_edit_paragraph(&sample(), 18.0, &two, None, None).is_err());
+        assert!(native_edit_paragraph(&sample(), 18.0, &format!("<m:oMath xmlns:m=\"{M}\"/>"), None, None).is_err());
+        assert!(native_edit_paragraph(&sample(), 18.0, "<a14:m", None, None).is_err());
+    }
+    // WPS Presentation's "WPS 公式字体" (VisualTeX for Windows' PowerPointMathClipboardTests): runs without a font
+    // or in a math font, and control properties, take it; a normal-text run in a text font keeps its own.
+    fn mixed() -> String {
+        format!("<m:oMath xmlns:m=\"{M}\" xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><m:d><m:dPr><m:ctrlPr><w:rPr><w:rFonts w:ascii=\"Cambria Math\" w:hAnsi=\"Cambria Math\"/></w:rPr></m:ctrlPr></m:dPr>\
+<m:e><m:r><m:t>x</m:t></m:r><m:r><w:rPr><w:rFonts w:ascii=\"Cambria Math\" w:hAnsi=\"Cambria Math\"/></w:rPr><m:t>+</m:t></m:r>\
+<m:r><m:rPr><m:nor/></m:rPr><w:rPr><w:rFonts w:ascii=\"Times New Roman\" w:hAnsi=\"Times New Roman\"/></w:rPr><m:t>if</m:t></m:r></m:e></m:d></m:oMath>")
+    }
+    #[test] fn the_wps_math_font_goes_into_the_math_runs() {
+        let chosen = native_paragraphs(&mixed(), 18.0, false, false, false, None, Some("STIX Two Math")).unwrap();
+        assert_eq!(chosen.matches("<a:latin typeface=\"STIX Two Math\"/>").count(), 3, "{chosen}");
+        assert_eq!(chosen.matches("<a:latin typeface=\"Times New Roman\"/>").count(), 1);
+        assert!(chosen.contains("<m:ctrlPr><a:rPr sz=\"1800\"><a:latin typeface=\"STIX Two Math\"/></a:rPr></m:ctrlPr>"));
+        let default = native_paragraphs(&mixed(), 18.0, false, false, false, None, None).unwrap();
+        assert_eq!(default.matches("<a:latin typeface=\"Cambria Math\"/>").count(), 3);
+        assert!(!default.contains("STIX"));
+        let zone = format!("<a14:m xmlns:a14=\"{A14}\" xmlns:m=\"{M}\" xmlns:a=\"{A}\"><m:oMathPara><m:oMath><m:r><m:t>old</m:t></m:r></m:oMath></m:oMathPara></a14:m>");
+        let edited = native_edit_paragraph(&mixed(), 18.0, &zone, None, Some("VisualTeX TeX Gyre Termes Math")).unwrap();
+        assert_eq!(edited.matches("typeface=\"VisualTeX TeX Gyre Termes Math\"").count(), 3, "{edited}");
+        assert!(!edited.contains("Cambria"));
+        assert!(native_paragraphs(&mixed(), 18.0, false, false, false, None, Some("Arial")).is_err());
     }
     #[test] fn style_owned_ui_fixture_when_requested() {
         if let Ok(input)=std::env::var("VISUALTEX_PPT_CONTEXT_FIXTURE_IN") {

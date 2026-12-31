@@ -254,6 +254,11 @@ internal static partial class MathTypeOleInterop
                 && className!.IndexOf("MathType", StringComparison.OrdinalIgnoreCase) >= 0
             || string.Equals(serverFileName, "MathType.exe", StringComparison.OrdinalIgnoreCase);
         if (!isMathType) return false;
+        // Stale registrations left after uninstalling or relocating MathType cannot be
+        // launched by Word; treat the server as absent so double-clicks stay in VisualTeX
+        // instead of falling through to Word's broken OLE / Equation 3.0 prompt.
+        if (string.IsNullOrWhiteSpace(serverPath) || !File.Exists(serverPath))
+            return false;
 
         var supportsMathMl = false;
         using (var formats = classKey.OpenSubKey("DataFormats\\GetSet"))

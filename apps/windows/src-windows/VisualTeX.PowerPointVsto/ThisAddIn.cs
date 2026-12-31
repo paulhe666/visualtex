@@ -97,6 +97,18 @@ public interface IPowerPointRibbonCallbacks
 
     [DispId(28)]
     void OnUpdateEquationFormat(Office.IRibbonControl control);
+
+    [DispId(29)]
+    bool GetOmmlMathFontPressed(Office.IRibbonControl control);
+
+    [DispId(30)]
+    bool GetOmmlMathFontEnabled(Office.IRibbonControl control);
+
+    [DispId(31)]
+    string GetOmmlMathFontLabel(Office.IRibbonControl control);
+
+    [DispId(32)]
+    void OnOmmlMathFontChanged(Office.IRibbonControl control, bool pressed);
 }
 
 [ComVisible(true)]

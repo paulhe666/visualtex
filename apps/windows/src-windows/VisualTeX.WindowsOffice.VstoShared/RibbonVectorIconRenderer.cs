@@ -30,6 +30,7 @@ internal static class RibbonVectorIconRenderer
             "batchImport",
             "repairBaseline",
             "repairDisplay",
+            "resetScale",
         },
         StringComparer.OrdinalIgnoreCase);
 
@@ -85,6 +86,9 @@ internal static class RibbonVectorIconRenderer
                 break;
             case "repairdisplay":
                 DrawRepairDisplay(graphics);
+                break;
+            case "resetscale":
+                DrawResetFormulaScale(graphics);
                 break;
         }
 
@@ -275,6 +279,35 @@ internal static class RibbonVectorIconRenderer
         graphics.DrawLine(arrow, 53, 32, 45, 32);
         graphics.DrawLine(arrow, 45, 32, 49, 28);
         graphics.DrawLine(arrow, 45, 32, 49, 36);
+    }
+
+    // A formula inside a 1:1 normalized frame with corner scale-reset marks,
+    // conveying original proportion recovery.
+    private static void DrawResetFormulaScale(Graphics graphics)
+    {
+        using var frame = Pen(Accent, 3.2f);
+        // Four crisp corner brackets representing a normalized 1:1 bounding box
+        graphics.DrawLine(frame, 8, 20, 8, 9);
+        graphics.DrawLine(frame, 8, 9, 19, 9);
+        graphics.DrawLine(frame, 45, 9, 56, 9);
+        graphics.DrawLine(frame, 56, 9, 56, 20);
+        graphics.DrawLine(frame, 8, 44, 8, 55);
+        graphics.DrawLine(frame, 8, 55, 19, 55);
+        graphics.DrawLine(frame, 45, 55, 56, 55);
+        graphics.DrawLine(frame, 56, 55, 56, 44);
+
+        using var boxFill = new SolidBrush(Paper);
+        using var boxPen = Pen(Ink, 2.5f);
+        graphics.FillRoundedRectangle(boxFill, new RectangleF(15, 17, 34, 30), 4.5f);
+        graphics.DrawRoundedRectangle(boxPen, new RectangleF(15, 17, 34, 30), 4.5f);
+        DrawFormulaText(graphics, new RectangleF(16, 17, 32, 30), Warm, 11f);
+
+        // Dual inward/outward normalization ticks on top and right edges
+        using var tick = Pen(Accent, 2.8f);
+        graphics.DrawLine(tick, 24, 9, 40, 9);
+        graphics.DrawLine(tick, 24, 55, 40, 55);
+        graphics.DrawLine(tick, 56, 25, 56, 39);
+        graphics.DrawLine(tick, 8, 25, 8, 39);
     }
 
     private static void DrawBatchImport(Graphics graphics)

@@ -21,7 +21,7 @@ pub fn read_import_file(path: String) -> Result<String, String> {
         .and_then(|value| value.to_str())
         .unwrap_or_default()
         .to_ascii_lowercase();
-    if !target.is_absolute() || !matches!(extension.as_str(), "vtxdoc" | "json" | "md" | "markdown" | "tex" | "ltx" | "zip") {
+    if !target.is_absolute() || !matches!(extension.as_str(), "vtxdoc" | "json" | "visualtex" | "md" | "markdown" | "tex" | "ltx" | "zip") {
         return Err("Not a document file".to_string());
     }
     let size = fs::metadata(&target).map_err(|error| format!("Unable to read the file: {error}"))?.len();

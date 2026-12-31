@@ -17,6 +17,7 @@ internal sealed class WordNativeOmmlEdit : IDisposable
     private readonly string _omml;
     private readonly bool _refreshNumberInsideApply;
     private string? _markRunProperties;
+    private string? _paragraphStyle;
     private MathTypeLocalEditScope? _recovery;
     private readonly List<(string Name, bool Full, bool AtEnd)> _boundaryBookmarks = new();
     private readonly List<(string Name, int Start, int End, int Length, string Text)> _numberBookmarks = new();
@@ -133,6 +134,7 @@ internal sealed class WordNativeOmmlEdit : IDisposable
                 recovery);
             recovery = null;
             plan._markRunProperties = WordOmmlInsertionXml.ParagraphProperties(plan._recovery!.ParagraphXml);
+            plan._paragraphStyle = WordOmmlInsertionXml.ParagraphStyleDefinition(plan._recovery!.ParagraphXml);
 
             // A clipped equation export can omit existing bookmarks at its outer
             // seam. Number bookmarks also need explicit ownership: under Track
@@ -199,9 +201,8 @@ internal sealed class WordNativeOmmlEdit : IDisposable
             _applied = true;
             BindBoundaryBookmarks(exact, detach: true);
             BindNumberBookmarks(exact, detach: true);
-            var written = WordOmmlHostWriter.InsertPreparedNative(
-                _document, exact, _request, _omml,
-                paragraphMarkRunProperties: _markRunProperties).Host;
+            var written = WordOmmlHostWriter.InsertPreparedNativeKeepingParagraph(
+                _document, exact, _request, _omml, _markRunProperties, _paragraphStyle).Host;
             replacement = WordFormulaHostSemanticReader.CreateRange(_document, written.Range);
             BindBoundaryBookmarks(replacement, detach: false);
             BindNumberBookmarks(replacement, detach: false);

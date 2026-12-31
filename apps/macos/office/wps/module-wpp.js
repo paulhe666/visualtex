@@ -1872,6 +1872,60 @@
     return xml + "</menu>";
   }
 
+  /* ---- WPS 公式字体 (the Writer add-in's menu, module.js) ----
+     The math font VisualTeX writes into the WPS equations it inserts, edits
+     or redraws (the app puts it in each equation's runs); WPS has no document
+     math font, so an existing equation takes it when it is edited. One choice
+     with WPS Writer and Word's "OMML 字体". PowerPoint keeps Cambria Math:
+     it draws other math fonts wrongly once a presentation is reopened. An
+     item is "vtxMathFont_<key>"; a font macOS does not have cannot be chosen. */
+  var MATH_FONT_CHOICES = [
+    ["follow", "跟随文档（不更改）"],
+    ["cambria", "Cambria Math"],
+    ["stix", "STIX Two Math"],
+    ["latinModern", "Latin Modern Math"],
+    ["termes", "TeX Gyre Termes Math"]
+  ];
+  var mathFont = { loaded: false, choice: "follow", available: {} };
+
+  function takeMathFont(state) {
+    mathFont.choice = state && state.choice || "follow";
+    mathFont.available = state && state.available || {};
+    invalidateControl("vtxOmmlFont");
+  }
+
+  function loadMathFont() {
+    if (mathFont.loaded) return;
+    mathFont.loaded = true;
+    call("GET", "/math-font", undefined, 5000).then(takeMathFont, function () { mathFont.loaded = false; });
+  }
+
+  function mathFontMenu() {
+    /* the choice may have changed in WPS Writer or Word: read again next time */
+    mathFont.loaded = false;
+    loadMathFont();
+    var current = MATH_FONT_CHOICES.filter(function (choice) { return choice[0] === mathFont.choice; })[0] || MATH_FONT_CHOICES[0];
+    var xml = "<menu xmlns=\"http://schemas.microsoft.com/office/2006/01/customui\">" +
+      "<button id=\"vtxMathFontCurrent\" label=\"" + xmlAttribute("当前：" + current[1]) + "\" enabled=\"false\" />" +
+      "<menuSeparator id=\"vtxMathFontSeparator\" />";
+    MATH_FONT_CHOICES.forEach(function (choice) {
+      var installed = choice[0] === "follow" || mathFont.available[choice[0]] !== false;
+      var label = (choice[0] === mathFont.choice ? "✓ " : "") + choice[1] + (installed ? "" : "（未安装）");
+      xml += "<button id=\"vtxMathFont_" + choice[0] + "\" label=\"" + xmlAttribute(label) + "\"" +
+        (installed ? " onAction=\"OnVisualTeXAction\"" : " enabled=\"false\"") + " />";
+    });
+    return xml + "</menu>";
+  }
+
+  function selectMathFont(key) {
+    call("POST", "/math-font", { choice: key }, 10000).then(function (state) {
+      mathFont.loaded = true;
+      takeMathFont(state);
+    }, function (error) {
+      notify("VisualTeX 无法设置 WPS 公式字体：" + error.message);
+    });
+  }
+
   /* ---- double-click ----
      WPS Presentation raises no double-click event, so VisualTeX's Office
      double-click monitor reports clicks in WPS (bridge events). A click opens
@@ -2601,12 +2655,15 @@
     onAction: function (id) {
       run(function () {
         var size = /^vtxSize_vtxImageFontSize_(\d+)$/.exec(String(id));
+        var font = /^vtxMathFont_(\w+)$/.exec(String(id));
         if (size && Number(size[1]) > 0) resizeSelection(FONT_PRESETS[Number(size[1]) - 1][0]);
+        else if (font && font[1] !== "Current") selectMathFont(font[1]);
         else if (COMMANDS[id]) COMMANDS[id]();
         else notify("这个 VisualTeX 功能还没有接入 WPS 演示：" + id);
       });
     },
     menuContent: function (id) {
+      if (id === "vtxOmmlFont") return safe(mathFontMenu, null);
       return id === "vtxImageFontSize" ? safe(fontSizeMenu, null) : null;
     },
     itemCount: function () {

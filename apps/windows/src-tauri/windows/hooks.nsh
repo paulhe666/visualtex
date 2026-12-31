@@ -4,7 +4,7 @@
 
 ; Tauri defines its VERSION only after it includes this file; the release check
 ; (verify_windows_release_artifacts.ps1) keeps this equal to tauri.conf.json.
-!define VISUALTEX_INSTALLER_VERSION "1.3.3"
+!define VISUALTEX_INSTALLER_VERSION "1.3.4"
 !define VISUALTEX_RUNTIME_GUARD_SOURCE "${__FILEDIR__}\..\..\scripts\manage_private_mathtype_runtime.ps1"
 !define VISUALTEX_OFFICE_PROCESS_GUARD_SOURCE "${__FILEDIR__}\..\..\scripts\office_process_guard.ps1"
 ; Why an Office step or the copy of files failed (windows_office_diagnosis.ps1 describes each cause).
@@ -363,7 +363,8 @@ FunctionEnd
 
 ; The custom NSIS template (tauri_build.mjs) routes every Tauri resource directory and file through these
 ; macros, so each written file is listed in installed-files.txt. ONNX Runtime (onnxruntime.dll,
-; onnxruntime_providers_shared.dll, DirectML.dll) is among the resources and lands next to visualtex.exe.
+; onnxruntime_providers_shared.dll, DirectML.dll) and the Visual C++ runtime it needs are among the resources and
+; land next to visualtex.exe.
 !macro VisualTeXCreateBundledResourceDirectory DESTINATION
   CreateDirectory "$INSTDIR\\${DESTINATION}"
 !macroend

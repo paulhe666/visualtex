@@ -31,6 +31,8 @@ pub(super) async fn create_session(
     State(context): State<ServerContext>,
     Json(input): Json<CreateOfficeSessionInput>,
 ) -> Response {
+    // a formula is inserted or edited from Office: VisualTeX is in use, a loaded OCR engine stays
+    context.companion.ocr.note_activity();
     let store = context.companion.session_store.clone();
     match run_session_operation(move || store.create(input)).await {
         Ok(session) => (StatusCode::CREATED, Json(session)).into_response(),

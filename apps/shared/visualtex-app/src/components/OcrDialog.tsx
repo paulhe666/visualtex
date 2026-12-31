@@ -472,6 +472,8 @@ export function OcrDialog({
     }
     void refreshRuntime(false);
     void refreshModelDownload();
+    // the window is open for a recognition: load the model meanwhile (nothing happens without an installed model)
+    if (isTauriEnvironment() || isOfficeCompanionEnvironment()) void warmupOcrModel().catch(() => undefined);
   }, [open, providerLoaded, refreshModelDownload, refreshRuntime, usingLocalProvider]);
 
   useEffect(() => {

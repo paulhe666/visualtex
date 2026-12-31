@@ -90,6 +90,7 @@ enum Job {
     Warmup { reply: Reply<OcrStatus> },
     SetDevice { device: Device },
     Unload { reply: Reply<()> },
+    Release { reply: Reply<bool> },
 }
 
 struct Shared {
@@ -202,6 +203,15 @@ impl LocalOcr {
         rx.recv().unwrap_or_else(|_| Err(stopped()))
     }
 
+    /// Frees the engine's memory while nobody needs it (waits for the running request); the next
+    /// request loads the models again. Unlike [`LocalOcr::unload`] a GPU that failed stays given up,
+    /// so the reload does not try it again. Returns whether an engine was loaded.
+    pub fn release(&self) -> ServiceResult<bool> {
+        let (reply, rx) = channel();
+        self.send(Job::Release { reply })?;
+        rx.recv().unwrap_or_else(|_| Err(stopped()))
+    }
+
     pub fn status(&self) -> OcrStatus {
         self.shared.status.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
@@ -266,6 +276,15 @@ impl Worker {
             Job::Unload { reply } => {
                 self.drop_engine();
                 let _ = reply.send(Ok(()));
+            }
+            Job::Release { reply } => {
+                let was_loaded = self.engine.take().is_some();
+                self.shared.update(|s| {
+                    s.loaded = false;
+                    s.active_device = None;
+                    s.provider = None;
+                });
+                let _ = reply.send(Ok(was_loaded));
             }
         }
     }
@@ -432,6 +451,7 @@ mod tests {
         assert!(!status.loaded && !status.busy);
         assert_eq!(status.last_error.as_ref().map(|e| e.code), Some(ErrorCode::ModelsMissing));
         assert_eq!(ocr.warmup().unwrap_err().code, ErrorCode::ModelsMissing);
+        assert!(!ocr.release().unwrap(), "nothing was loaded");
         ocr.cancel();
         assert_eq!(ocr.recognize(vec![], "png", true, |_| {}).unwrap_err().code, ErrorCode::ModelsMissing, "cancel only covers earlier requests");
         assert_eq!(ServiceError::cancelled().to_string(), "OCR_CANCELLED");

@@ -1,5 +1,7 @@
 import type { MathfieldElement, Selection, Selector } from "mathlive";
 import type { CommandUsage } from "../types/command";
+import { getRuntimeCommandRegistry } from "../autocomplete/runtimeCommandRegistry";
+import { templateForSelection } from "./templateForSelection";
 import { APP_PLATFORM } from "@platform/appInfo";
 
 export interface MathLivePersistentTypingStyle {
@@ -379,6 +381,16 @@ export function configureMathLiveCompletion(field: MathfieldElement, preferences
 }) {
   (field as MathfieldElement & { visualTexCompletionPreferences?: typeof preferences })
     .visualTexCompletionPreferences = preferences;
+  // A structure chosen for a command typed over a selection wraps it as its toolbar button does (the kernel's
+  // autocomplete.ts): its template around the selection, or null to leave the selection as it is.
+  (field as MathfieldElement & {
+    visualTexTemplateForSelection?: (commandId: string, selectedLatex: string) => string | null;
+  }).visualTexTemplateForSelection = (commandId, selectedLatex) => {
+    const command = getRuntimeCommandRegistry().find((entry) => entry.id === commandId);
+    if (!command || !command.insertTemplate.includes("\\placeholder{}")) return null;
+    const template = templateForSelection(command, selectedLatex);
+    return template !== command.insertTemplate ? template : null;
+  };
   scheduleStableNativeInputPopoverSync();
 }
 

@@ -9,7 +9,7 @@ import { useDocumentModeStore } from "../stores/documentModeStore";
 export const DOCUMENT_OPEN_FILES_EVENT = "visualtex-document-open-files";
 
 const DOCUMENT_PATH = /\.(md|markdown|vtxdoc)$/i;
-const waiting: string[] = [];
+const waiting: Array<string | File> = [];
 
 /** Whether a path names a document the app opens in place. */
 export function isDocumentPath(path: string): boolean {
@@ -18,15 +18,19 @@ export function isDocumentPath(path: string): boolean {
 
 /** Paths to open as documents: the main window shows document mode, whose workspace takes them. */
 export function requestOpenDocuments(paths: string[]): void {
-  const documents = paths.filter(isDocumentPath);
-  if (!documents.length) return;
-  for (const path of documents) if (!waiting.includes(path)) waiting.push(path);
+  openInDocumentMode(paths.filter(isDocumentPath));
+}
+
+/** Files chosen in formula mode's Open that belong to document mode: paths in the app, files in a browser. */
+export function openInDocumentMode(files: Array<string | File>): void {
+  if (!files.length) return;
+  for (const file of files) if (!waiting.includes(file)) waiting.push(file);
   useDocumentModeStore.getState().setContent("document");
   window.dispatchEvent(new Event(DOCUMENT_OPEN_FILES_EVENT));
 }
 
-/** The paths waiting to be opened (each is given once). */
-export function takeOpenRequests(): string[] {
+/** The paths and files waiting to be opened (each is given once). */
+export function takeOpenRequests(): Array<string | File> {
   return waiting.splice(0);
 }
 

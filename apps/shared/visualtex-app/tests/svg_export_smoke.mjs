@@ -35,6 +35,10 @@ const cases = [
   ["physics-package", String.raw`\qty(\frac{a}{b})+\dv{f}{x}+\pdv{g}{y}+\abs{x}+\norm{\bm v}`],
   ["siunitx-package", String.raw`\SI{3}{\meter\per\second}+\si{\kilogram}+\unit{\joule}+\qty{5}{\tesla}`],
   ["bbm-package", String.raw`\mathbbm{1}_{A}`],
+  // the arcs, groups and segments over and under a formula (#54), the enclosures, the text shapes of their own fonts
+  ["wide-accents", String.raw`\overarc{AB}+\underparen{AB}+\overgroup{AB}+\overlinesegment{AB}+\widecheck{AB}`],
+  ["enclosures", String.raw`\enclose{circle}{x}+\enclose{phasorangle}{z}+\enclose{actuarial}{n}`],
+  ["text-shapes", String.raw`\textsc{Ab}+\textsl{ab}+\textbf{\textit{ab}}`],
   ["physics-derivative-orders", String.raw`\dv{x}+\dv[2]{f}{x}+\pdv[3]{g}{y}+\fdv{S}{\phi}`],
   ["physics-vectors-operators", String.raw`\vb{v}+\va{a}+\vu{n}+\pb{f}{g}+\order{x^2}+\Tr A+\rank A`],
   ["physics-matrix-quantities", String.raw`\mqty{a&b\\c&d}+\pmqty{1&0\\0&1}+\vmqty{x&y\\z&w}`],
@@ -94,6 +98,10 @@ for (const [name, latex] of cases) {
   if (name === "bbm-package") {
     // bbm's double-struck 1 comes from the outline alphabet (msbm10 has no digits)
     assert.match(engine.svg, /<path transform="[^"]*" d="M/, "\\mathbbm{1} is drawn as an outline");
+  }
+  if (name === "wide-accents" || name === "enclosures") {
+    // yhmath's arcs, the circle and the angle's slope are outlines of their own
+    assert.match(engine.svg, /<path transform="[^"]*" d="M/, `${name}: drawn with outlines`);
   }
 
   // MathJax's drawing (MathType OLE objects read their alignment from its table structure)

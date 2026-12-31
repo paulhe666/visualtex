@@ -111,12 +111,31 @@ internal sealed partial class WordFormulaService
 
             selection = _application.Selection;
             selectionRange = selection.Range;
+            // A caret here means a cut (nothing is selected any more): the formula it
+            // may touch is not the one on the clipboard, and reading it would change
+            // the clipboard's text (RestorePendingClipboardText).
+            if (selectionRange.Start == selectionRange.End)
+                return null;
 
-            if (TryCaptureHostCoreCopySnapshot(
+            bool captured;
+            WordFormulaCopySnapshot? coreSnapshot = null;
+            var touchesHostCore = true;
+            try
+            {
+                captured = TryCaptureHostCoreCopySnapshot(
                     document,
                     selectionRange,
-                    out var coreSnapshot,
-                    out var touchesHostCore))
+                    out coreSnapshot,
+                    out touchesHostCore);
+            }
+            finally
+            {
+                // VisualTeX's own OLE formulas are read without exporting XML.
+                if (touchesHostCore
+                    && coreSnapshot?.CoreHostKind != WordFormulaHostKind.VisualTeX)
+                    RestorePendingClipboardText(selection);
+            }
+            if (captured)
                 return coreSnapshot;
             if (touchesHostCore)
                 return null;
@@ -231,6 +250,16 @@ internal sealed partial class WordFormulaService
             Release(selection);
             Release(document);
         }
+    }
+
+    // Word renders the clipboard's plain text only when a program asks for it, from the
+    // range it exported last: after the formula reads above, Notepad would get one formula
+    // instead of the copied text. Exporting the copied selection last puts its text back.
+    private static void RestorePendingClipboardText(Selection selection)
+    {
+        if (OfficeHostEnvironment.IsWps) return;
+        try { _ = selection.WordOpenXML; }
+        catch (Exception ignored) { IgnoredErrors.Ignore(ignored); }
     }
 
     internal NumberedHostDeleteGuard? CaptureNumberedHostDeleteGuard(Selection selection)

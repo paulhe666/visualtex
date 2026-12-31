@@ -20,6 +20,7 @@ import {
   registerImageBytes,
   sameDocument,
   serializeDocumentMemory,
+  textHash,
   withImageFiles,
   writeDocumentFile,
   type DocumentMemory,
@@ -588,6 +589,66 @@ test("a line another program rewrote loses its own formatting; the others keep t
   assert.equal(partly.doc.child(1).attrs.align, "center");
 });
 
+test("a line another program copied does not take the formatting of the line it copies", () => {
+  const document = doc([line({ align: "center" }, "Centred"), p("Plain"), line({ align: "right" }, "Right"), p("Last")]);
+  const { written } = roundTrip(document);
+  assert.equal(written.text, "Centred\nPlain\nRight\nLast\n");
+  const lines = (text: string, memory: DocumentMemory = written.memory) => {
+    const read = readDocumentFile(S, text, memory);
+    const out: string[] = [];
+    read.doc.forEach((node) => out.push(`${node.attrs.align ?? ""}:${node.textContent}`));
+    return out;
+  };
+  // a copy before it, at the file's start
+  assert.deepEqual(lines("Centred\n" + written.text), [":Centred", "center:Centred", ":Plain", "right:Right", ":Last"]);
+  // a copy after it, and one of the right-aligned line at the end
+  assert.deepEqual(lines(written.text.replace("Plain\n", "Plain\nCentred\n") + "Right\n"), ["center:Centred", ":Plain", ":Centred", "right:Right", ":Last", ":Right"]);
+  // the first of two copies deleted: the one left is the entry's own
+  const twice = roundTrip(doc([p("Same"), p("a"), line({ align: "center" }, "Same"), p("b")]));
+  assert.deepEqual(lines("a\nSame\nb\n", twice.memory), [":a", "center:Same", ":b"]);
+  // a record made before the neighbours were kept: the occurrence alone, as before
+  const old: DocumentMemory = { ...written.memory, blocks: written.memory.blocks.map(({ before: _b, after: _a, ...rest }) => rest) };
+  assert.deepEqual(lines(written.text, old), ["center:Centred", ":Plain", "right:Right", ":Last"]);
+  assert.deepEqual(lines("Centred\n" + written.text, old), ["center:Centred", ":Centred", ":Plain", "right:Right", ":Last"]);
+});
+
+test("a figure's caption is in the file: the line under the picture, after \"Figure: \"", () => {
+  const key = registerImageBytes(png(40))!;
+  const figure = n.figure.create(null, [line({ align: "center" }, n.image.create({ src: key, alt: "pic", width: 0.4 })), n.caption.create(null, [S.text("Setup with "), mi("x")])]);
+  const document = asOpened(doc([figure, p("After")]));
+  const { written, read } = roundTrip(document, { imagePaths: new Map([[key, "assets/pic.png"]]) });
+  assert.equal(written.text, "![pic](assets/pic.png)\nFigure: Setup with $x$\n\nAfter\n");
+  assert.equal(comparable(read.doc), comparable(document));
+  const readAlone = (text: string) => withImageFiles((path) => (path === "assets/pic.png" ? key : null), () => readDocumentFile(S, text)).doc;
+  const shape = (read: Node) => {
+    const out: string[] = [];
+    read.forEach((node) => {
+      if (node.type.name !== "figure") return out.push(`${node.type.name}:${node.textContent}`);
+      const caption = node.lastChild!;
+      const parts: string[] = [];
+      caption.forEach((child) => parts.push(child.isText ? child.text! : `$${child.attrs.latex}$`));
+      out.push(`figure:${parts.join("")}`);
+    });
+    return out;
+  };
+  // the file alone (sent without its memory): the figure with its caption, and no line added after it
+  assert.deepEqual(shape(readAlone(written.text)), ["figure:Setup with $x$", "paragraph:After"]);
+  // from elsewhere: a numbered label in either language is a caption; a sentence that starts with one is a line
+  assert.deepEqual(shape(readAlone("![pic](assets/pic.png)\nFigure 2: Two\n")), ["figure:Two"]);
+  assert.deepEqual(shape(readAlone("![pic](assets/pic.png)\n图 1：装置\n")), ["figure:装置"]);
+  assert.deepEqual(shape(readAlone("![pic](assets/pic.png)\nFigure 1 shows it.\n")), ["figure:", "paragraph:Figure 1 shows it."]);
+  assert.deepEqual(shape(readAlone("![pic](assets/pic.png)\nFigures follow.\n")), ["figure:", "paragraph:Figures follow."]);
+  // a file written before, its caption a plain line under the picture: its record names that line and the blank line
+  // after it (which the text alone reads as a line); the same document, and the file stays as it is saved unchanged
+  const oldText = "![pic](assets/pic.png)\nSetup with $x$\n\nAfter\n";
+  assert.equal(written.memory.blocks.length, 1);
+  const oldMemory: DocumentMemory = { ...written.memory, blocks: [{ ...written.memory.blocks[0], hash: textHash("![pic](assets/pic.png)\nSetup with $x$\n"), lines: 3, before: undefined, after: undefined }] };
+  const old = withImageFiles((path) => (path === "assets/pic.png" ? key : null), () => readDocumentFile(S, oldText, oldMemory));
+  assert.equal(old.dropped, 0);
+  assert.equal(comparable(old.doc), comparable(document));
+  assert.equal(writeDocumentFile(asOpened(old.doc), { source: old.source }).text, oldText);
+});
+
 test("pictures: the file's paths stay, a new picture gets one in assets", () => {
   const a = registerImageBytes(png(10))!;
   const b = registerImageBytes(png(11))!;
@@ -609,7 +670,7 @@ test("pictures: the file's paths stay, a new picture gets one in assets", () => 
   const added = n.figure.create(null, [p(n.image.create({ src: c, alt: "new", width: 0.5 })), n.caption.create()]);
   const changed = doc([resized, opened.child(1), opened.child(2), added]);
   const written = writeDocumentFile(changed, { source: read.source, imagePaths: new Map([[c, "assets/diagram.png"]]) });
-  assert.equal(written.text, "![first](<img/photo one.png>)\nCaption\n\nText ![second](../shared/b.png) inline.\n\n![a](<img/photo one.png>) ![b](../shared/b.png)\n\n![new](assets/diagram.png)\n");
+  assert.equal(written.text, "![first](<img/photo one.png>)\nFigure: Caption\n\nText ![second](../shared/b.png) inline.\n\n![a](<img/photo one.png>) ![b](../shared/b.png)\n\n![new](assets/diagram.png)\n");
   assert.deepEqual([...written.images], [[a, "img/photo one.png"], [b, "../shared/b.png"], [c, "assets/diagram.png"]]);
   const back = withImageFiles((path) => new Map([...files, ["assets/diagram.png", c]]).get(path) ?? null, () => readDocumentFile(S, written.text, written.memory));
   assert.equal(comparable(back.doc), comparable(changed));

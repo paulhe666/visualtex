@@ -7,9 +7,11 @@ import {
   SYSTEM_GLYPH_CATEGORIES,
   SYSTEM_GLYPH_CATEGORY_LABELS,
   SYSTEM_MATH_FONT_PRESETS,
+  characterEncodesMathematicalStyle,
   detectSystemMathFontAvailability,
   searchSystemGlyphs,
   systemFontPresetById,
+  systemGlyphCharacter,
   type SystemGlyphCategory,
   type SystemMathFontId,
 } from "../systemGlyphs.ts";
@@ -299,6 +301,9 @@ export function MaterialsPanel({
           <div className="csd-grid is-text" data-csd-system-grid>
             {glyphs.map((glyph) => {
               const busy = busyKey === `system:${font.id}:${glyph.codePoint}`;
+              // as it is added: a math font's italic letter is its Mathematical Italic character
+              const shown = systemGlyphCharacter(glyph.character, font, italic);
+              const slanted = italic && shown === glyph.character && !characterEncodesMathematicalStyle(shown);
               return (
                 <button
                   key={glyph.codePoint}
@@ -307,10 +312,10 @@ export function MaterialsPanel({
                   title={`${glyph.character} · ${glyph.label}`}
                   disabled={Boolean(busyKey)}
                   data-csd-system-glyph={glyph.label}
-                  style={{ fontFamily: font.family, fontStyle: italic ? "italic" : "normal" }}
+                  style={{ fontFamily: font.family, fontStyle: slanted ? "italic" : "normal" }}
                   onClick={() => onAddSystemGlyph(glyph.character, glyph.label, font.id, italic)}
                 >
-                  {busy ? <Loader2 size={14} className="csd-spin" /> : glyph.character}
+                  {busy ? <Loader2 size={14} className="csd-spin" /> : shown}
                 </button>
               );
             })}

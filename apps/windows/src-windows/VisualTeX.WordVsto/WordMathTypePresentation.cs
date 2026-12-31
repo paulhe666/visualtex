@@ -248,6 +248,11 @@ internal static class WordMathTypePresentation
         target[offset + 3] = (byte)(value >> 24);
     }
 
+    // Word rounds a shown size to half a point; more than that is a stretched object.
+    internal static bool IsFormulaStretched(
+        float widthPt, float heightPt, float originalWidthPt, float originalHeightPt) =>
+        Math.Abs(widthPt - originalWidthPt) > 0.55f || Math.Abs(heightPt - originalHeightPt) > 0.55f;
+
     private static int MathTypeOriginalTwips(float valuePt) =>
         checked(Math.Max(
             1,

@@ -26,9 +26,7 @@ const KEYS = {
   "=": ["Equal", 187, 0],
 };
 
-// the environments the completion list offers, typed up to their last letter; a row that is a root aligned block
-// with rows is the editor's own multi-line row, which the source writes with the format profile's multi-line
-// environment (gather* by default)
+// the environments the completion list offers, typed up to their last letter; each stays in the source as written
 const COMPLETION_CASES = [
   ["matrix", "matr"],
   ["pmatrix", "pmatri"],
@@ -38,7 +36,7 @@ const COMPLETION_CASES = [
   ["Vmatrix", "Vmatri"],
   ["smallmatrix", "smallmatri"],
   ["cases", "case"],
-  ["aligned", "aligne", "\\end{gather*}"],
+  ["aligned", "aligne"],
   ["gathered", "gathere"],
   ["array", "arra"],
 ];
@@ -135,7 +133,7 @@ export async function run({ client, evaluate, key, sleep, waitForEvaluation }) {
 
   // 1. completing \begin{name} in a display block applies the whole environment, and only then
   const completed = [];
-  for (const [environment, typedName, sourceEnd = `\\end{${environment}}`] of COMPLETION_CASES) {
+  for (const [environment, typedName] of COMPLETION_CASES) {
     const begin = `\\begin{${environment}}`;
     const end = `\\end{${environment}}`;
     await emptyDocument(environment);
@@ -169,7 +167,7 @@ export async function run({ client, evaluate, key, sleep, waitForEvaluation }) {
     await reload(`${environment}: reloaded`, `(document.querySelector("math-field")?.value ?? "").includes(${JSON.stringify(end)})`);
     const reloaded = await source();
     assert.deepEqual(reloaded.rows, applied.rows, `${environment}: kept after a reload: ${JSON.stringify(reloaded)}`);
-    assert.ok(reloaded.lines.some((line) => line.includes(sourceEnd)), `${environment}: source after a reload: ${JSON.stringify(reloaded.lines)}`);
+    assert.ok(reloaded.lines.some((line) => line.includes(end)), `${environment}: source after a reload: ${JSON.stringify(reloaded.lines)}`);
     assert.equal(reloaded.error, false, `${environment}: ${JSON.stringify(reloaded)}`);
     completed.push({ environment, latex: applied.rows[0].latex });
   }

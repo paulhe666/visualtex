@@ -133,6 +133,16 @@ public sealed class WordOmmlInsertionXmlTests
     }
 
     [Fact]
+    public void ListNumberingIsReadFromTheParagraphsOwnProperties()
+    {
+        Assert.True(WordOmmlInsertionXml.HasListNumbering(
+            $"<w:pPr xmlns:w=\"{W}\"><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr></w:pPr>"));
+        Assert.False(WordOmmlInsertionXml.HasListNumbering(
+            $"<w:pPr xmlns:w=\"{W}\"><w:ind w:left=\"420\"/></w:pPr>"));
+        Assert.False(WordOmmlInsertionXml.HasListNumbering(null));
+    }
+
+    [Fact]
     public void SingleEquationPackageCarriesTheParagraphStyleInAStylesPart()
     {
         var entry = new WordOmmlBatchSources.BatchEntry(

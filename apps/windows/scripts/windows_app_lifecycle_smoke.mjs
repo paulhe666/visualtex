@@ -62,8 +62,10 @@ assert(rustMain.includes("single-instance desktop activation failed"));
 assert(rustMain.includes("office-background mode started companion without requesting main index.html or creating any WebView"));
 assert(rustMain.includes("office-bootstrap setup skipped all windows"));
 assert(rustMain.includes("office::bootstrap_configuration"));
-assert(rustMain.includes("OCR startup warmup scheduled"));
-assert(rustMain.includes("schedule_startup_warmup"));
+// the OCR engine takes GPU memory: loaded when an OCR begins, released when idle or with the main window
+assert(!rustMain.includes("schedule_startup_warmup"));
+assert(rustMain.includes("start_idle_release(ocr::user_active)"));
+assert(rustMain.includes('release_engine("the main window was closed")'));
 assert(rustMain.includes("destroy_main_window_for_background"));
 assert(rustMain.includes("state.shutdown(app)"));
 assert(rustMain.includes("office::server::stop"));

@@ -186,16 +186,17 @@ export function captionPrefix(label: CaptionLabel, caption: Node): string {
   return caption.content.size ? `${label.name}: ` : label.name;
 }
 
-/** A caption label at the start of a text read from a file ("Figure 2:", "Fig. 2.", "图 2", "Table:" …): its length. */
+/** A caption label at the start of a text read from a file ("Figure 2:", "Fig. 2.", "图 2", "Figure:", "Table:" …):
+ *  its length. */
 export function captionLabelLength(text: string, kind: "figure" | "table"): number {
   const pattern =
     kind === "figure"
-      ? /^\s*(?:Figure|Fig\.|图)\s*\d+(?:[.-]\d+)?\s*(?:[:：.]\s*|\s+|$)/i
+      ? /^\s*(?:Figure|Fig\.|图)(?:\s*\d+(?:[.-]\d+)?)?\s*(?:[:：.]\s*|\s+|$)/i
       : /^\s*(?:Table|表)(?:\s*\d+(?:[.-]\d+)?)?\s*(?:[:：.]\s*|\s+(?=\S)|$)/i;
   const match = pattern.exec(text);
   if (!match) return 0;
-  // "Table" alone is a word, not a label: it needs a number or a colon
-  if (kind === "table" && !/\d|[:：]/.test(match[0])) return 0;
+  // "Figure" or "Table" alone is a word, not a label: it needs a number or a colon
+  if (!/\d|[:：]/.test(match[0])) return 0;
   return match[0].length;
 }
 

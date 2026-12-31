@@ -64,6 +64,7 @@ import { readLocalStorage, writeLocalStorage } from "../../../../shared/visualte
 import { normalizeFormulaSpacingPreferences } from "../../../../shared/visualtex-app/src/editor/formulaSpacingPreferences";
 import { latexToMathMl, latexToSvg } from "../../../../shared/visualtex-app/src/export/latexToSvg";
 import { annotateMathTypeAlignmentGeometry } from "../shared/mathTypeAlignmentGeometry";
+import { normalizeLatexFormatProfile } from "../../../../shared/visualtex-app/src/clipboard/latexFormatProfile";
 import { isIncompleteLatexDraft } from "../../../../shared/visualtex-app/src/math/latexCompatibility";
 import {
   closeOfficeSessionWindow,
@@ -340,6 +341,11 @@ function applyOfficeEditorPreferences(
     const faces = normalizeFormulaFaces(settings.formulaFaces);
     if (JSON.stringify(faces) !== JSON.stringify(editor.formulaFaces)) editor.setFormulaFaces(faces);
   }
+  if (settings.latexFormatProfile !== undefined) {
+    // the main app's LaTeX format: the rows Shift+Enter makes (align or gather), and what Copy writes
+    const profile = normalizeLatexFormatProfile(settings.latexFormatProfile);
+    if (JSON.stringify(profile) !== JSON.stringify(editor.latexFormatProfile)) editor.setLatexFormatProfile(profile);
+  }
   if (settings.buttonShortcuts !== undefined) {
     // the chords the user gave buttons in the main app (Settings > Keyboard shortcuts)
     editor.setButtonShortcuts(settings.buttonShortcuts);
@@ -498,7 +504,6 @@ export function OfficeDialogApp() {
   const [ocrOpen, setOcrOpen] = useState(false);
   const [activeOcrProvider, setActiveOcrProviderId] =
     useState<OcrProviderId>("local");
-  const [ocrProviderLoaded, setOcrProviderLoaded] = useState(false);
   const [inlineOcr, setInlineOcr] = useState<InlineOcrState | null>(null);
   const inlineOcrBusyRef = useRef(false);
   const inlineOcrCancelRequestedRef = useRef(false);
@@ -1729,37 +1734,17 @@ export function OfficeDialogApp() {
   }, [toast]);
 
   useEffect(() => {
-    if (IS_VSTO_CONVERT_RUNTIME) {
-      setOcrProviderLoaded(true);
-      return;
-    }
+    if (IS_VSTO_CONVERT_RUNTIME) return;
     let cancelled = false;
     void getOcrProviderConfiguration()
       .then((configuration) => {
         if (!cancelled) setActiveOcrProviderId(configuration.activeProvider);
       })
-      .catch(() => undefined)
-      .finally(() => {
-        if (!cancelled) setOcrProviderLoaded(true);
-      });
+      .catch(() => undefined);
     return () => {
       cancelled = true;
     };
   }, []);
-
-  useEffect(() => {
-    if (
-      IS_VSTO_CONVERT_RUNTIME ||
-      !ocrProviderLoaded ||
-      activeOcrProvider !== "local"
-    ) {
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      void warmupOcrModel().catch(() => undefined);
-    }, 300);
-    return () => window.clearTimeout(timer);
-  }, [activeOcrProvider, ocrProviderLoaded]);
 
   useEffect(() => {
     if (!inlineOcrIsBusy) return;

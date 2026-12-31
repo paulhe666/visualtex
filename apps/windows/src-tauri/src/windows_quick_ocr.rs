@@ -283,6 +283,9 @@ pub(crate) async fn capture_windows_quick_ocr(
     // The screenshot freezes the screen at once, so the window must already be gone (hidden at once,
     // then shown again by ensure_main_window).
     let main = app.get_webview_window("main");
+    if let Some(ocr) = app.try_state::<crate::ocr::OcrState>() {
+        ocr.warm_for_capture(&app);
+    }
     let capture_result = tauri::async_runtime::spawn_blocking({
         let main = main.clone();
         move || {

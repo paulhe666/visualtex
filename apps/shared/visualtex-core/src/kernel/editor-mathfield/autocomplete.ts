@@ -22,6 +22,7 @@ import {
 import { ModeEditor } from './mode-editor';
 import { ParseMode } from '../public/core-types';
 import { computeInsertStyle } from './styling';
+import { visualTexAllAtoms, visualTexMarkTemplateRelations } from './template-relations';
 
 export function removeSuggestion(mathfield: _Mathfield): void {
   const group = getLatexGroupBody(mathfield.model).filter(
@@ -171,10 +172,12 @@ export function complete(
   );
 
   // what the user wrote, in the spelling the app reads it in (exam-zh's \cong is ≌, stored \backcong)
-  const latex = visualTexEnvironmentTemplate(
+  let latex = visualTexEnvironmentTemplate(
     visualTexUserLatex(useSemanticCompletion ? selectedCompletion : body.map((x) => x.value).join(''))
   );
   mathfield.visualTexCompletion = null;
+  const visualTexSelection = mathfield.visualTexCommandSelection;
+  mathfield.visualTexCommandSelection = null;
 
   const newPos = latexGroup.leftSibling;
   const visualTexGroupParent = latexGroup.parent;
@@ -198,7 +201,24 @@ export function complete(
   const visualTexAcceptedInfo = useSemanticCompletion
     ? visualTexCompletionInfo(mathfield, selectedCompletion)
     : null;
+  // The command was typed over a selection (mathfield-private.ts switchMode): a structure chosen for it wraps what
+  // was selected, with the template its toolbar button uses (the host's templateForSelection; issue #53). Anything
+  // else is put after it, as before.
+  const visualTexWrapping =
+    visualTexAcceptedInfo && visualTexSelection && newPos === visualTexSelection.last &&
+    visualTexSelection.first.parent === newPos.parent
+      ? (mathfield.host as any)?.visualTexTemplateForSelection?.(visualTexAcceptedInfo.id, visualTexSelection.latex)
+      : null;
+  const visualTexWrapped = typeof visualTexWrapping === 'string' && visualTexWrapping.length > 0;
+  if (visualTexWrapped) {
+    const model = mathfield.model;
+    const before = visualTexSelection!.first.leftSibling;
+    model.deleteAtoms([model.offsetOf(before), model.offsetOf(visualTexSelection!.last)]);
+    model.position = model.offsetOf(before);
+    latex = visualTexWrapping;
+  }
   const visualTexSourceWrapperCommand =
+    !visualTexWrapped &&
     visualTexAcceptedInfo?.command &&
     visualTexLateFunctions.visualTexSourceWrapperKind!(visualTexAcceptedInfo.command)
       ? visualTexLateFunctions.visualTexCanonicalVariantInputCommand!(visualTexAcceptedInfo.command)
@@ -238,18 +258,20 @@ export function complete(
   }
 
   // \text and the other text commands: text from here, typed in (they take an argument; inserted bare, they were empty)
-  if (visualTexLateFunctions.visualTexHoldTextMode?.(mathfield, latex.trim())) {
+  if (!visualTexWrapped && visualTexLateFunctions.visualTexHoldTextMode?.(mathfield, latex.trim())) {
     mathfield.snapshot();
     mathfield.model.announce('replacement');
     return true;
   }
 
+  const visualTexAtomsBefore = visualTexAllAtoms(mathfield.model);
   ModeEditor.insert(mathfield.model, latex, {
     selectionMode: (options?.selectItem ?? false) ? 'item' : 'placeholder',
     format: 'latex',
     mode: 'math',
     style,
   });
+  visualTexMarkTemplateRelations(mathfield.model, visualTexAtomsBefore);
 
   mathfield.snapshot();
   // A command that put one symbol where it was typed (\alpha, \infty; not a structure with an empty slot, nor an

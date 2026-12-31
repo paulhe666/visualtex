@@ -874,27 +874,28 @@ internal static partial class WordEquationReferenceFields
                 StringComparer.OrdinalIgnoreCase);
         var total = 0;
 
+        // Every pass reads the REF/GOTOBUTTON fields from a story-ordered snapshot:
+        // document.Fields[index] walks the field list on each call, about 33 s a
+        // pass over a 900-field thesis.
         // First repair legacy navigable references. Their outer GOTOBUTTON target
         // and nested REF must move together to the same native _Ref bookmark.
-        Fields? outerFields = null;
-        try
+        using (var outerFields = WordNumberingFieldCollection.Capture(document, referencesOnly: true))
         {
-            outerFields = document.Fields;
             for (var index = 1;
                  index <= outerFields.Count;
                  index++)
             {
-                Field? outer = null;
+                using var entry = outerFields.TakeEntry(index);
+                if (entry.Type !=
+                    WdFieldType.wdFieldGoToButton)
+                    continue;
+                var outer = entry.Field;
                 Range? outerCode = null;
                 Fields? nestedFields = null;
                 Field? nested = null;
                 Range? nestedCode = null;
                 try
                 {
-                    outer = outerFields[index];
-                    if (outer.Type !=
-                        WdFieldType.wdFieldGoToButton)
-                        continue;
                     outerCode = outer.Code;
                     nestedFields = outerCode.Fields;
                     for (var child = 1;
@@ -942,32 +943,33 @@ internal static partial class WordEquationReferenceFields
                     Release(nested);
                     Release(nestedFields);
                     Release(outerCode);
-                    Release(outer);
                 }
             }
         }
-        finally { Release(outerFields); }
 
         // Reacquire the document field inventory because updating a nested REF can
         // rematerialize its outer field tree. Direct REF fields are then migrated
         // in-place by replacing only their target token; switches, parentheses,
         // surrounding prose and character formatting remain user-owned.
-        Fields? fields = null;
-        try
+        using (var fields = WordNumberingFieldCollection.Capture(document, referencesOnly: true))
         {
-            fields = document.Fields;
             for (var index = 1;
                  index <= fields.Count;
                  index++)
             {
-                Field? field = null;
+                using var entry = fields.TakeEntry(index);
+                if (entry.Type !=
+                    WdFieldType.wdFieldRef
+                    || !TryReadReferenceBookmark(
+                        entry.Instruction,
+                        out var listedName)
+                    || !replacements.ContainsKey(
+                        listedName))
+                    continue;
+                var field = entry.Field;
                 Range? code = null;
                 try
                 {
-                    field = fields[index];
-                    if (field.Type !=
-                        WdFieldType.wdFieldRef)
-                        continue;
                     code = field.Code.Duplicate;
                     if (!TryReadReferenceBookmark(
                             code.Text,
@@ -992,11 +994,9 @@ internal static partial class WordEquationReferenceFields
                 finally
                 {
                     Release(code);
-                    Release(field);
                 }
             }
         }
-        finally { Release(fields); }
 
         foreach (var replacement in
                  replacements)
@@ -1008,14 +1008,17 @@ internal static partial class WordEquationReferenceFields
                 expected)
                 throw new InvalidDataException(
                     $"Equation reference migration retained {migrated[replacement.Key]}/{expected} references for '{replacement.Key}'.");
-
-            if (CountReferencesToBookmark(
-                    document,
-                    replacement.Key)
-                != 0)
-                throw new InvalidDataException(
-                    $"Equation reference migration left a stale REF target '{replacement.Key}' in the document.");
         }
+
+        // One field pass for every old name: a walk per name costs a full field
+        // enumeration each in large documents.
+        var stale =
+            FirstReferencedBookmark(
+                document,
+                replacements.Keys);
+        if (stale is not null)
+            throw new InvalidDataException(
+                $"Equation reference migration left a stale REF target '{stale}' in the document.");
 
         return total;
     }
@@ -1061,46 +1064,30 @@ internal static partial class WordEquationReferenceFields
         }
     }
 
-    private static int CountReferencesToBookmark(
+    private static string? FirstReferencedBookmark(
         Document document,
-        string bookmarkName)
+        IEnumerable<string> bookmarkNames)
     {
-        Fields? fields = null;
-        var count = 0;
-        try
+        var names = new HashSet<string>(
+            bookmarkNames,
+            StringComparer.OrdinalIgnoreCase);
+        if (names.Count == 0)
+            return null;
+        using var fields = WordNumberingFieldCollection.Capture(document, referencesOnly: true);
+        for (var index = 1;
+             index <= fields.Count;
+             index++)
         {
-            fields = document.Fields;
-            for (var index = 1;
-                 index <= fields.Count;
-                 index++)
-            {
-                Field? field = null;
-                Range? code = null;
-                try
-                {
-                    field = fields[index];
-                    if (field.Type !=
-                        WdFieldType.wdFieldRef)
-                        continue;
-                    code = field.Code;
-                    if (TryReadReferenceBookmark(
-                            code.Text,
-                            out var current)
-                        && string.Equals(
-                            current,
-                            bookmarkName,
-                            StringComparison.OrdinalIgnoreCase))
-                        count++;
-                }
-                finally
-                {
-                    Release(code);
-                    Release(field);
-                }
-            }
-            return count;
+            using var entry = fields.TakeEntry(index);
+            if (entry.Type ==
+                    WdFieldType.wdFieldRef
+                && TryReadReferenceBookmark(
+                    entry.Instruction,
+                    out var current)
+                && names.Contains(current))
+                return current;
         }
-        finally { Release(fields); }
+        return null;
     }
 
     private static void ReplaceReferenceTargetToken(
@@ -1174,32 +1161,26 @@ internal static partial class WordEquationReferenceFields
             VisualTeX.WindowsOffice.Contracts.WordOperationMetrics.Measure(
                 "FormatConversion.CaptureReferenceCounts");
         var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        Fields? fields = null;
+        // The same story-ordered REF snapshot MigrateReferenceTargets moves.
+        WordNumberingFieldCollection? fields = null;
         Bookmarks? bookmarks = null;
         try
         {
-            fields = document.Fields;
+            fields = WordNumberingFieldCollection.Capture(document, referencesOnly: true);
             bookmarks = document.Bookmarks;
             for (var index = 1; index <= fields.Count; index++)
             {
-                Field? field = null;
-                Range? code = null;
-                try
-                {
-                    field = fields[index];
-                    if (field.Type != WdFieldType.wdFieldRef) continue;
-                    code = field.Code;
-                    if (!TryReadVisualTeXNumberBookmark(code.Text, out var name)
-                        || !bookmarks.Exists(name) || IsGeneratedNumberReference(document, field, name))
-                        continue;
-                    counts.TryGetValue(name, out var count);
-                    counts[name] = count + 1;
-                }
-                finally { Release(code); Release(field); }
+                using var entry = fields.TakeEntry(index);
+                if (entry.Type != WdFieldType.wdFieldRef) continue;
+                if (!TryReadVisualTeXNumberBookmark(entry.Instruction, out var name)
+                    || !bookmarks.Exists(name) || IsGeneratedNumberReference(document, entry.Field, name))
+                    continue;
+                counts.TryGetValue(name, out var count);
+                counts[name] = count + 1;
             }
             return counts;
         }
-        finally { Release(bookmarks); Release(fields); }
+        finally { Release(bookmarks); fields?.Dispose(); }
     }
 
     internal static void ValidateReferences(Document document, IReadOnlyDictionary<string, int> expectedCounts)

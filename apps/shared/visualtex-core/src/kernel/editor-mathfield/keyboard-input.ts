@@ -61,7 +61,12 @@ import {
   type VisualTexStructuralSlot,
 } from '../editor-model/delete';
 import { getLatexGroup } from './mode-editor-latex';
-import { visualTexLiveStructuralSlot, visualTexSameStructuralBranch } from '../editor-model/delete';
+import { visualTexIsWrapper, visualTexLiveStructuralSlot, visualTexSameStructuralBranch } from '../editor-model/delete';
+import {
+  visualTexRestoreTemplateRelations,
+  visualTexTemplateRelationOffsets,
+  visualTexTypeOverTemplateRelation,
+} from './template-relations';
 
 // src/editor-mathfield/keyboard-input.ts
 export function visualTexCaretIsInsideTextRun(model: _Model): boolean {
@@ -226,7 +231,8 @@ export function onKeystroke(
         buffer.push({
           state: model.getState(),
           keystrokes,
-          leftSiblings: getLeftSiblings(mathfield)
+          leftSiblings: getLeftSiblings(mathfield),
+          templateRelations: visualTexTemplateRelationOffsets(model)
         });
         shortcutLength = 0;
         let candidate = "";
@@ -354,6 +360,12 @@ export function onKeystroke(
     }
   }
   if (!shortcut && !selector) {
+    if (visualTexScriptBrace(mathfield, keyboardEventToChar(evt))) {
+      mathfield.dirty = true;
+      mathfield.scrollIntoView();
+      if (evt.preventDefault) evt.preventDefault();
+      return false;
+    }
     if (!model.mathfield.smartFence) {
       const { parent: parent2 } = model.at(model.position);
       if (parent2 instanceof LeftRightAtom && parent2.rightDelim === "?" && model.at(model.position).isLastSibling && /^[)}\]|]$/.test(keystroke)) {
@@ -421,6 +433,7 @@ export function onKeystroke(
   else if (shortcut) {
     const style = computeInsertStyle(mathfield);
     model.setState(buffer[stateIndex].state);
+    visualTexRestoreTemplateRelations(model, buffer[stateIndex].templateRelations);
     let keystrokes = buffer[buffer.length - 1].keystrokes;
     keystrokes = keystrokes.slice(shortcutLength - 1);
     for (const c of keystrokes) {
@@ -431,6 +444,7 @@ export function onKeystroke(
     }
     mathfield.snapshot(`insert-shortcut`);
     model.setState(buffer[stateIndex].state);
+    visualTexRestoreTemplateRelations(model, buffer[stateIndex].templateRelations);
     model.deferNotifications(
       {
         content: true,
@@ -441,6 +455,8 @@ export function onKeystroke(
       () => {
         ModeEditor.insert(model, shortcut, { format: "latex", style });
         removeIsolatedSpace(mathfield.model);
+        // x-> before a template's \to: past it (template-relations.ts); the typed sequence is used up
+        if (visualTexTypeOverTemplateRelation(model)) mathfield.flushInlineShortcutBuffer();
         if (shortcut.endsWith(" ")) {
           mathfield.switchMode("text");
           ModeEditor.insert(model, " ", { style, mode: "text" });
@@ -1448,14 +1464,15 @@ export function visualTexAutoExitScriptAfterDirectInput(mathfield: _Mathfield, a
   if (mathfield.visualTexCompositionCommit) return false;
   const key = visualTexScriptAutoExitKey(mathfield, atom);
   if (!key) return false;
-  let consumed = mathfield.visualTexConsumedScriptAutoExitKeys;
-  if (!consumed) {
-    consumed = /* @__PURE__ */ new WeakSet();
-    mathfield.visualTexConsumedScriptAutoExitKeys = consumed;
-  }
+  if (key.visualTexBracedScript) return false;
+  const consumed = (mathfield.visualTexConsumedScriptAutoExitKeys ??= new WeakSet());
   if (consumed.has(key)) return false;
   consumed.add(key);
-  const parent = atom?.parent;
+  return visualTexLeaveScript(mathfield, atom!);
+}
+/** The caret goes from the script holding `atom` to the empty script beside it, else after the scripts. */
+function visualTexLeaveScript(mathfield: _Mathfield, atom: Atom): boolean {
+  const parent = atom.parent;
   if (!parent || !parent.parent) return false;
   const model = mathfield.model;
   const previousPosition = model.position;
@@ -1478,7 +1495,55 @@ export function visualTexAutoExitScriptAfterDirectInput(mathfield: _Mathfield, a
   return true;
 }
 
+/** A typed "{" without its "}" at the atom's left, in its slot or around it up to `top` (the whole formula without) */
+function visualTexHasOpenBrace(atom: Atom, top?: Atom | null): boolean {
+  let current = atom;
+  while (current.parent) {
+    let closed = 0;
+    for (let item: Atom | undefined = current; item; item = item.leftSibling) {
+      if (item.type === "mclose" && item.value === "\\rbrace") closed += 1;
+      else if (item.type === "mopen" && item.value === "\\lbrace" && closed-- === 0) return true;
+    }
+    const parent: Atom = current.parent;
+    if (parent === top) return false;
+    if (parent instanceof LeftRightAtom && parent.leftDelim === "\\lbrace" && (parent.rightDelim === "?" || parent.rightDelim === "."))
+      return true;
+    current = parent;
+  }
+  return false;
+}
+/**
+ * Braces typed around a script are LaTeX's, not signs: x_{ij}. "{" in an empty script keeps the caret there until "}"
+ * (no exit after one character); "}" at the script's end leaves it. A second "{" is the sign (2^{{a,b}}), and so is a
+ * "}" that closes a brace typed before. False: the character is typed as any other.
+ */
+function visualTexScriptBrace(mathfield: _Mathfield, c: string): boolean {
+  if (c !== "{" && c !== "}") return false;
+  const model = mathfield.model;
+  if (model.mode !== "math" || (!model.selectionIsCollapsed && !model.selectionIsPlaceholder)) return false;
+  let atom = model.at(model.position);
+  // a formula read again (undo, an upright conversion) holds the script's content in a bare group
+  while (atom.isLastSibling && visualTexIsWrapper(atom.parent)) atom = atom.parent!;
+  const { parent, parentBranch: branch } = atom;
+  if (!parent || (branch !== "superscript" && branch !== "subscript")) return false;
+  const items = parent.branch(branch) ?? [];
+  const start = items[0];
+  if (!start) return false;
+  if (c === "{") {
+    if (start.visualTexBracedScript || !items.every((item) => item.type === "first" || item.type === "placeholder")) return false;
+    start.visualTexBracedScript = true;
+    return true;
+  }
+  if (!atom.isLastSibling || visualTexHasOpenBrace(model.at(model.position), start.visualTexBracedScript ? parent : null)) return false;
+  start.visualTexBracedScript = false;
+  return visualTexLeaveScript(mathfield, atom);
+}
+
 function insertMathModeChar(mathfield: _Mathfield, c: string): void {
+  if (visualTexScriptBrace(mathfield, c)) {
+    mathfield.dirty = true;
+    return;
+  }
   const model = mathfield.model;
   if (!/\d/.test(c)) formatScientificNotationIfApplicable(mathfield);
   // VisualTeX editing core: Space is a visible space (a word space beside
@@ -1539,6 +1604,12 @@ function insertMathModeChar(mathfield: _Mathfield, c: string): void {
     selectionMode: wasPlaceholderSelected ? "after" : "placeholder"
   }))
     return;
+  // = before a template's own = (\sum_{i|=□}): past it, into the next slot (template-relations.ts)
+  if (visualTexTypeOverTemplateRelation(model)) {
+    mathfield.flushInlineShortcutBuffer();
+    mathfield.snapshot("insert-mrel");
+    return;
+  }
   const visualTexInsertedAtom = model.at(model.position);
   if (visualTexInsertedAtom && (pendingPlaceholder?.slot || visualTexInheritedStructuralSlot)) {
     visualTexInsertedAtom.visualTexStructuralSlot = pendingPlaceholder?.slot || visualTexInheritedStructuralSlot;

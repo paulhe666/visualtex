@@ -20,6 +20,46 @@ function Assert-SameDirectory([string]$ExpectedDirectory, [Reflection.Assembly]$
     }
 }
 
+# Microsoft's own files, taken from third-party NuGet packages: only these exact copies are shipped.
+$interopHashes = @{
+    "office.dll" = "DC1C9337435FA37201DBB8C012E0397E0A1BAE7273305CA397FEED566BA0F9E9"
+    "Microsoft.Vbe.Interop.dll" = "A8F8AB6C63C8D4471D158010F18CB24D4D2CCEA495A160CDCEF95A96183FFC6A"
+    "stdole.dll" = "C7A20CE91EE39E35BBABF30D3C870B0FEA62C878DFCD01F536A94865AF5FE44D"
+}
+
+# Every assembly the add-in needs, directly or through another one, is part of .NET Framework or of the
+# package. Loading cannot show this on a PC with Microsoft Office, whose GAC supplies office.dll.
+function Assert-PackagedDependencies([string]$AssemblyPath) {
+    $directory = Split-Path -Parent $AssemblyPath
+    $frameworkDirectory = [Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory()
+    $wxs = [xml](Get-Content -LiteralPath (Join-Path $root "src-windows\VisualTeX.WindowsOffice.Installer\Package.wxs") -Raw)
+    $packaged = @($wxs.GetElementsByTagName("File") | ForEach-Object { ($_.GetAttribute("Source") -split "\\")[-1] })
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    $queue = New-Object System.Collections.Queue
+    $queue.Enqueue($AssemblyPath)
+    while ($queue.Count -gt 0) {
+        $path = [string]$queue.Dequeue()
+        $assembly = [Reflection.Assembly]::ReflectionOnlyLoadFrom($path)
+        foreach ($reference in $assembly.GetReferencedAssemblies()) {
+            $file = $reference.Name + ".dll"
+            if (-not $seen.Add($file)) { continue }
+            $candidate = Join-Path $directory $file
+            if ($packaged -contains $file) {
+                if (-not (Test-Path -LiteralPath $candidate)) { throw "$file is packaged but was not built beside $AssemblyPath." }
+                $queue.Enqueue($candidate)
+            } elseif (-not (Test-Path -LiteralPath (Join-Path $frameworkDirectory $file))) {
+                throw "$($assembly.GetName().Name) needs $($reference.FullName), which is neither in .NET Framework nor in Package.wxs."
+            }
+        }
+    }
+    foreach ($entry in $interopHashes.GetEnumerator()) {
+        if (-not $seen.Contains($entry.Key)) { throw "$($entry.Key) was not reached from $AssemblyPath." }
+        $hash = (Get-FileHash -LiteralPath (Join-Path $directory $entry.Key) -Algorithm SHA256).Hash
+        if ($hash -ne $entry.Value) { throw "$($entry.Key) is not the accepted Microsoft file: $hash" }
+    }
+    Write-Host "$(Split-Path -Leaf $AssemblyPath): all $($seen.Count) referenced assemblies are packaged or part of .NET Framework."
+}
+
 function Invoke-DependencyProbe([string]$AssemblyPath, [string]$ClassName) {
     $AssemblyPath = (Resolve-Path $AssemblyPath).Path
     $directory = Split-Path -Parent $AssemblyPath
@@ -41,6 +81,8 @@ function Invoke-DependencyProbe([string]$AssemblyPath, [string]$ClassName) {
             throw "Required add-in dependency is missing: $candidate"
         }
     }
+
+    Assert-PackagedDependencies $AssemblyPath
 
     $addInAssembly = [Reflection.Assembly]::LoadFile($AssemblyPath)
     $addInType = $addInAssembly.GetType($ClassName, $true)

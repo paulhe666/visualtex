@@ -1662,8 +1662,10 @@ internal static class WordOmmlInsertion
                             "\r",
                             StringComparison.Ordinal))
                     {
+                        // Positions, not characters: the end of a table cell is
+                        // one position but reads as two characters.
                         var comparableLength = Math.Min(
-                            rightBoundaryBefore.Length,
+                            rightBoundaryLength,
                             Math.Max(
                                 0,
                                 content.End - (result.End + 1)));
@@ -1675,13 +1677,9 @@ internal static class WordOmmlInsertion
                             var afterText =
                                 rightAfterBreak.Text
                                 ?? string.Empty;
-                            var expected =
-                                rightBoundaryBefore.Substring(
-                                    0,
-                                    comparableLength);
-                            if (string.Equals(
+                            if (afterText.Length > 0
+                                && rightBoundaryBefore.StartsWith(
                                     afterText,
-                                    expected,
                                     StringComparison.Ordinal))
                             {
                                 transportBreak.Delete();

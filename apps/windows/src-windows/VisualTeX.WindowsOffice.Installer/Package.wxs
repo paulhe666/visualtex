@@ -83,6 +83,9 @@
       <File Id="MicrosoftBclAsync" Source="$(WordOutput)\Microsoft.Bcl.AsyncInterfaces.dll" />
       <File Id="WordInterop" Source="$(WordOutput)\Microsoft.Office.Interop.Word.dll" />
       <File Id="PowerPointInterop" Source="$(PowerPointOutput)\Microsoft.Office.Interop.PowerPoint.dll" />
+      <File Id="OfficeCoreInterop" Name="office.dll" Source="$(WordOutput)\Office.dll" />
+      <File Id="VbeInterop" Source="$(WordOutput)\Microsoft.Vbe.Interop.dll" />
+      <File Id="StdoleInterop" Source="$(WordOutput)\stdole.dll" />
       <File Id="LatinModernMathFont" Source="$(WordOutput)\latinmodern-math.otf" />
       <File Id="LatinModernMathLicense" Source="$(WordOutput)\GUST-FONT-LICENSE.txt" />
       <File Id="LatinModernMathReadme" Source="$(WordOutput)\README-Latin-Modern-Math.txt" />

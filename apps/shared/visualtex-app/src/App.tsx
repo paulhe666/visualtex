@@ -1,9 +1,10 @@
 import { ChangeEvent, Suspense, lazy, useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { useDocumentModeStore } from "./stores/documentModeStore";
 import { DocumentHistoryButtons } from "./document/DocumentControls";
-import { watchSystemOpenRequests } from "./document/documentOpenRequests";
-import { useDocumentLibraryStore } from "./document/documentLibraryApi";
+import { openInDocumentMode, watchSystemOpenRequests } from "./document/documentOpenRequests";
+import { chooseDocumentFile, chooseFormulaFile, OPEN_ACCEPT, readFileBytes, useDocumentLibraryStore } from "./document/documentLibraryApi";
+import { FORMULA_FILE_OPEN_EVENT, isDocumentJson, isJsonFile, readFormulaFile } from "./document/formulaFile";
 import {
   DOCUMENT_COPY_MARKDOWN_EVENT,
   DOCUMENT_EXPORT_PDF_EVENT,
@@ -209,7 +210,6 @@ function App() {
   const [sourceDocumentRevision, setSourceDocumentRevision] = useState(0);
   const [activeOcrProvider, setActiveOcrProviderId] =
     useState<OcrProviderId>("local");
-  const [ocrProviderLoaded, setOcrProviderLoaded] = useState(false);
   const [silentOcrEnabled, setSilentOcrEnabled] = useState(
     () => readLocalStorage(SILENT_OCR_STORAGE_KEY) === "true",
   );
@@ -398,37 +398,17 @@ function App() {
   }, [anywhereDisplayChord]);
 
   useEffect(() => {
-    if (!isOcrAvailable()) {
-      setOcrProviderLoaded(true);
-      return;
-    }
+    if (!isOcrAvailable()) return;
     let cancelled = false;
     void getOcrProviderConfiguration()
       .then((configuration) => {
         if (!cancelled) setActiveOcrProviderId(configuration.activeProvider);
       })
-      .catch(() => undefined)
-      .finally(() => {
-        if (!cancelled) setOcrProviderLoaded(true);
-      });
+      .catch(() => undefined);
     return () => {
       cancelled = true;
     };
   }, []);
-
-  useEffect(() => {
-    if (
-      !isTauriEnvironment() ||
-      !ocrProviderLoaded ||
-      activeOcrProvider !== "local"
-    ) {
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      void warmupOcrModel().catch(() => undefined);
-    }, 50);
-    return () => window.clearTimeout(timer);
-  }, [activeOcrProvider, ocrProviderLoaded]);
 
   useEffect(() => {
     if (!isTauriEnvironment()) return;
@@ -895,11 +875,7 @@ function App() {
     try {
       await copyFormulaLinesUniversal(lines, latexFormatProfile);
       addHistory(latex);
-      setToast(
-        isEn
-          ? `Copied (${latexProfileSummary})`
-          : `已复制（${latexProfileSummary}）`,
-      );
+      setToast(isEn ? "Copied" : "已复制");
       return true;
     } catch (reason) {
       setToast(
@@ -1010,15 +986,10 @@ function App() {
     window.setTimeout(() => setSavedPulse(false), 900);
   };
 
-  const openDocument = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
+  const openFormulaDocument = (document: FormulaDocument | null) => {
     try {
-      const parsed = JSON.parse(await file.text()) as FormulaDocument;
-      if (!parsed.formulas || !Array.isArray(parsed.formulas)) {
-        throw new Error("invalid");
-      }
-      openDocumentWithHistory(parsed);
+      if (!document) throw new Error("invalid");
+      openDocumentWithHistory(document);
       setSourceDocumentRevision((revision) => revision + 1);
       savedContentRef.current = documentContentKey();
       setToast(isEn ? "Formula document opened" : "公式文档已打开");
@@ -1028,10 +999,60 @@ function App() {
           ? "Unable to open: invalid file format"
           : "无法打开：文件格式不正确",
       );
-    } finally {
-      event.target.value = "";
     }
   };
+
+  // Open takes both modes' files, as in document mode: a document is handed to document mode.
+  const openChosenFile = async (file: string | File, readText: () => Promise<string>) => {
+    if (isJsonFile(typeof file === "string" ? file : file.name)) {
+      const text = await readText();
+      const formulas = readFormulaFile(text);
+      if (formulas || !isDocumentJson(text)) {
+        openFormulaDocument(formulas);
+        return;
+      }
+    }
+    openInDocumentMode([file]);
+  };
+
+  const openDocument = async (event: ChangeEvent<HTMLInputElement>) => {
+    const input = event.target;
+    const file = input.files?.[0];
+    if (!file) return;
+    try {
+      await openChosenFile(file, () => file.text());
+    } finally {
+      input.value = "";
+    }
+  };
+
+  // The app's own dialog, as in document mode: when WebView2 cannot show the file input's dialog, the page is told
+  // nothing. The file input is for the browser.
+  const chooseDocument = async () => {
+    if (!isTauriEnvironment()) {
+      fileInputRef.current?.click();
+      return;
+    }
+    try {
+      const path = await (keypadMode ? chooseFormulaFile : chooseDocumentFile)(isEn);
+      if (path) await openChosenFile(path, async () => new TextDecoder().decode(await readFileBytes(path)));
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : String(cause);
+      setToast(isEn ? `Unable to open: ${message}` : `无法打开：${message}`);
+    }
+  };
+
+  // a formula document chosen in document mode
+  const openFormulaDocumentRef = useRef(openFormulaDocument);
+  openFormulaDocumentRef.current = openFormulaDocument;
+  useEffect(() => {
+    const open = (event: Event) => {
+      flushSync(() => useDocumentModeStore.getState().setContent("formula"));
+      openFormulaDocumentRef.current((event as CustomEvent<FormulaDocument>).detail);
+    };
+    window.addEventListener(FORMULA_FILE_OPEN_EVENT, open);
+    return () => window.removeEventListener(FORMULA_FILE_OPEN_EVENT, open);
+  }, []);
 
   const confirmDiscardUnsaved = async () => {
     const { lines: currentLines } = useEditorStore.getState();
@@ -1249,7 +1270,7 @@ function App() {
         void newFormula();
       } else if (key === "o") {
         event.preventDefault();
-        fileInputRef.current?.click();
+        void chooseDocument();
       } else if (key === "s") {
         event.preventDefault();
         if (keypadMode) void handleKeypadCopy();
@@ -1590,7 +1611,7 @@ function App() {
       <input
         ref={fileInputRef}
         type="file"
-        accept=".json,.visualtex"
+        accept={OPEN_ACCEPT}
         className="visually-hidden"
         onChange={openDocument}
       />
@@ -1741,7 +1762,7 @@ function App() {
                 type="button"
                 role="menuitem"
                 onClick={() =>
-                  runMenuAction(() => fileInputRef.current?.click())
+                  runMenuAction(() => void chooseDocument())
                 }
               >
                 <FolderOpen size={16} />

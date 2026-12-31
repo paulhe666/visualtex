@@ -1,3 +1,24 @@
+/* The sizes the panel dividers drag. Not inherited: otherwise every frame of a
+   drag recalculates the style of every element in the workspace. Rules on
+   children that use one take it with `inherit` (workspace.css). */
+@property --classic-tile-width {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 300px;
+}
+
+@property --classic-dock-height {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 240px;
+}
+
+@property --standard-panel-width {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 252px;
+}
+
 :root {
   color-scheme: light;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;

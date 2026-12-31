@@ -23,7 +23,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager, State};
 use visualtex_ocr::service::{
     self as engine_service, DownloadCancel, DownloadProgress, DownloadState, ErrorCode, LocalOcr, LocalOcrOptions,
@@ -34,6 +34,9 @@ use visualtex_ocr::{Device, Stage};
 const OCR_SETTINGS_FILE: &str = "ocr-settings.json";
 const LEGACY_CLEANUP_MARKER_FILE: &str = "ocr-legacy-cleanup.json";
 const STARTUP_WARMUP_DELAY: Duration = Duration::from_secs(15);
+/// The loaded engine is released after this long without any VisualTeX activity.
+const IDLE_RELEASE_AFTER: Duration = Duration::from_secs(30 * 60);
+const IDLE_CHECK_INTERVAL: Duration = Duration::from_secs(60);
 
 /// `<app data>/ocr-settings.json`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -203,6 +206,8 @@ pub(crate) struct OcrState {
     download: Arc<ModelDownload>,
     /// The frontend asked for a warm-up: the start-up warm-up is not needed.
     warmup_requested: Arc<AtomicBool>,
+    /// The last time VisualTeX was used, in the main app or from Office (see `start_idle_release`).
+    last_activity: Arc<Mutex<Instant>>,
 }
 
 impl Default for OcrState {
@@ -218,6 +223,7 @@ impl Default for OcrState {
             model_operation: Arc::new(AtomicBool::new(false)),
             download: Arc::new(ModelDownload::default()),
             warmup_requested: Arc::new(AtomicBool::new(false)),
+            last_activity: Arc::new(Mutex::new(Instant::now())),
         }
     }
 }
@@ -334,6 +340,10 @@ pub(crate) fn local_recognition_result(output: OcrOutput) -> OcrRecognitionResul
         ),
         blocks: Some(blocks),
     }
+}
+
+fn idle_release_due(status: &engine_service::OcrStatus, idle: Duration) -> bool {
+    status.loaded && !status.busy && idle >= IDLE_RELEASE_AFTER
 }
 
 fn request_id() -> String {
@@ -545,6 +555,7 @@ impl OcrState {
             return Err("The image is larger than the 20 MB limit".to_string());
         }
         self.require_runtime(&app)?;
+        self.note_activity();
         let engine = self.local(&app)?;
         let id = request_id();
         if engine.status().busy {
@@ -559,9 +570,11 @@ impl OcrState {
                 emit_recognition_progress(&progress_app, &progress_id, stage, message, LOCAL_OCR_MODEL)
             })
         })
-        .await
-        .map_err(|error| format!("OCR recognition task failed: {error}"))?
-        .map_err(|error| service_error_text(&error))?;
+        .await;
+        self.note_activity();
+        let output = output
+            .map_err(|error| format!("OCR recognition task failed: {error}"))?
+            .map_err(|error| service_error_text(&error))?;
         if output.formulas.is_empty() && output.markdown.trim().is_empty() {
             return Err("OCR 没有识别到公式或文字".to_string());
         }
@@ -588,7 +601,59 @@ impl OcrState {
             return Ok(());
         }
         self.warmup_requested.store(true, Ordering::SeqCst);
+        self.note_activity();
         self.warmup_inner(app).await
+    }
+
+    /// A screenshot for OCR begins: loads the engine while the user selects the area.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn warm_for_capture(&self, app: &AppHandle) {
+        let state = self.clone();
+        let app = app.clone();
+        let _ = tauri::async_runtime::spawn(async move {
+            // the recognition itself reports what is wrong
+            if let Err(error) = state.warmup(app).await {
+                platform_log(format!("OCR warm-up for a screenshot failed: {error}"));
+            }
+        });
+    }
+
+    /// VisualTeX is being used (OCR or not): the loaded engine stays.
+    pub(crate) fn note_activity(&self) {
+        *self.last_activity.lock().unwrap_or_else(|error| error.into_inner()) = Instant::now();
+    }
+
+    /// Releases the engine after `IDLE_RELEASE_AFTER` without activity. `user_active` says whether the user worked
+    /// in a VisualTeX window within the given time.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn start_idle_release(&self, user_active: fn(Duration) -> bool) {
+        let state = self.clone();
+        let _ = tauri::async_runtime::spawn(async move {
+            loop {
+                tokio::time::sleep(IDLE_CHECK_INTERVAL).await;
+                if user_active(IDLE_CHECK_INTERVAL) {
+                    state.note_activity();
+                }
+                let idle = state.last_activity.lock().unwrap_or_else(|error| error.into_inner()).elapsed();
+                if state.existing_local().is_some_and(|engine| idle_release_due(&engine.status(), idle)) {
+                    state.release_engine("no VisualTeX activity for 30 minutes").await;
+                }
+            }
+        });
+    }
+
+    /// Frees the engine's memory (after the running recognition); the next recognition loads it again.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) async fn release_engine(&self, reason: &'static str) {
+        let Some(engine) = self.existing_local() else {
+            return;
+        };
+        match tauri::async_runtime::spawn_blocking(move || engine.release()).await {
+            Ok(Ok(true)) => platform_log(format!("OCR engine released: {reason}")),
+            Ok(Ok(false)) => {}
+            Ok(Err(error)) => platform_log(format!("OCR engine could not be released: {}", service_error_text(&error))),
+            Err(error) => platform_log(format!("OCR engine release task failed: {error}")),
+        }
     }
 
     async fn warmup_inner(&self, app: AppHandle) -> Result<(), String> {
@@ -607,7 +672,9 @@ impl OcrState {
     }
 
     /// After the start-up delay: warms the engine when the local provider is active, the model is installed and the
-    /// frontend has not asked already.
+    /// frontend has not asked already. Not on Windows, where the engine takes GPU memory: it is loaded there when
+    /// an OCR begins (`warm_for_capture`, the OCR window) and released when idle.
+    #[cfg_attr(windows, allow(dead_code))]
     pub(crate) fn schedule_startup_warmup(&self, app: AppHandle) {
         let state = self.clone();
         let _ = tauri::async_runtime::spawn(async move {
@@ -1003,6 +1070,18 @@ mod local_tests {
             assert_eq!(progress_stage(stage).0, name);
             assert_ne!(progress_stage(stage).1, stage_message("unknown"));
         }
+    }
+
+    #[test]
+    fn only_a_loaded_idle_engine_is_released() {
+        let engine = LocalOcr::new(std::env::temp_dir(), LocalOcrOptions::default());
+        let mut status = engine.status();
+        assert!(!idle_release_due(&status, IDLE_RELEASE_AFTER), "nothing is loaded");
+        status.loaded = true;
+        assert!(idle_release_due(&status, IDLE_RELEASE_AFTER));
+        assert!(!idle_release_due(&status, IDLE_RELEASE_AFTER - Duration::from_secs(1)));
+        status.busy = true;
+        assert!(!idle_release_due(&status, IDLE_RELEASE_AFTER), "a recognition is running");
     }
 
     #[test]

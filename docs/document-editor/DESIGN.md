@@ -527,8 +527,10 @@ editors see plain Markdown. VisualTeX never makes itself the default program for
   spacing, not a line of the document. Read: a blank line beside an object, between it and another block, is taken
   as that spacing (never the file's first or last line).
 - Inline formula `$…$`, display formula `$$` / LaTeX / `$$`, GFM table with Pandoc's `Table: …` caption line, picture
-  `![alt](path)` (several on one line: an image line or board), footnote `[^label]` with the definitions as the
-  file's last lines, title `# …`, author / date / abstract / caption lines as text, `[toc]`, a citation its
+  `![alt](path)` (several on one line: an image line or board) with its caption on the line under it after
+  `Figure: ` (read also: `Figure 2:`, `Fig. 2.`, `图 2：`, a label ending in a colon or full stop; a file written
+  before 2026-12-15 has the caption's text alone there and the memory names it), footnote `[^label]` with the
+  definitions as the file's last lines, title `# …`, author / date / abstract lines as text, `[toc]`, a citation its
   number, a reference list `[n] entry` lines. A page command made in VisualTeX has no line in the file (decision 2
   lists page commands among what the memory keeps): the memory keeps it with the block after it (before it at the
   end; a document of nothing else has an empty line to keep it by). A file's own `\newpage`, `\pagenumbering{…}`…
@@ -556,17 +558,22 @@ editors see plain Markdown. VisualTeX never makes itself the default program for
 JSON, `{ format: "visualtex-document-memory", version: 1, settings, blocks, images }`:
 
 - `settings`: the doc node's attributes that are set (page, fonts, spacing, numbering formats).
-- `blocks`: `{ hash, occurrence, lines, nodes }` — for a run of `lines` lines whose text alone does not read as the
-  document's nodes, those nodes as ProseMirror JSON. `hash` is a 64-bit hash of the lines' text joined by `\n`;
-  `occurrence` says which of the places in the file with that text (from 0). Ids made by the editor are left out
-  unless a reference names them.
+- `blocks`: `{ hash, occurrence, lines, before, after, nodes }` — for a run of `lines` lines whose text alone does
+  not read as the document's nodes, those nodes as ProseMirror JSON. `hash` is a 64-bit hash of the lines' text
+  joined by `\n`; `occurrence` says which of the places in the file with that text (from 0); `before` / `after` are
+  the hashes of the two nearest rows with text on each side (nearest first; fewer at the file's start or end). Ids
+  made by the editor are left out unless a reference names them.
 - `images`: image key → path, for the pictures the blocks show.
 
 How entries are made: the writer reads its own text back as the text alone would read and compares, run by run,
 with the document; every run that differs gets an entry. So the file and the memory together are the document by
 construction, and a document that needs no memory has none. Read: an entry is applied where its lines still stand
 as whole blocks; a line another program rewrote no longer has its text, so its entry finds no place and is dropped
-(the rest stays). Two equal lines are told apart by `occurrence` only.
+(the rest stays). Where the text stands in several places (another program copied a line), the entry goes to the
+place whose neighbours, in their order, are most like `before` / `after` (a file edge where it was counts as one),
+the nearest to `occurrence` among equals; when no place has any of them, or the record has none (written before
+2026-12-15), `occurrence` alone. So a copied line never takes the formatting of the line it copies, and an entry
+whose earlier twin was deleted still finds its own line.
 
 Where it is kept (`document_files.rs`): for a document of the documents folder, `.visualtex/<relative path>.json`
 in that folder (hidden); for a file elsewhere, the app's data folder (`documents/memory/<uuid>.json`, indexed in

@@ -1,6 +1,7 @@
 using System.Text;
 using System.Xml;
 using System.Xml.Linq;
+using VisualTeX.WindowsOffice.VstoShared;
 
 namespace VisualTeX.PowerPointVsto;
 
@@ -48,10 +49,10 @@ internal static class PowerPointMathClipboard
     private const string DrawingPart = "clipboard/drawings/drawing1.xml";
 
     internal static List<KeyValuePair<string, string>> EditEntries(string omml, double fontSize, string zone,
-        string? language = null)
+        string? language = null, string? mathFont = null)
     {
         const string drawingPart = DrawingPart;
-        var entries = Entries(omml, fontSize, display: false, language);
+        var entries = Entries(omml, fontSize, display: false, language, mathFont);
         var slot = entries.FindIndex(entry => entry.Key == drawingPart);
         var drawing = entries[slot].Value;
         var start = drawing.IndexOf("<a14:m>", StringComparison.Ordinal);
@@ -86,15 +87,20 @@ internal static class PowerPointMathClipboard
     // Equation takes it from the text at the caret. Without it PowerPoint picks
     // run languages itself; next to text saved by WPS it tagged digits and
     // operators Arabic, which WPS then draws mirrored (a ≥ shows as ≤).
+    // mathFont: WPS Presentation's "WPS 公式字体" (null: Cambria Math, PowerPoint's only math font that survives
+    // reopening a presentation): a run whose font is missing or is a math font takes it; a run in a text font
+    // (\text, \mathrm number prefixes) keeps it, as WordOmmlMathFontPolicy.AlignRunFonts does for WPS Writer.
     internal static List<KeyValuePair<string, string>> Entries(string omml, double fontSize, bool display,
-        string? language = null)
+        string? language = null, string? mathFont = null)
     {
         if (double.IsNaN(fontSize) || double.IsInfinity(fontSize) || fontSize < 1 || fontSize > 512)
             throw new InvalidDataException("Invalid native equation font size");
         if (language is not null && (language.Length == 0 || !language.All(c => char.IsLetterOrDigit(c) || c == '-')))
             throw new InvalidDataException("Invalid native equation language");
         var size = (long)Math.Round(fontSize * 100.0, MidpointRounding.AwayFromZero);
-        var math = Serialize(Parse(omml), size, language);
+        if (mathFont is not null && !WordOmmlMathFontPolicy.IsMathFontFamily(mathFont))
+            throw new InvalidDataException("The native equation font must be a math font");
+        var math = Serialize(Parse(omml), size, language, mathFont);
         var paragraphs = new StringBuilder("<a:p>");
         if (display) paragraphs.Append("<a:pPr algn=\"ctr\"><a:buNone/></a:pPr>");
         paragraphs.Append("<a14:m><m:oMathPara><m:oMathParaPr><m:jc m:val=\"centerGroup\"/></m:oMathParaPr>")
@@ -211,7 +217,7 @@ internal static class PowerPointMathClipboard
         node.Children.FirstOrDefault(child => child.Name == name)?
             .Attributes.Where(a => a.Key == key).Select(a => a.Value).FirstOrDefault();
 
-    private static string RunProperties(Node? word, long size, string? language)
+    private static string RunProperties(Node? word, long size, string? language, string? mathFont)
     {
         var flags = new StringBuilder();
         if (word is not null)
@@ -239,6 +245,7 @@ internal static class PowerPointMathClipboard
                  })
         {
             var font = (word is null ? null : Property(word, "w:rFonts", key)) ?? fallback;
+            if (mathFont is not null && key == "w:ascii" && WordOmmlMathFontPolicy.IsMathFontFamily(font)) font = mathFont;
             if (font is not null) xml.Append('<').Append(tag).Append(" typeface=\"").Append(Escape(font)).Append("\"/>");
         }
         return xml.Append("</a:rPr>").ToString();
@@ -256,10 +263,10 @@ internal static class PowerPointMathClipboard
         "m:subHide", "m:supHide", "m:transp", "m:wrapRight", "m:zeroAsc", "m:zeroDesc", "m:zeroWid",
     };
 
-    private static string Serialize(Node node, long size, string? language)
+    private static string Serialize(Node node, long size, string? language, string? mathFont)
     {
         if (node.Text is not null) return Escape(node.Text);
-        if (node.Name == "w:rPr") return RunProperties(node, size, language);
+        if (node.Name == "w:rPr") return RunProperties(node, size, language, mathFont);
         if (!node.Name.StartsWith("m:", StringComparison.Ordinal))
             throw new InvalidDataException($"Unsupported element in native math: {node.Name}");
         var xml = new StringBuilder("<").Append(node.Name);
@@ -278,10 +285,10 @@ internal static class PowerPointMathClipboard
         {
             if (node.Name == "m:r" && !inserted && child.Name != "m:rPr" && child.Text is null)
             {
-                xml.Append(RunProperties(null, size, language));
+                xml.Append(RunProperties(null, size, language, mathFont));
                 inserted = true;
             }
-            xml.Append(Serialize(child, size, language));
+            xml.Append(Serialize(child, size, language, mathFont));
         }
         return xml.Append("</").Append(node.Name).Append('>').ToString();
     }

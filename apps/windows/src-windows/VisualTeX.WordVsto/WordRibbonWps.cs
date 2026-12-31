@@ -105,6 +105,10 @@ public sealed partial class ThisAddIn
           <button id="VisualTeX.WordVsto.RepairDisplayFormulas" label="修复&#10;行间公式" size="large" enableLineBreak="true" screentip="修复行间公式" imageMso="CenterAlignTabs" onAction="OnRepairDisplayFormulas" />
           <button id="VisualTeX.WordVsto.RepairInlineBaselines" label="修复&#10;公式偏移" size="large" enableLineBreak="true" screentip="扫描并修复行内公式垂直偏移" supertip="扫描全文中的 MathType / VisualTeX 行内公式；VisualTeX 公式按自身保存的渲染基线校准，MathType 公式按文档稳定基线检测上浮或下沉。确认后仅修复垂直偏移，不修改公式内容、字号、编号或引用。" imageMso="VAlignCenter" onAction="OnRepairInlineFormulaBaselines" />
           <button id="VisualTeX.WordVsto.RepairMathTypeDisplays" label="修复&#10;公式显示" size="large" enableLineBreak="true" screentip="用 MathType 自身排版重新生成公式图像" supertip="扫描全文 MathType 公式，按公式原有数据重新生成显示图像，修复缺少 MathType 字体时出现的错误符号。只替换显示图像并按 MathType 基线重新对齐，公式数据、编号和引用保持不变。" imageMso="exporttopicture32" onAction="OnRepairMathTypeDisplays" />
+          <menu id="VisualTeX.WordVsto.ResetFormulaScale" label="恢复&#10;原始比例" size="large" enableLineBreak="true" screentip="恢复公式原始比例" supertip="把文档中被拉伸变形的 MathType / VisualTeX 公式恢复为原始大小和基线，公式内容、字号、编号和引用保持不变，撤销一次即可全部还原。" imageMso="Refresh" getEnabled="GetFormulaKindFontSizeEnabled">
+            <button id="VisualTeX.WordVsto.ResetFormulaScaleSelection" label="所选公式" onAction="OnResetFormulaScaleSelection" />
+            <button id="VisualTeX.WordVsto.ResetFormulaScaleDocument" label="全文公式" onAction="OnResetFormulaScaleDocument" />
+          </menu>
         </group>
       </tab>
     </tabs>
@@ -199,6 +203,10 @@ public sealed partial class ThisAddIn
           <button id="VisualTeX.WordVsto.RepairDisplayFormulas" label="Repair Display &#10;Formulas" size="large" enableLineBreak="true" screentip="Repair Display Formulas" imageMso="CenterAlignTabs" onAction="OnRepairDisplayFormulas" />
           <button id="VisualTeX.WordVsto.RepairInlineBaselines" label="Repair Formula &#10;Baselines" size="large" enableLineBreak="true" screentip="Scan and repair inline equation offsets" supertip="Scan the inline MathType / VisualTeX equations of the document; VisualTeX equations are calibrated from their own saved render baseline, MathType equations against a stable document baseline. After you confirm, only their vertical offsets are repaired, not content, size, numbers or references." imageMso="VAlignCenter" onAction="OnRepairInlineFormulaBaselines" />
           <button id="VisualTeX.WordVsto.RepairMathTypeDisplays" label="Repair Formula &#10;Display" size="large" enableLineBreak="true" screentip="Redraw MathType equation pictures with MathType's own layout" supertip="Scan the MathType equations of the document and redraw their pictures from their data, fixing wrong symbols drawn when MathType fonts were missing. Only the pictures are replaced and realigned on MathType's baseline; equation data, numbers and references stay as they are." imageMso="exporttopicture32" onAction="OnRepairMathTypeDisplays" />
+          <menu id="VisualTeX.WordVsto.ResetFormulaScale" label="Reset &#10;Proportions" size="large" enableLineBreak="true" screentip="Reset equation proportions" supertip="Gives MathType and VisualTeX formulas that were stretched in the document their original size and baseline again. Content, font size, numbering and references stay unchanged; one Undo brings everything back." imageMso="Refresh" getEnabled="GetFormulaKindFontSizeEnabled">
+            <button id="VisualTeX.WordVsto.ResetFormulaScaleSelection" label="Selected Formulas" onAction="OnResetFormulaScaleSelection" />
+            <button id="VisualTeX.WordVsto.ResetFormulaScaleDocument" label="All Formulas" onAction="OnResetFormulaScaleDocument" />
+          </menu>
         </group>
       </tab>
     </tabs>

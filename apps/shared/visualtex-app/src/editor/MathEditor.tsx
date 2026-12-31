@@ -27,6 +27,7 @@ import {
 import { toPortableBoldLatex } from "../clipboard/portableBoldLatex";
 import { storedLatexToUser } from "../math/examZhSymbols";
 import { formatLatexSourceForEditor } from "../source-editor/latexSourceEditorSupport";
+import { templateForSelection } from "./templateForSelection";
 import type {
   CommandSource,
   LatexCommand,
@@ -644,26 +645,6 @@ interface EditorScrollSnapshot {
   anchorOffset: number;
   scrollTop: number;
 }
-
-function replaceTextualPlaceholder(
-  latex: string,
-  targetIndex: number,
-  replacement: string,
-) {
-  let index = 0;
-  let replaced = false;
-  const value = latex.replace(/\\placeholder\{\}/g, (placeholder) => {
-    if (index !== targetIndex) {
-      index += 1;
-      return placeholder;
-    }
-    index += 1;
-    replaced = true;
-    return replacement;
-  });
-  return replaced ? value : null;
-}
-
 
 const BASE_FORMULA_FONT_SIZE = 54;
 
@@ -1531,75 +1512,6 @@ function previousExpressionSelection(field: MathfieldElement) {
     latex: selectedLatex,
     selection: captureSelection(field),
   };
-}
-
-function templateForSelection(
-  command: LatexCommand,
-  selectedLatex: string,
-): string {
-  if (!selectedLatex) return command.insertTemplate;
-
-  switch (command.id) {
-    case "scripts":
-      return selectedLatex + "_{\\placeholder{}}^{\\placeholder{}}";
-    case "lower-script":
-    case "subscript":
-      return selectedLatex + "_{\\placeholder{}}";
-    case "upper-script":
-    case "power":
-      return selectedLatex + "^{\\placeholder{}}";
-    case "degree":
-      return selectedLatex + "^{\\circ}";
-    case "overset":
-    case "underset":
-    case "stackrel":
-    case "stackbin":
-      return (
-        replaceTextualPlaceholder(command.insertTemplate, 1, selectedLatex) ??
-        command.insertTemplate
-      );
-    case "overunderset":
-      return (
-        replaceTextualPlaceholder(command.insertTemplate, 2, selectedLatex) ??
-        command.insertTemplate
-      );
-    case "sum":
-    case "series":
-      return "\\sum_{\\placeholder{}}^{\\placeholder{}} " + selectedLatex;
-    case "prod":
-    case "productseries":
-      return "\\prod_{\\placeholder{}}^{\\placeholder{}} " + selectedLatex;
-    case "int":
-      return "\\int_{\\placeholder{}}^{\\placeholder{}} " + selectedLatex + "\\,\\mathrm{d}\\placeholder{}";
-    case "intplain":
-      return "\\int " + selectedLatex + "\\,\\mathrm{d}\\placeholder{}";
-    case "lineintegral":
-      return "\\int_{C} " + selectedLatex + "\\,\\mathrm{d}s";
-    case "surfaceintegral":
-      return "\\iint_{S} " + selectedLatex + "\\,\\mathrm{d}S";
-    case "volumeintegral":
-      return "\\iiint_{V} " + selectedLatex + "\\,\\mathrm{d}V";
-    case "closed-surface-integral":
-      return "\\oiint_{S} " + selectedLatex + "\\,\\mathrm{d}S";
-    case "closed-volume-integral":
-      return "\\oiiint_{V} " + selectedLatex + "\\,\\mathrm{d}V";
-    case "frac":
-    case "smallfrac":
-    case "displayfrac":
-      return command.command + "{" + selectedLatex + "}{\\placeholder{}}";
-    case "sqrt":
-      return "\\sqrt{" + selectedLatex + "}";
-    case "parentheses":
-      return "\\left(" + selectedLatex + "\\right)";
-    case "brackets":
-      return "\\left[" + selectedLatex + "\\right]";
-    case "braces":
-      return "\\left\\{" + selectedLatex + "\\right\\}";
-    case "absolute":
-      return "\\left|" + selectedLatex + "\\right|";
-    default:
-      return command.insertTemplate.replace("\\placeholder{}", selectedLatex);
-  }
 }
 
 /** What a command inserts at the field's selection (computed once per insertion, before any attempt). */
@@ -4226,13 +4138,15 @@ export const MathEditor = forwardRef<MathEditorHandle, Props>(
 
       const targetLine =
         before.lines.find((line) => line.id === lineId) ?? currentLine;
+      // a new multi-line formula starts as the format menu says; the single line's own wrapper does not go around it
+      const displayStyle = isMultilineFormulaLatex(targetLine.latex) ? targetLine.displayStyle : "default";
       const after: ReplaceDocumentEntry["after"] = {
         ...before,
         lines: replacesDocument
-          ? [{ ...targetLine, latex: afterLatex, mode: "display" }]
+          ? [{ ...targetLine, latex: afterLatex, mode: "display", displayStyle }]
           : before.lines.map((line) =>
               line.id === lineId
-                ? { ...line, latex: afterLatex, mode: "display" }
+                ? { ...line, latex: afterLatex, mode: "display", displayStyle }
                 : { ...line },
             ),
         activeLineId: lineId,

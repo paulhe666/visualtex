@@ -4633,7 +4633,8 @@ internal static class WordNumberedTableDisplay
             typing = paragraph.Range;
             if (typing.Start != position + 1)
                 throw new InvalidDataException("Word moved the display continuation outside its captured boundary.");
-            return NormalizeBodyTypingParagraph(document, typing, bodyFormatting, allowInsideTable: inTable);
+            return NormalizeBodyTypingParagraph(document, typing, bodyFormatting, allowInsideTable: inTable,
+                splitFromFormula: true);
         }
         finally
         {
@@ -4642,11 +4643,15 @@ internal static class WordNumberedTableDisplay
         }
     }
 
+    // splitFromFormula: the paragraph was just split off the formula's own. It has
+    // the frame of the text around it, and a bookmark on it is the split
+    // paragraph's; neither makes the empty line someone else's.
     private static bool IsPlainNativeOmmlBodyParagraph(
         Document document,
         Range paragraphRange,
         bool allowCompactTailBookmark,
-        bool allowInsideTable = false)
+        bool allowInsideTable = false,
+        bool splitFromFormula = false)
     {
         Tables? tables = null;
         InlineShapes? shapes = null;
@@ -4672,13 +4677,19 @@ internal static class WordNumberedTableDisplay
                 || shapes.Count != 0
                 || maths.Count != 0
                 || fields.Count != 0
-                || frames.Count != 0
+                || (frames.Count != 0 && !splitFromFormula)
                 || controls.Count != 0)
                 return false;
+            if (splitFromFormula) return true;
             bookmarks = paragraphRange.Bookmarks;
             for (var index = 1; index <= bookmarks.Count; index++)
             {
                 Release(bookmark); bookmark = bookmarks[index];
+                // A bookmark around a stretch of text that began before this
+                // paragraph and covers it (often the whole document) does not
+                // mark the empty line itself.
+                if (bookmark.Start < paragraphRange.Start && bookmark.End >= paragraphRange.End)
+                    continue;
                 if (!allowCompactTailBookmark
                     || !string.Equals(
                         bookmark.Name,
@@ -4731,7 +4742,8 @@ internal static class WordNumberedTableDisplay
         Document document,
         Range paragraphRange,
         WordCharacterFormatting bodyFormatting,
-        bool allowInsideTable = false)
+        bool allowInsideTable = false,
+        bool splitFromFormula = false)
     {
         Bookmarks? bookmarks = null;
         Bookmark? bookmark = null;
@@ -4741,7 +4753,7 @@ internal static class WordNumberedTableDisplay
         try
         {
             if (!IsPlainNativeOmmlBodyParagraph(document, paragraphRange, allowCompactTailBookmark: true,
-                    allowInsideTable: allowInsideTable))
+                    allowInsideTable: allowInsideTable, splitFromFormula: splitFromFormula))
                 throw new InvalidDataException("The typing continuation is not an empty, unowned body paragraph.");
             bookmarks = document.Bookmarks;
             if (bookmarks.Exists(CompactTypingTailBookmarkName))

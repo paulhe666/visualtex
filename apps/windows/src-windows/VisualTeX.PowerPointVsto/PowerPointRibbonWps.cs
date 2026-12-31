@@ -79,7 +79,13 @@ public sealed partial class ThisAddIn
               <comboBox id="VisualTeX.PowerPointVsto.DisplayFontSize" label="行间" sizeString="初号（42 磅）" screentip="行间公式字号" supertip="选择字号后，当前演示文稿中所有行间公式立即改为这个字号，可撤销；之后 LaTeX 重绘和格式转换生成的行间公式也使用这个字号。选“跟随正文”不改动现有公式。" getText="GetFormulaKindFontSizeText" getEnabled="GetFormulaKindFontSizeEnabled" onChange="OnFormulaKindFontSizeChanged">
                 __DISPLAY_FONT_SIZE_ITEMS__
               </comboBox>
-              <labelControl id="VisualTeX.PowerPointVsto.KindSizeRow3" label="　" />
+              <menu id="VisualTeX.PowerPointVsto.OmmlMathFont" label="WPS 公式字体" imageMso="batch_set_font_kd" tag="menu" screentip="WPS 公式字体" supertip="VisualTeX 写入 WPS 公式（OMML）时使用的数学字体：所选字体用于之后 VisualTeX 插入、编辑、转换或重绘得到的 WPS 公式，已有公式在再次编辑后改用它。与 WPS 文字和 Word 的公式字体是同一个设置。" getEnabled="GetOmmlMathFontEnabled">
+                <toggleButton id="VisualTeX.PowerPointVsto.OmmlMathFontFollow" label="跟随文档（不更改）" tag="follow" screentip="跟随文档" supertip="VisualTeX 不指定字体，WPS 公式使用 Cambria Math（默认）。" getEnabled="GetOmmlMathFontEnabled" getPressed="GetOmmlMathFontPressed" onAction="OnOmmlMathFontChanged" />
+                <toggleButton id="VisualTeX.PowerPointVsto.OmmlMathFontCambria" label="Cambria Math" tag="cambria" screentip="Cambria Math" supertip="Office 默认的数学字体。" getEnabled="GetOmmlMathFontEnabled" getPressed="GetOmmlMathFontPressed" onAction="OnOmmlMathFontChanged" />
+                <toggleButton id="VisualTeX.PowerPointVsto.OmmlMathFontStix" getLabel="GetOmmlMathFontLabel" tag="stix" screentip="STIX Two Math（内置）" supertip="VisualTeX 自带的 STIX Two Math（官方 TrueType 版，Times 风格）。" getEnabled="GetOmmlMathFontEnabled" getPressed="GetOmmlMathFontPressed" onAction="OnOmmlMathFontChanged" />
+                <toggleButton id="VisualTeX.PowerPointVsto.OmmlMathFontTermes" getLabel="GetOmmlMathFontLabel" tag="termes" screentip="TeX Gyre Termes Math（内置）" supertip="VisualTeX 自带的 TeX Gyre Termes Math（Times 风格，接近 LaTeX 的 newtxmath）。" getEnabled="GetOmmlMathFontEnabled" getPressed="GetOmmlMathFontPressed" onAction="OnOmmlMathFontChanged" />
+                <toggleButton id="VisualTeX.PowerPointVsto.OmmlMathFontLatinModern" getLabel="GetOmmlMathFontLabel" tag="latin-modern" screentip="Latin Modern Math（内置）" supertip="VisualTeX 自带的 Latin Modern Math。" getEnabled="GetOmmlMathFontEnabled" getPressed="GetOmmlMathFontPressed" onAction="OnOmmlMathFontChanged" />
+              </menu>
             </box>
           </box>
         </group>
@@ -158,7 +164,13 @@ public sealed partial class ThisAddIn
               <comboBox id="VisualTeX.PowerPointVsto.DisplayFontSize" label="Display" sizeString="Follow Text" screentip="Display formula size" supertip="Once chosen, every display formula of the current presentation takes this size at once (undoable), and LaTeX redraw and format conversion give their new ones this size. Follow Text leaves existing formulas as they are." getText="GetFormulaKindFontSizeText" getEnabled="GetFormulaKindFontSizeEnabled" onChange="OnFormulaKindFontSizeChanged">
                 __DISPLAY_FONT_SIZE_ITEMS__
               </comboBox>
-              <labelControl id="VisualTeX.PowerPointVsto.KindSizeRow3" label="　" />
+              <menu id="VisualTeX.PowerPointVsto.OmmlMathFont" label="WPS Equation Font" imageMso="batch_set_font_kd" tag="menu" screentip="WPS equation font" supertip="The math font of the WPS equations (OMML) VisualTeX writes: the chosen font is used for the WPS equations VisualTeX inserts, edits, converts or redraws from now on; an existing equation takes it when it is edited again. The same setting as the equation font of WPS Writer and Word." getEnabled="GetOmmlMathFontEnabled">
+                <toggleButton id="VisualTeX.PowerPointVsto.OmmlMathFontFollow" label="Follow Document (No Change)" tag="follow" screentip="Follow document" supertip="VisualTeX names no font; WPS equations use Cambria Math (default)." getEnabled="GetOmmlMathFontEnabled" getPressed="GetOmmlMathFontPressed" onAction="OnOmmlMathFontChanged" />
+                <toggleButton id="VisualTeX.PowerPointVsto.OmmlMathFontCambria" label="Cambria Math" tag="cambria" screentip="Cambria Math" supertip="Office's default math font." getEnabled="GetOmmlMathFontEnabled" getPressed="GetOmmlMathFontPressed" onAction="OnOmmlMathFontChanged" />
+                <toggleButton id="VisualTeX.PowerPointVsto.OmmlMathFontStix" getLabel="GetOmmlMathFontLabel" tag="stix" screentip="STIX Two Math (bundled)" supertip="The STIX Two Math that ships with VisualTeX (the official TrueType build, Times-style)." getEnabled="GetOmmlMathFontEnabled" getPressed="GetOmmlMathFontPressed" onAction="OnOmmlMathFontChanged" />
+                <toggleButton id="VisualTeX.PowerPointVsto.OmmlMathFontTermes" getLabel="GetOmmlMathFontLabel" tag="termes" screentip="TeX Gyre Termes Math (bundled)" supertip="The TeX Gyre Termes Math that ships with VisualTeX (Times-style, close to LaTeX's newtxmath)." getEnabled="GetOmmlMathFontEnabled" getPressed="GetOmmlMathFontPressed" onAction="OnOmmlMathFontChanged" />
+                <toggleButton id="VisualTeX.PowerPointVsto.OmmlMathFontLatinModern" getLabel="GetOmmlMathFontLabel" tag="latin-modern" screentip="Latin Modern Math (bundled)" supertip="The Latin Modern Math that ships with VisualTeX." getEnabled="GetOmmlMathFontEnabled" getPressed="GetOmmlMathFontPressed" onAction="OnOmmlMathFontChanged" />
+              </menu>
             </box>
           </box>
         </group>

@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$ExpectedAppVersion = "1.3.3",
+    [string]$ExpectedAppVersion = "1.3.4",
     [string]$ExpectedOfficeMsiVersion = "1.0.43.0"
 )
 

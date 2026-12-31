@@ -19,6 +19,8 @@ export type ModelState = {
   content: AtomJson;
   selection: Selection;
   mode: ParseMode;
+  /** VisualTeX: offsets of the scripts a typed "{" opened (visualtex-core restore.ts) */
+  visualTexBracedScripts?: number[];
 };
 
 export type GetAtomOptions = {

@@ -14,6 +14,8 @@ export interface CaretSnapshot {
   position: number;
   anchor: number;
   collapsed: boolean;
+  /** Offsets of the scripts around the caret that a typed "{" opened and no "}" closed yet (CoreAtom.visualTexBracedScript). */
+  bracedScripts: number[];
 }
 
 function branchOf(atom: CoreAtom): string {
@@ -38,8 +40,33 @@ function describeAll(model: CoreModel): string[] {
   return out;
 }
 
+/** The offsets of the scripts around the caret still open by a typed "{". */
+export function bracedScriptOffsets(model: CoreModel): number[] {
+  const out: number[] = [];
+  for (let atom = model.at(model.position); atom?.parent; atom = atom.parent) {
+    if (atom.parentBranch !== "superscript" && atom.parentBranch !== "subscript") continue;
+    const start = atom.parent.branch(atom.parentBranch)?.[0];
+    if (start?.visualTexBracedScript) out.push(model.offsetOf(start));
+  }
+  return out;
+}
+
+/** Mark the scripts starting at these offsets as open by a typed "{" (atoms made anew carry no mark). */
+export function markBracedScripts(model: CoreModel, offsets: readonly number[]): void {
+  for (const offset of offsets) {
+    const atom = offset >= 0 ? model.at(offset) : undefined;
+    if (atom?.type === "first" && (atom.parentBranch === "superscript" || atom.parentBranch === "subscript")) atom.visualTexBracedScript = true;
+  }
+}
+
 export function captureCaret(model: CoreModel): CaretSnapshot {
-  return { atoms: describeAll(model), position: model.position, anchor: model.anchor, collapsed: model.selectionIsCollapsed };
+  return {
+    atoms: describeAll(model),
+    position: model.position,
+    anchor: model.anchor,
+    collapsed: model.selectionIsCollapsed,
+    bracedScripts: bracedScriptOffsets(model),
+  };
 }
 
 /** For each old offset, the new offset of the same atom (-1: rewritten), by a longest common subsequence. */
@@ -70,6 +97,7 @@ function carry(map: number[], offset: number, newLast: number): number {
 /** Put the caret (a selection collapses to its moving end) where the snapshot's caret went. */
 export function restoreCaret(model: CoreModel, snapshot: CaretSnapshot): boolean {
   const map = align(snapshot.atoms, describeAll(model));
+  markBracedScripts(model, snapshot.bracedScripts.map((offset) => map[offset] ?? -1));
   let target = Math.min(carry(map, snapshot.position, model.lastOffset), model.lastOffset);
   const stops = allowedStops(model);
   if (!stops.includes(target)) {

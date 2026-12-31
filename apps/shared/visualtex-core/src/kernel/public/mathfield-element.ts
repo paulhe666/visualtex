@@ -56,6 +56,7 @@ import {
   visualTexInsertIntoSourceWrapper,
   visualTexJudgeKeystroke,
 } from '../editor-mathfield/keyboard-input';
+import { visualTexAllAtoms, visualTexMarkTemplateRelations } from '../editor-mathfield/template-relations';
 
 if (!isBrowser()) {
   console.error(
@@ -695,7 +696,9 @@ export class MathfieldElement extends HTMLElement implements Mathfield {
     const before = model.at(Math.max(model.position, model.anchor));
     const parent = before?.parent;
     const branch = before?.parentBranch;
+    const atomsBefore = visualTexAllAtoms(model);
     const inserted = this.insert(latex, options);
+    if (inserted) visualTexMarkTemplateRelations(model, atomsBefore);
     if (inserted && options?.selectionMode !== 'placeholder') {
       const atom = model.at(model.position);
       if (atom?.parent === parent && atom?.parentBranch === branch) {
