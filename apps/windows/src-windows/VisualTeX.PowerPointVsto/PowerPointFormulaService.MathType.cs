@@ -129,8 +129,8 @@ public sealed partial class PowerPointFormulaService
                 RenderFontSizePt = size,
                 RenderWidthPx = equation.WidthPt > 0 ? equation.WidthPt / 0.75 : shape.Width / 0.75,
                 RenderHeightPx = equation.HeightPt > 0 ? equation.HeightPt / 0.75 : shape.Height / 0.75,
-                CreatedWithVersion = "1.3.3",
-                UpdatedWithVersion = "1.3.3",
+                CreatedWithVersion = "1.3.4",
+                UpdatedWithVersion = "1.3.4",
                 CreatedAt = now,
                 UpdatedAt = now,
             };
