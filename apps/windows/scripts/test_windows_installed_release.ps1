@@ -263,10 +263,10 @@ try {
     }
     $script:installedExe = (Resolve-Path -LiteralPath $installedExe).Path
 
-    # ONNX Runtime for the local OCR engine sits next to the program (DirectML.dll beside onnxruntime.dll),
+    # ONNX Runtime for the local OCR engine sits next to the program with DirectML.dll and the Visual C++ runtime,
     # byte for byte the files this build bundled; the old Python OCR payload is gone.
     $sourceOnnxRuntimeRoot = Join-Path $root "src-tauri\resources\onnxruntime"
-    foreach ($onnxRuntimeFile in @("onnxruntime.dll", "onnxruntime_providers_shared.dll", "DirectML.dll")) {
+    foreach ($onnxRuntimeFile in @("onnxruntime.dll", "onnxruntime_providers_shared.dll", "DirectML.dll", "msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll")) {
         $sourcePath = Join-Path $sourceOnnxRuntimeRoot $onnxRuntimeFile
         $installedPath = Join-Path $installRoot $onnxRuntimeFile
         foreach ($requiredPath in @($sourcePath, $installedPath)) {

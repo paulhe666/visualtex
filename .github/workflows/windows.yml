@@ -59,7 +59,7 @@ jobs:
             Set-Content -NoNewline -Path (Join-Path $resourceDir "$([IO.Path]::GetFileNameWithoutExtension($name)).sha256.json") -Value $metadata
           }
           New-Item -ItemType Directory -Force "src-tauri/resources/onnxruntime" | Out-Null
-          foreach ($name in @("onnxruntime.dll", "onnxruntime_providers_shared.dll", "DirectML.dll")) {
+          foreach ($name in @("onnxruntime.dll", "onnxruntime_providers_shared.dll", "DirectML.dll", "msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll")) {
             $path = Join-Path "src-tauri/resources/onnxruntime" $name
             if (-not (Test-Path $path)) { New-Item -ItemType File $path | Out-Null }
           }

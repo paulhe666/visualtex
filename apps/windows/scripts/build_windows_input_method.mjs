@@ -22,6 +22,8 @@ mkdirSync(output, { recursive: true });
 const target = join(source, "build", "target");
 execFileSync("cargo", ["build", "--release", "--manifest-path", join(source, "Cargo.toml"), "--target-dir", target], {
   stdio: "inherit",
+  // The DLL is loaded into other programs, on PCs that may have no Visual C++ runtime: link it in.
+  env: { ...process.env, RUSTFLAGS: `${process.env.RUSTFLAGS ?? ""} -C target-feature=+crt-static`.trim() },
 });
 cpSync(join(target, "release", "visualtex_tip.dll"), join(output, "visualtex_tip.dll"));
 

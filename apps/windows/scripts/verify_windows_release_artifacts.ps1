@@ -34,6 +34,9 @@ $onnxRuntimeFiles = @(
     @{ name = "onnxruntime_providers_shared.dll"; size = 22040; sha256 = "265c8daf29637cb259cac8be9f08f2cd45f3883f0f0e4949cbfddd5b4cbec3b6" },
     @{ name = "DirectML.dll"; size = 18527776; sha256 = "9c9e6d822561c6c41b90e6994b3e8857cf1d66dbfb1e0c4c799c7c89b4e92da1" }
 )
+# The Visual C++ runtime onnxruntime.dll needs, from the build machine's Visual Studio (no pinned hash: it follows
+# Visual Studio's updates, so Microsoft's signature is checked instead).
+$vcRuntimeFiles = @("msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll")
 $officeUiRoot = Join-Path $root "dist-office-windows-native"
 $officeDialogIndex = Join-Path $officeUiRoot "dialog\index.html"
 $paths = @(
@@ -83,7 +86,16 @@ function Assert-ManifestFileRecord {
 foreach ($record in $onnxRuntimeFiles) {
     Assert-ManifestFileRecord $onnxRuntimeRoot ([pscustomobject]$record) "ONNX Runtime file"
 }
-$unexpectedOnnxRuntimeFiles = @(Get-ChildItem -LiteralPath $onnxRuntimeRoot -File | Where-Object { @($onnxRuntimeFiles | ForEach-Object { $_.name }) -notcontains $_.Name })
+foreach ($vcRuntimeFile in $vcRuntimeFiles) {
+    $vcRuntimePath = Join-Path $onnxRuntimeRoot $vcRuntimeFile
+    if (-not (Test-Path -LiteralPath $vcRuntimePath -PathType Leaf)) { throw "Visual C++ runtime file is missing: $vcRuntimePath" }
+    $signature = Get-AuthenticodeSignature -LiteralPath $vcRuntimePath
+    if ($signature.Status -ne "Valid" -or $signature.SignerCertificate.Subject -notmatch "O=Microsoft Corporation") {
+        throw "Visual C++ runtime file is not signed by Microsoft: $vcRuntimePath ($($signature.Status))"
+    }
+}
+$expectedOnnxRuntimeNames = @($onnxRuntimeFiles | ForEach-Object { $_.name }) + $vcRuntimeFiles
+$unexpectedOnnxRuntimeFiles = @(Get-ChildItem -LiteralPath $onnxRuntimeRoot -File | Where-Object { $expectedOnnxRuntimeNames -notcontains $_.Name })
 if ($unexpectedOnnxRuntimeFiles.Count -ne 0) {
     throw "The ONNX Runtime resource folder holds unexpected files: $($unexpectedOnnxRuntimeFiles.FullName -join ', ')"
 }
@@ -379,7 +391,11 @@ foreach ($requiredResource in @(
     # ONNX Runtime beside visualtex.exe (the install root): DirectML.dll must be found next to onnxruntime.dll
     @{ Source = "resources/onnxruntime/onnxruntime.dll"; Destination = "onnxruntime.dll" },
     @{ Source = "resources/onnxruntime/onnxruntime_providers_shared.dll"; Destination = "onnxruntime_providers_shared.dll" },
-    @{ Source = "resources/onnxruntime/DirectML.dll"; Destination = "DirectML.dll" }
+    @{ Source = "resources/onnxruntime/DirectML.dll"; Destination = "DirectML.dll" },
+    @{ Source = "resources/onnxruntime/msvcp140.dll"; Destination = "msvcp140.dll" },
+    @{ Source = "resources/onnxruntime/msvcp140_1.dll"; Destination = "msvcp140_1.dll" },
+    @{ Source = "resources/onnxruntime/vcruntime140.dll"; Destination = "vcruntime140.dll" },
+    @{ Source = "resources/onnxruntime/vcruntime140_1.dll"; Destination = "vcruntime140_1.dll" }
 )) {
     $record = @($windowsResources | Where-Object { $_.Name -eq $requiredResource.Source })
     if ($record.Count -ne 1 -or [string]$record[0].Value -ne [string]$requiredResource.Destination) {

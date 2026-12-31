@@ -363,7 +363,8 @@ FunctionEnd
 
 ; The custom NSIS template (tauri_build.mjs) routes every Tauri resource directory and file through these
 ; macros, so each written file is listed in installed-files.txt. ONNX Runtime (onnxruntime.dll,
-; onnxruntime_providers_shared.dll, DirectML.dll) is among the resources and lands next to visualtex.exe.
+; onnxruntime_providers_shared.dll, DirectML.dll) and the Visual C++ runtime it needs are among the resources and
+; land next to visualtex.exe.
 !macro VisualTeXCreateBundledResourceDirectory DESTINATION
   CreateDirectory "$INSTDIR\\${DESTINATION}"
 !macroend
