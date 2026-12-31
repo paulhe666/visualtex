@@ -2990,32 +2990,19 @@ Public Function VTSelectionFontSizeText(ByVal selected As Selection) As String
     Err.Clear
 End Function
 
-Public Function VTDocumentImageTypographyFingerprint(ByVal documentObject As Document) As String
-    Dim shape As InlineShape
-    Dim formulaId As String
-    Dim displayMode As String
-    Dim numbered As Boolean
-    Dim result As String
-    For Each shape In documentObject.InlineShapes
-        If VTTryWordImageTypographyReference(shape, formulaId, displayMode, numbered) Then
-            result = result & "|" & shape.Title & ":" & _
-                CStr(shape.Range.ParagraphFormat.BaseLineAlignment) & ":" & _
-                CStr(shape.Range.Font.Size) & ":" & CStr(shape.Height) & ":" & _
-                CStr(shape.Range.Font.Position) & ":" & CStr(shape.Width) & ":" & _
-                CStr(shape.Range.Font.Superscript) & ":" & CStr(shape.Range.Font.Subscript)
-        End If
-    Next shape
-    If Len(result) > 0 Then VTDocumentImageTypographyFingerprint = _
-        documentObject.FullName & result
+Public Function VTWordImageObservation(ByVal shape As InlineShape, _
+    ByVal formulaId As String, ByVal displayMode As String, ByVal numbered As Boolean) As String
+    Dim anchor As Range
+    Set anchor = shape.Range
+    VTWordImageObservation = formulaId & ":" & displayMode & ":" & CStr(numbered) & ":" & _
+        shape.Title & ":" & CStr(anchor.ParagraphFormat.BaseLineAlignment) & ":" & _
+        CStr(anchor.Font.Size) & ":" & CStr(shape.Height) & ":" & _
+        CStr(anchor.Font.Position) & ":" & CStr(shape.Width) & ":" & _
+        CStr(anchor.Font.Superscript) & ":" & CStr(anchor.Font.Subscript)
 End Function
 
-Public Sub VTEnsureImageSizeWatchScheduled()
-    Dim formulaShape As InlineShape
-    Dim formulaId As String
-    Dim displayMode As String
-    Dim numbered As Boolean
-    Dim hasImages As Boolean
-
+Public Sub VTEnsureImageSizeWatchScheduled(Optional ByVal continueBatch As Boolean = False)
+    Dim delaySeconds As Long
     On Error GoTo ScheduleFailed
     If VT_WORD_IMAGE_SIZE_WATCH_SCHEDULED Or _
        VT_WORD_IMAGE_SIZE_WATCH_RUNNING Or _
@@ -3023,22 +3010,19 @@ Public Sub VTEnsureImageSizeWatchScheduled()
 #If VT_WORD_DIAGNOSTICS Then
     If VT_WORD_TYPOGRAPHY_REGRESSION_RUNNING Then Exit Sub
 #End If
-    ' Scheduling only needs presence, not another full typography scan.
-    For Each formulaShape In ActiveDocument.InlineShapes
-        If VTTryWordImageTypographyReference(formulaShape, formulaId, displayMode, numbered) Then
-            hasImages = True
-            Exit For
-        End If
-    Next formulaShape
-    If Not hasImages Then Exit Sub
-
+    If ActiveDocument.ReadOnly Then Exit Sub
+    If ActiveDocument.ProtectionType <> wdNoProtection Then Exit Sub
+    If ActiveDocument.InlineShapes.Count = 0 Then Exit Sub
+    delaySeconds = VT_WORD_IDLE_WATCH_SECONDS
+    If continueBatch Then
+        delaySeconds = 1
+    ElseIf Not VTVisualTeXInlineShapeAtSelection(Selection, False) Is Nothing Then
+        delaySeconds = VT_WORD_SELECTED_IMAGE_WATCH_SECONDS
+    End If
+    VT_WORD_IMAGE_DUE = DateAdd("s", delaySeconds, Now)
     VT_WORD_IMAGE_SIZE_WATCH_SCHEDULED = True
-    VT_WORD_IMAGE_WATCH_LAST_DELAY = VT_WORD_IDLE_WATCH_SECONDS
-    If Not VTVisualTeXInlineShapeAtSelection(Selection, False) Is Nothing Then _
-        VT_WORD_IMAGE_WATCH_LAST_DELAY = VT_WORD_SELECTED_IMAGE_WATCH_SECONDS
-    VTScheduleWordIdleTasks VT_WORD_IMAGE_WATCH_LAST_DELAY
+    VTScheduleWordIdleTasks delaySeconds
     Exit Sub
-
 ScheduleFailed:
     VT_WORD_IMAGE_SIZE_WATCH_SCHEDULED = False
 End Sub
@@ -3198,6 +3182,7 @@ Public Function VTInlineShapeTraceSummary( _
         VTInlineShapeTraceSummary = "shape=nothing"
         Exit Function
     End If
+    If Not VT_WORD_DOUBLE_CLICK_TRACE_ACTIVE Then Exit Function
     titleText = selectedShape.Title
     alternativeText = selectedShape.AlternativeText
     VTInlineShapeTraceSummary = _

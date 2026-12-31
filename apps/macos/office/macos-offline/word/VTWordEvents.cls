@@ -12,9 +12,32 @@ Option Explicit
 Public WithEvents App As Word.Application
 Attribute App.VB_VarHelpID = -1
 
+' Do not skip whitespace-only Return scaffolds, field boundaries or range selections.
+' Probe just the first character, even for a very long paragraph. On an
+' uncertain host read the normal repair path remains authoritative.
+Private Function VTPlainWordCaret(ByVal Sel As Word.Selection) As Boolean
+    Dim current As Range
+    Dim para As Range
+    On Error GoTo Uncertain
+    Set current = Sel.Range
+    If current.Start <> current.End Then Exit Function
+    Set para = current.Paragraphs(1).Range.Duplicate
+    If para.End - para.Start <= 1 Then Exit Function
+    If para.Fields.Count > 0 Then Exit Function
+    If para.InlineShapes.Count > 0 Then Exit Function
+    para.End = para.Start + 1
+    VTPlainWordCaret = VTWordRangeHasMeaningfulText(para)
+Uncertain:
+End Function
+
 Private Sub App_WindowSelectionChange(ByVal Sel As Word.Selection)
     On Error Resume Next
     If Sel Is Nothing Or VTWordInternalMutationActive() Then Exit Sub
+    VT_WORD_LAST_CARET_AT = Timer
+    If VTPlainWordCaret(Sel) Then
+        VTInvalidateWordImageFontSizeControl True
+        Exit Sub
+    End If
     ' Word inserts Return before the external SEQ helper when the caret is placed
     ' at the visible end of a numbered image row. Repair only that exact empty-line
     ' mutation first; the helper remains adjacent to its formula and the caret moves
@@ -33,8 +56,7 @@ Private Sub App_WindowSelectionChange(ByVal Sel As Word.Selection)
     End If
     VTCleanupEmptyVisualTeXImageMacroButtons Sel.Range
     VisualTeX_StabilizeImageEquationNumberSelection Sel.Range
-    VisualTeX_SynchronizeSelectedImageFormulaSize Sel
-    VTInvalidateWordImageFontSizeControl
+    VisualTeX_SynchronizeSelectedImageFormulaSize Sel, True
 End Sub
 
 Private Sub App_DocumentOpen(ByVal Doc As Word.Document)
@@ -43,6 +65,7 @@ Private Sub App_DocumentOpen(ByVal Doc As Word.Document)
     VTMigrateOpenedDocumentImageMacroButtons Doc
     VTRepairOpenedWpsDocument Doc
     VTSynchronizeWordImageTypography Doc.Content
+    VTEnsureImageSizeWatchScheduled
     VTEnsureApplicationPrewarmScheduled
     VTInvalidateWordEquationNumberingFormatControl
     On Error GoTo 0
@@ -50,6 +73,7 @@ End Sub
 
 Private Sub App_NewDocument(ByVal Doc As Word.Document)
     On Error Resume Next
+    VTResetWordImageObservationCache
     VTMigrateOpenedDocumentImageMacroButtons Doc
     VTSynchronizeWordImageTypography Doc.Content
     VTEnsureApplicationPrewarmScheduled

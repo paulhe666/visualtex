@@ -408,8 +408,12 @@ on publishPreparedSessionToResident(sessionId)
     -- A current resident writes the accepted marker only after request and
     -- auxiliary-file validation succeeds. An older resident may consume and
     -- reject the inbox file, so disappearance alone is not enough for success.
-    repeat with attemptIndex from 1 to 16
-        delay 0.025
+    -- Probe immediately for a warm editor, then back off. Keep the full
+    -- 400 ms acceptance window and require the same validated marker.
+    set waitSeconds to 0.0
+    repeat with attemptIndex from 1 to 19
+        if waitSeconds > 0 then delay waitSeconds
+        if attemptIndex < 6 then set waitSeconds to attemptIndex * 0.005
         if (fileManager's fileExistsAtPath:acceptedPath) as boolean then
             try
                 do shell script "/bin/rm -f " & quoted form of acceptedPath
@@ -510,8 +514,13 @@ on runningVisualTeXExecutable()
         set runningExecutable to my readyResidentVisualTeXExecutable(executableSuffix)
         if runningExecutable is "" then set runningExecutable to my firstRunningVisualTeXExecutable(executableSuffix)
         if runningExecutable is not "" then
-            delay 0.5
-            set verifiedExecutable to my readyResidentVisualTeXExecutable(executableSuffix)
+            -- A verified v2 heartbeat can finish the cold start early. The
+            -- process-only compatibility path still waits the full half second.
+            repeat with readyAttempt from 1 to 5
+                delay 0.1
+                set verifiedExecutable to my readyResidentVisualTeXExecutable(executableSuffix)
+                if verifiedExecutable is not "" then exit repeat
+            end repeat
             if verifiedExecutable is "" then set verifiedExecutable to my firstRunningVisualTeXExecutable(executableSuffix)
             if verifiedExecutable is not "" then
                 set cachedVisualTeXExecutable to verifiedExecutable
@@ -525,7 +534,9 @@ end runningVisualTeXExecutable
 on readyResidentVisualTeXExecutable(executableSuffix)
     set markerPath to my fastOpenReadyMarkerPath()
     try
-        set markerText to do shell script "/bin/cat " & quoted form of markerPath
+        set markerString to current application's NSString's stringWithContentsOfFile:markerPath encoding:(current application's NSUTF8StringEncoding) |error|:(missing value)
+        if markerString is missing value then return ""
+        set markerText to markerString as text
     on error
         return ""
     end try
@@ -537,7 +548,8 @@ on readyResidentVisualTeXExecutable(executableSuffix)
     if not my isDecimalProcessId(processId) then return ""
     if candidatePath does not end with executableSuffix then return ""
     try
-        do shell script "/bin/test -x " & quoted form of candidatePath
+        set fileManager to current application's NSFileManager's defaultManager()
+        if not ((fileManager's isExecutableFileAtPath:candidatePath) as boolean) then return ""
         set actualPath to do shell script "/bin/ps -p " & quoted form of processId & " -o comm="
         if actualPath is candidatePath then return candidatePath
     end try

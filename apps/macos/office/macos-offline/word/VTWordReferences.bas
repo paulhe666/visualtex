@@ -278,7 +278,7 @@ Public Function VTCaptureBodyEquationReferenceBindings( _
     Set VTCaptureBodyEquationReferenceBindings = bindings
 End Function
 
-"' A body reference's field with the brackets written around it: the brackets
+' A body reference's field with the brackets written around it: the brackets
 ' of the document's custom format (VTImageNumberBrackets), or ( and ).
 Private Sub VTReferenceBracketSpan( _
     ByVal documentObject As Document, _

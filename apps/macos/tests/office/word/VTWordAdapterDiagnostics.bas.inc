@@ -14374,6 +14374,16 @@ Public Sub VisualTeX_RunWordChineseImageAlignmentRegression()
         report = report & "image=" & CStr(imageIndex) & "; alignment=" & _
             CStr(originalMode) & "; position=" & CStr(shape.Range.Font.Position) & vbLf
     Next imageIndex
+    ' The first idle pass cannot process the entire 45-image document.
+    VTResetWordImageObservationCache
+    VTScanWordImageTypographyBatch testDocument
+    If VT_WORD_SCAN_NEXT <> VT_WORD_SCAN_BATCH + 1 Then _
+        Err.Raise 5, , "First idle pass did not stop at the batch limit."
+    For imageIndex = 2 To (testDocument.InlineShapes.Count + VT_WORD_SCAN_BATCH - 1) \ VT_WORD_SCAN_BATCH
+        VTScanWordImageTypographyBatch testDocument
+    Next imageIndex
+    If VT_WORD_SCAN_NEXT <> 1 Then Err.Raise 5, , "Observer failed to wrap."
+    report = report & "bounded-idle-pass=PASS" & vbLf
     ' A mode/style change outside the caret paragraph must also be observed.
     Set shape = testDocument.InlineShapes(1)
     Set paragraphRange = shape.Range.Paragraphs(1).Range.Duplicate
@@ -14384,7 +14394,9 @@ Public Sub VisualTeX_RunWordChineseImageAlignmentRegression()
     If shape.Range.Font.Position <> 18 Then _
         Err.Raise 5, "VisualTeX regression", "Document mode observer did not repair the remote paragraph."
     paragraphRange.ParagraphFormat.BaseLineAlignment = wdBaselineAlignBaseline
-    VisualTeX_WatchSelectedImageFormulaSize
+    For imageIndex = 1 To (testDocument.InlineShapes.Count + VT_WORD_SCAN_BATCH - 1) \ VT_WORD_SCAN_BATCH
+        VisualTeX_WatchSelectedImageFormulaSize
+    Next imageIndex
     VT_WORD_TYPOGRAPHY_REGRESSION_RUNNING = True
     ' A whole-document selection must repair all images across paragraphs.
     testDocument.Content.Select
