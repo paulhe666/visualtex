@@ -874,11 +874,7 @@ function App() {
     try {
       await copyFormulaLinesUniversal(lines, latexFormatProfile);
       addHistory(latex);
-      setToast(
-        isEn
-          ? `Copied (${latexProfileSummary})`
-          : `已复制（${latexProfileSummary}）`,
-      );
+      setToast(isEn ? "Copied" : "已复制");
       return true;
     } catch (reason) {
       setToast(

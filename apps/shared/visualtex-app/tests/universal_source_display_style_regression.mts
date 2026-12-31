@@ -34,9 +34,9 @@ assert.deepEqual(styles("\\begin{equation}\na=b\n\\end{equation}", dollar), ["eq
 assert.deepEqual(styles("\\[\na=b\n\\]", bracket), ["default"]);
 assert.deepEqual(styles("$$\na=b\n$$", bracket), ["double-dollar"]);
 assert.deepEqual(styles("\\begin{equation*}\na=b\n\\end{equation*}", equation), ["default"]);
-assert.deepEqual(styles("\\begin{equation}\na=b\n\\end{equation}", equation), ["equation"]);
+assert.deepEqual(styles("\\begin{equation}\na=b\n\\end{equation}", equation), ["default"]);
 assert.deepEqual(styles("\\begin{equation}\na=b\n\\end{equation}", numberedEquation), ["default"]);
-assert.deepEqual(styles("\\begin{equation*}\na=b\n\\end{equation*}", numberedEquation), ["equation-star"]);
+assert.deepEqual(styles("\\begin{equation*}\na=b\n\\end{equation*}", numberedEquation), ["default"]);
 // inline rows have no display wrapper
 assert.deepEqual(styles("x $a$ y", dollar), ["default"]);
 
@@ -60,7 +60,7 @@ for (const used of [dollar, bracket, equation, numberedEquation]) {
       displayStyle:
         line.displayStyle === "bracket" && used.displayWrapper === "bracket"
           ? "default"
-          : line.displayStyle === "equation" && used.displayWrapper === "equation" && used.numbered
+          : line.displayStyle === "equation" && used.displayWrapper === "equation"
             ? "default"
             : line.displayStyle,
     })),
@@ -72,5 +72,50 @@ for (const used of [dollar, bracket, equation, numberedEquation]) {
 const edited = parseUniversalLatexSourceDraft("$$\na=q\n$$\n\n$$\nc=d\n$$", dollar);
 const editedLines = reconcileFormulaLines(edited.values, lines.slice(0, 2), edited.modes, edited.displayStyles);
 assert.match(formatFormulaLinesUniversal(editedLines, bracket), /^\\\[\na=q\n\\\]\n\n\\\[\nc=d\n\\\]$/);
+
+// a multi-line formula keeps the environment its source was written with, whatever the profile's gather/align choice
+// (that is only what a new one starts as); the star follows the profile's numbering, whatever was typed
+for (const multilineEnvironment of ["gather", "align"] as const) {
+  for (const numbered of [false, true]) {
+    for (const displayWrapper of ["double-dollar", "bracket", "equation"] as const) {
+      const used = profile({ multilineEnvironment, numbered, displayWrapper });
+      for (const source of [
+        "\\begin{align*}\na &= b \\\\\nc+d &= e\n\\end{align*}",
+        "\\begin{align}\na &= b \\\\\nc+d &= e\n\\end{align}",
+        "\\begin{gather*}\na = b \\\\\nc+d = e\n\\end{gather*}",
+        "\\begin{gather}\na = b \\\\\nc+d = e\n\\end{gather}",
+        "$$\n\\begin{aligned}\na &= b \\\\\nc+d &= e\n\\end{aligned}\n$$",
+        "\\[\n\\begin{gathered}\na = b \\\\\nc+d = e\n\\end{gathered}\n\\]",
+        "\\begin{equation}\n\\begin{aligned}\na &= b \\\\\nc+d &= e\n\\end{aligned}\n\\end{equation}",
+        "\\begin{equation*}\n\\begin{aligned}\na &= b \\\\\nc+d &= e\n\\end{aligned}\n\\end{equation*}",
+        "\\begin{equation}\na=b\n\\end{equation}",
+        "\\begin{equation*}\na=b\n\\end{equation*}",
+      ]) {
+        const expected = source.replace(/\{(align|gather|equation)\*?\}/g, numbered ? "{$1}" : "{$1*}");
+        let shown = source;
+        for (let round = 0; round < 2; round += 1) {
+          const parsed = parseUniversalLatexSourceDraft(shown, used);
+          assert.equal(parsed.valid, true, `${shown}: ${parsed.error}`);
+          shown = formatFormulaLinesUniversal(
+            reconcileFormulaLines(parsed.values, [], parsed.modes, parsed.displayStyles),
+            used,
+          );
+          assert.equal(shown, expected, `round ${round + 1} with ${JSON.stringify(used)}`);
+        }
+      }
+    }
+  }
+}
+
+// a later change of the gather/align choice leaves the formula as it is; the star follows the numbering
+const alignedLine: FormulaLine = {
+  id: "m", latex: "\\begin{aligned}a&=b\\\\c&=d\\end{aligned}", mode: "display", displayStyle: "default",
+};
+assert.match(formatFormulaLinesUniversal([alignedLine], profile({ multilineEnvironment: "gather" })), /^\\begin\{align\*\}/);
+assert.match(formatFormulaLinesUniversal([alignedLine], profile({ multilineEnvironment: "gather", numbered: true })), /^\\begin\{align\}/);
+assert.equal(
+  formatFormulaLinesUniversal([{ id: "s", latex: "a=b", mode: "display", displayStyle: "equation-star" }], profile({ numbered: true })),
+  "\\begin{equation}\na=b\n\\end{equation}",
+);
 
 console.log("Universal source display style regression passed");

@@ -712,9 +712,31 @@ function formatUniversalDisplayLine(
 }
 
 /**
+ * A multi-line formula in its own environment. The profile's gather/align choice is only what a new one starts as;
+ * its numbering always decides the star. A wrapper written around aligned/gathered rows stays.
+ */
+function formatUniversalMultiline(
+  rows: string[],
+  environment: "aligned" | "gathered",
+  style: FormulaDisplayStyle | undefined,
+  profile: LatexFormatProfile,
+) {
+  const body = formatRows(rows, environment === "aligned");
+  if (
+    style === "double-dollar" ||
+    style === "bracket" ||
+    style === "equation" ||
+    style === "equation-star"
+  ) {
+    return formatUniversalDisplayLine(wrapEnvironment(environment, body), style, profile);
+  }
+  return wrapEnvironment((environment === "aligned" ? "align" : "gather") + (profile.numbered ? "" : "*"), body);
+}
+
+/**
  * Serialize the mixed visual document with one persistent format profile.
- * Row mode and per-row display overrides are document data; the profile only
- * supplies reusable defaults and the multiline policy.
+ * Row mode, per-row display overrides and a multi-line formula's environment
+ * are document data; the profile only supplies reusable defaults.
  */
 export function formatFormulaLinesUniversal(
   formulaLines: readonly FormulaLine[],
@@ -728,16 +750,8 @@ export function formatFormulaLinesUniversal(
 
     const multiline = rootInternalMultiline(normalized);
     if (multiline) {
-      const environment =
-        profile.multilineEnvironment + (profile.numbered ? "" : "*");
       return [
-        wrapEnvironment(
-          environment,
-          formatRows(
-            multiline.rows,
-            profile.multilineEnvironment === "align",
-          ),
-        ),
+        formatUniversalMultiline(multiline.rows, multiline.environment, line.displayStyle, profile),
       ];
     }
 
@@ -777,14 +791,11 @@ export function formatFormulaSelectionUniversal(
   );
   if (originalMultiline) {
     const rows = splitTopLevelRows(normalizedSelection);
-    const environment =
-      profile.multilineEnvironment + (profile.numbered ? "" : "*");
-    return wrapEnvironment(
-      environment,
-      formatRows(
-        rows.length ? rows : [normalizedSelection],
-        profile.multilineEnvironment === "align",
-      ),
+    return formatUniversalMultiline(
+      rows.length ? rows : [normalizedSelection],
+      originalMultiline.environment,
+      line.displayStyle,
+      profile,
     );
   }
 
@@ -1872,8 +1883,7 @@ function parseUniversalSourceRows(
         rows.push({
           value: bodies[0],
           mode: "display",
-          displayStyle:
-            environment === "equation" ? "equation" : "equation-star",
+          displayStyle: "equation",
         });
       } else {
         rows.push({
@@ -1902,8 +1912,15 @@ function parseUniversalSourceRows(
   // that way follows the profile again ("default"); only a different wrapper is the row's own choice. Otherwise an
   // edit anywhere in the source would pin every display row to the wrapper it happened to be shown with.
   const profileDisplayStyle = resolveFormulaDisplayStyle(undefined, profile);
+  // The panel never writes aligned/gathered rows inside a wrapper by itself: there the wrapper is always the user's.
   for (const row of rows) {
-    if (row.mode === "display" && row.displayStyle === profileDisplayStyle) row.displayStyle = "default";
+    if (
+      row.mode === "display" &&
+      resolveFormulaDisplayStyle(row.displayStyle, profile) === profileDisplayStyle &&
+      !rootInternalMultiline(row.value)
+    ) {
+      row.displayStyle = "default";
+    }
   }
 
   return rows.length ? rows : null;

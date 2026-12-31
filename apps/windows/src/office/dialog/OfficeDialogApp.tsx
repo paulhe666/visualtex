@@ -64,6 +64,7 @@ import { readLocalStorage, writeLocalStorage } from "../../../../shared/visualte
 import { normalizeFormulaSpacingPreferences } from "../../../../shared/visualtex-app/src/editor/formulaSpacingPreferences";
 import { latexToMathMl, latexToSvg } from "../../../../shared/visualtex-app/src/export/latexToSvg";
 import { annotateMathTypeAlignmentGeometry } from "../shared/mathTypeAlignmentGeometry";
+import { normalizeLatexFormatProfile } from "../../../../shared/visualtex-app/src/clipboard/latexFormatProfile";
 import { isIncompleteLatexDraft } from "../../../../shared/visualtex-app/src/math/latexCompatibility";
 import {
   closeOfficeSessionWindow,
@@ -339,6 +340,11 @@ function applyOfficeEditorPreferences(
     // Office image drew those characters in the math font, a KaTeX x where the main app shows Times New Roman.
     const faces = normalizeFormulaFaces(settings.formulaFaces);
     if (JSON.stringify(faces) !== JSON.stringify(editor.formulaFaces)) editor.setFormulaFaces(faces);
+  }
+  if (settings.latexFormatProfile !== undefined) {
+    // the main app's LaTeX format: the rows Shift+Enter makes (align or gather), and what Copy writes
+    const profile = normalizeLatexFormatProfile(settings.latexFormatProfile);
+    if (JSON.stringify(profile) !== JSON.stringify(editor.latexFormatProfile)) editor.setLatexFormatProfile(profile);
   }
   if (settings.buttonShortcuts !== undefined) {
     // the chords the user gave buttons in the main app (Settings > Keyboard shortcuts)

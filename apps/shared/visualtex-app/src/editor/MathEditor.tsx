@@ -4138,13 +4138,15 @@ export const MathEditor = forwardRef<MathEditorHandle, Props>(
 
       const targetLine =
         before.lines.find((line) => line.id === lineId) ?? currentLine;
+      // a new multi-line formula starts as the format menu says; the single line's own wrapper does not go around it
+      const displayStyle = isMultilineFormulaLatex(targetLine.latex) ? targetLine.displayStyle : "default";
       const after: ReplaceDocumentEntry["after"] = {
         ...before,
         lines: replacesDocument
-          ? [{ ...targetLine, latex: afterLatex, mode: "display" }]
+          ? [{ ...targetLine, latex: afterLatex, mode: "display", displayStyle }]
           : before.lines.map((line) =>
               line.id === lineId
-                ? { ...line, latex: afterLatex, mode: "display" }
+                ? { ...line, latex: afterLatex, mode: "display", displayStyle }
                 : { ...line },
             ),
         activeLineId: lineId,

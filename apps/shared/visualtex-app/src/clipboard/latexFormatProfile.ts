@@ -107,12 +107,12 @@ export function resolveFormulaDisplayStyle(
   style: FormulaDisplayStyle | undefined,
   profile: LatexFormatProfile,
 ): Exclude<FormulaDisplayStyle, "default"> {
-  if (style && style !== "default") return style;
-  if (profile.displayWrapper === "bracket") return "bracket";
-  if (profile.displayWrapper === "equation") {
+  const wrapper = style && style !== "default" ? style : profile.displayWrapper;
+  // the star is never the row's own choice: the profile's numbering decides it, whatever was typed
+  if (wrapper === "equation" || wrapper === "equation-star") {
     return profile.numbered ? "equation" : "equation-star";
   }
-  return "double-dollar";
+  return wrapper;
 }
 
 export function displayStyleLabel(
