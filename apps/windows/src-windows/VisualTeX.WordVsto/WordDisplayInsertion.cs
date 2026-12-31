@@ -627,6 +627,17 @@ internal static class WordDisplayInsertion
             // required blank paragraph first, then materialize the MathType object
             // into that paragraph.
             var newParagraphStart = paragraphRange.End;
+            if (!VisualTeX.WindowsOffice.VstoShared.OfficeHostEnvironment.IsWps
+                && (paragraphRange.Text ?? string.Empty).EndsWith("\r\a", StringComparison.Ordinal))
+            {
+                // The last paragraph of a table cell ends with the cell's own mark,
+                // which Word refuses to insert after in a cell of several paragraphs.
+                // The new row goes before that mark (one position, two characters).
+                Release(probe);
+                probe = document.Range(newParagraphStart - 1, newParagraphStart - 1);
+                probe.InsertAfter("\r");
+                return document.Range(newParagraphStart, newParagraphStart);
+            }
             paragraphRange.InsertParagraphAfter();
             var contentEnd = document.Content.End;
             newParagraphStart = Math.Max(
