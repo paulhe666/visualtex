@@ -209,7 +209,6 @@ function App() {
   const [sourceDocumentRevision, setSourceDocumentRevision] = useState(0);
   const [activeOcrProvider, setActiveOcrProviderId] =
     useState<OcrProviderId>("local");
-  const [ocrProviderLoaded, setOcrProviderLoaded] = useState(false);
   const [silentOcrEnabled, setSilentOcrEnabled] = useState(
     () => readLocalStorage(SILENT_OCR_STORAGE_KEY) === "true",
   );
@@ -398,19 +397,13 @@ function App() {
   }, [anywhereDisplayChord]);
 
   useEffect(() => {
-    if (!isOcrAvailable()) {
-      setOcrProviderLoaded(true);
-      return;
-    }
+    if (!isOcrAvailable()) return;
     let cancelled = false;
     void getOcrProviderConfiguration()
       .then((configuration) => {
         if (!cancelled) setActiveOcrProviderId(configuration.activeProvider);
       })
-      .catch(() => undefined)
-      .finally(() => {
-        if (!cancelled) setOcrProviderLoaded(true);
-      });
+      .catch(() => undefined);
     return () => {
       cancelled = true;
     };

@@ -498,7 +498,6 @@ export function OfficeDialogApp() {
   const [ocrOpen, setOcrOpen] = useState(false);
   const [activeOcrProvider, setActiveOcrProviderId] =
     useState<OcrProviderId>("local");
-  const [ocrProviderLoaded, setOcrProviderLoaded] = useState(false);
   const [inlineOcr, setInlineOcr] = useState<InlineOcrState | null>(null);
   const inlineOcrBusyRef = useRef(false);
   const inlineOcrCancelRequestedRef = useRef(false);
@@ -1729,37 +1728,17 @@ export function OfficeDialogApp() {
   }, [toast]);
 
   useEffect(() => {
-    if (IS_VSTO_CONVERT_RUNTIME) {
-      setOcrProviderLoaded(true);
-      return;
-    }
+    if (IS_VSTO_CONVERT_RUNTIME) return;
     let cancelled = false;
     void getOcrProviderConfiguration()
       .then((configuration) => {
         if (!cancelled) setActiveOcrProviderId(configuration.activeProvider);
       })
-      .catch(() => undefined)
-      .finally(() => {
-        if (!cancelled) setOcrProviderLoaded(true);
-      });
+      .catch(() => undefined);
     return () => {
       cancelled = true;
     };
   }, []);
-
-  useEffect(() => {
-    if (
-      IS_VSTO_CONVERT_RUNTIME ||
-      !ocrProviderLoaded ||
-      activeOcrProvider !== "local"
-    ) {
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      void warmupOcrModel().catch(() => undefined);
-    }, 300);
-    return () => window.clearTimeout(timer);
-  }, [activeOcrProvider, ocrProviderLoaded]);
 
   useEffect(() => {
     if (!inlineOcrIsBusy) return;

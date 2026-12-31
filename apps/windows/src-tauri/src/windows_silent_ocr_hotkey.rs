@@ -655,6 +655,9 @@ fn format_silent_ocr_latex(lines: &[String], format: &str) -> String {
 }
 
 async fn run_silent_ocr(app: AppHandle, configuration: SilentOcrConfiguration) -> Result<(), String> {
+    if let Some(ocr) = app.try_state::<OcrState>() {
+        ocr.warm_for_capture(&app);
+    }
     let capture = tauri::async_runtime::spawn_blocking(crate::windows_quick_ocr::capture_windows_quick_ocr_bytes)
     .await
     .map_err(|error| format!("Silent OCR screenshot task failed: {error}"))??;

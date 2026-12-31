@@ -180,6 +180,7 @@ pub(super) async fn capture_ocr_screenshot(
         Err(response) => return *response,
     };
     let editor = app.get_webview_window(OFFICE_EDITOR_WINDOW_LABEL);
+    context.companion.ocr.warm_for_capture(&app);
     // the screenshot freezes the screen at once: the editor must already be gone (as the main app's)
     let capture = tauri::async_runtime::spawn_blocking({
         let editor = editor.clone();

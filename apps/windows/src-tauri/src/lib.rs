@@ -368,11 +368,11 @@ pub fn run() {
                 office::wps_mathtype_template::start();
             }
 
-            if !isolated && run_mode.schedules_ocr_warmup() {
-                // Warm the local OCR engine after the start-up delay when its model is installed. It is
-                // independent from the main embedded index.html and from the removed Office editor WebView prewarm.
-                office_ocr_state.schedule_startup_warmup(app.handle().clone());
-                app_lifecycle::append_lifecycle_log("OCR startup warmup scheduled");
+            // The OCR engine takes GPU memory: it is loaded when an OCR begins, not at start-up, and released
+            // after a while without VisualTeX activity.
+            #[cfg(windows)]
+            if !isolated && run_mode.uses_ocr() {
+                office_ocr_state.start_idle_release(ocr::user_active);
             }
 
             if run_mode.creates_main_window() {
@@ -605,6 +605,18 @@ pub fn run() {
                     app_lifecycle::append_lifecycle_log(format!(
                         "main close could not retain background companion: {error}"
                     ));
+                }
+                // Closing VisualTeX gives the OCR engine's GPU memory back, unless the Office editor is open.
+                let office_editor_open = app
+                    .get_webview_window("office-session-editor")
+                    .is_some_and(|window| window.is_visible().unwrap_or(false));
+                if !office_editor_open {
+                    if let Some(state) = app.try_state::<ocr::OcrState>() {
+                        let state = state.inner().clone();
+                        let _ = tauri::async_runtime::spawn(async move {
+                            state.release_engine("the main window was closed").await;
+                        });
+                    }
                 }
             } else {
                 api.prevent_close();

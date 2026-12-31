@@ -112,6 +112,28 @@ fn platform_progress_hook(app: &AppHandle, progress: &Value) {
     let _ = (app, progress);
 }
 
+/// Whether the user typed or used the mouse within `within` while one of VisualTeX's windows (main, Office editor)
+/// was in front.
+#[cfg(windows)]
+pub(crate) fn user_active(within: Duration) -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetTickCount() -> u32;
+    }
+    unsafe {
+        let mut process = 0u32;
+        GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut process));
+        if process != std::process::id() {
+            return false;
+        }
+        let mut input = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+        GetLastInputInfo(&mut input).as_bool()
+            && u128::from(GetTickCount().wrapping_sub(input.dwTime)) <= within.as_millis()
+    }
+}
+
 fn platform_log(message: String) {
     crate::app_lifecycle::append_lifecycle_log(message);
 }

@@ -1522,6 +1522,9 @@ pub(crate) async fn anywhere_capture_screenshot(app: AppHandle) -> Result<Option
             .unwrap_or(0),
     };
     ime::send(serde_json::json!({ "t": "hold", "on": true }));
+    if let Some(ocr) = app.try_state::<crate::ocr::OcrState>() {
+        ocr.warm_for_capture(&app);
+    }
     let capture = tauri::async_runtime::spawn_blocking(move || {
         let capture = crate::windows_quick_ocr::capture_windows_quick_ocr_bytes();
         deliver::restore_foreground(back_to);
