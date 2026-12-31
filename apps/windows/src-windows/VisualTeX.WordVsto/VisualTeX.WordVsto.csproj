@@ -95,6 +95,11 @@
       <Isolated>false</Isolated>
       <EmbedInteropTypes>true</EmbedInteropTypes>
     </COMReference>
+    <!-- The Office interop assemblies below need these at run time. A PC with Microsoft Office has them in the
+         GAC; a WPS-only PC may not. Not compiled against: the embedded COM references supply those types. -->
+    <PackageReference Include="MicrosoftOfficeCore" Version="15.0.0" ExcludeAssets="compile" />
+    <PackageReference Include="ThammimTech.Microsoft.Vbe.Interop" Version="15.0.0" ExcludeAssets="compile" />
+    <PackageReference Include="stdole" Version="7.0.3303" ExcludeAssets="compile" />
     <PackageReference Include="Microsoft.Office.Interop.Word" Version="15.0.4797.1004" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net472" Version="1.0.3" PrivateAssets="all" />
     <Content Include="$(OfficeMathFontRoot)\latinmodern-math.otf" Link="latinmodern-math.otf">

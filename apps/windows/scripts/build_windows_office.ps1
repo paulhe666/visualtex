@@ -200,7 +200,11 @@ foreach ($architecture in $architectures) {
         "System.Numerics.Vectors.dll",
         "System.ValueTuple.dll",
         "System.Runtime.CompilerServices.Unsafe.dll",
-        "System.Threading.Tasks.Extensions.dll"
+        "System.Threading.Tasks.Extensions.dll",
+        "Microsoft.Office.Interop.Word.dll",
+        "office.dll",
+        "Microsoft.Vbe.Interop.dll",
+        "stdole.dll"
     )
     $wordOutputDirectory = Split-Path -Parent $wordOutput
     $dependencyEntries = @()
