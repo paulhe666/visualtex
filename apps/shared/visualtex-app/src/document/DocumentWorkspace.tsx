@@ -41,6 +41,7 @@ import {
   documentLibrary,
   documentTitle,
   libraryDocumentName,
+  OPEN_ACCEPT,
   readFileBytes,
   saveBinaryFile,
   saveTextFile,
@@ -54,6 +55,7 @@ import { documentContent, loadDocumentFile, newDocumentContent, renameNewPicture
 import { keptDocuments, migrateLegacyLibrary } from "./documentMigration";
 import { DOCUMENT_OPEN_FILES_EVENT, takeOpenRequests } from "./documentOpenRequests";
 import { DocumentFileDialog } from "./DocumentFileDialog";
+import { readFormulaFile, requestOpenFormulaFile } from "./formulaFile";
 import { insertCommandIntoFormula, insertLatexIntoFormula, waitForOpenFormula } from "./formulaInsert";
 import { openDocumentFormula } from "./openDocumentFormula";
 import { followFormulaInputMethod, typingOutside, watchFormulaShortcut } from "./documentFormulaShortcut";
@@ -484,6 +486,7 @@ export function DocumentWorkspace({ editorRef, onPasteImage, toolbarMount }: Pro
       return false;
     }
   };
+  const openRequested = (file: string | File) => (typeof file === "string" ? ops.current.openPath(file) : ops.current.importFile(file));
   ops.current = {
     saveNow: (force = false) => {
       const next = saving.current.then(
@@ -522,7 +525,7 @@ export function DocumentWorkspace({ editorRef, onPasteImage, toolbarMount }: Pro
     // A file anywhere on the disk, in place; an archive or a .json is taken into the documents folder.
     openPath: async (path) => {
       try {
-        if (/\.(zip|json)$/i.test(path)) {
+        if (/\.(zip|json|visualtex)$/i.test(path)) {
           await ops.current.importFile(new File([(await readFileBytes(path)) as BlobPart], path.split(/[\\/]/).pop() ?? path));
           return;
         }
@@ -572,7 +575,14 @@ export function DocumentWorkspace({ editorRef, onPasteImage, toolbarMount }: Pro
           content = { bytes, memory: null, assets: [] };
         } else {
           if (/\.(tex|ltx)$/i.test(file.name)) throw new Error(t("not a VisualTeX or Markdown file", "不是 VisualTeX 或 Markdown 文件"));
-          parseDocument(documentSchema, decodeText(bytes));
+          const text = decodeText(bytes);
+          // a file formula mode saved: it opens there
+          const formulas = readFormulaFile(text);
+          if (formulas) {
+            requestOpenFormulaFile(formulas);
+            return;
+          }
+          parseDocument(documentSchema, text);
           content = { bytes, memory: null, assets: [] };
           kind = "vtxdoc";
         }
@@ -695,7 +705,7 @@ export function DocumentWorkspace({ editorRef, onPasteImage, toolbarMount }: Pro
         if (!migration.reported) setKept(keptDocuments(migration));
         const requested = takeOpenRequests();
         if (requested.length) {
-          for (const path of requested) await ops.current.openPath(path);
+          for (const file of requested) await openRequested(file);
           if (current.current.file) return;
         }
         const documents = lib.documents.filter((doc) => doc.trashed === null);
@@ -720,7 +730,7 @@ export function DocumentWorkspace({ editorRef, onPasteImage, toolbarMount }: Pro
       if (conflictRef.current) return;
       const requested = takeOpenRequests();
       void (async () => {
-        for (const path of requested) await ops.current.openPath(path);
+        for (const file of requested) await openRequested(file);
       })();
     };
     window.addEventListener(DOCUMENT_OPEN_FILES_EVENT, take);
@@ -1076,7 +1086,7 @@ export function DocumentWorkspace({ editorRef, onPasteImage, toolbarMount }: Pro
       <input
         ref={fileRef}
         type="file"
-        accept=".vtxdoc,.json,.md,.markdown,.zip"
+        accept={OPEN_ACCEPT}
         className="visually-hidden"
         onChange={(event) => {
           const file = event.target.files?.[0];

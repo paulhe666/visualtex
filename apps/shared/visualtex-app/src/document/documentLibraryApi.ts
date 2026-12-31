@@ -570,21 +570,29 @@ export async function saveTextFile(name: string, text: string, extension: string
   return true;
 }
 
-/** Documents open in place; a .zip (a Markdown export with its pictures) or a .json is taken into the library. */
-const OPEN_EXTENSIONS = ["md", "markdown", "vtxdoc", "zip", "json"];
+/** What Open takes in both modes. Documents open in place; a .zip (a Markdown export with its pictures) or a document's
+ *  .json is taken into the library; formula mode's files (formulaFile.ts) open there. */
+const OPEN_EXTENSIONS = ["md", "markdown", "vtxdoc", "zip", "json", "visualtex"];
+/** The same for a browser's file input. */
+export const OPEN_ACCEPT = OPEN_EXTENSIONS.map((extension) => `.${extension}`).join(",");
 
 /** A file to open, from the system's open dialog (the app only; null when cancelled): its path. */
-export async function chooseDocumentFile(isEn: boolean): Promise<string | null> {
+async function chooseFile(name: string, extensions: string[], isEn: boolean): Promise<string | null> {
   if (!isTauri()) return null;
   const { open } = await import("@tauri-apps/plugin-dialog");
   const chosen = await open({
     multiple: false,
     directory: false,
-    filters: [{ name: isEn ? "Documents" : "文档", extensions: OPEN_EXTENSIONS }],
+    filters: [{ name, extensions }],
     title: isEn ? "Open" : "打开",
   });
   return !chosen || Array.isArray(chosen) ? null : chosen;
 }
+
+export const chooseDocumentFile = (isEn: boolean) => chooseFile(isEn ? "Documents" : "文档", OPEN_EXTENSIONS, isEn);
+
+/** The same dialog for formula mode's files alone (the keypad window shows no documents). */
+export const chooseFormulaFile = (isEn: boolean) => chooseFile(isEn ? "Formula documents" : "公式文档", ["json", "visualtex"], isEn);
 
 /** A file's bytes by its path (the app only). */
 export async function readFileBytes(path: string): Promise<Uint8Array> {
