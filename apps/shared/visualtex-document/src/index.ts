@@ -155,6 +155,7 @@ export {
   type HeadingNumbering,
   chineseSizeName,
   chosenSettings,
+  DOCUMENT_SETTING_ATTRS,
   documentSettings,
   setDocumentSettings,
   settingsPreamble,

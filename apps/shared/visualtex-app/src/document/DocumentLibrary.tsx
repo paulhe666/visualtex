@@ -25,10 +25,12 @@ import {
   X,
 } from "lucide-react";
 import { libraryDocumentName, useDocumentLibraryStore, type Library, type LibraryDocument } from "./documentLibraryApi";
+import { useDocumentTemplateStore } from "./documentTemplates";
 
 export interface DocumentLibraryActions {
   open(id: string): void;
-  create(folder: string | null): void;
+  /** `template`: whose format it takes; the default one's when left out, null for the built-in format. */
+  create(folder: string | null, template?: string | null): void;
   /** Opens a file from the disk, where it is. */
   openFile(): void;
   rename(id: string, title: string): void;
@@ -97,7 +99,8 @@ function InlineName(props: { value: string; placeholder: string; onDone: (value:
   );
 }
 
-type MenuTarget = { kind: "document" | "folder"; id: string; x: number; y: number; moving?: boolean; exporting?: boolean };
+/** "new": the format of a new document, `id` its folder ("" for none) */
+type MenuTarget = { kind: "document" | "folder" | "new"; id: string; x: number; y: number; moving?: boolean; exporting?: boolean };
 
 export type DocumentExportFormat = "markdown" | "pdf";
 
@@ -169,6 +172,8 @@ export function DocumentLibrary(props: {
   const setOpen = useDocumentLibraryStore((state) => state.setOpen);
   const collapsed = useDocumentLibraryStore((state) => state.collapsed);
   const toggleFolder = useDocumentLibraryStore((state) => state.toggleFolder);
+  const templates = useDocumentTemplateStore((state) => state.templates);
+  const defaultTemplate = useDocumentTemplateStore((state) => state.defaultId);
   const [query, setQuery] = useState("");
   const [found, setFound] = useState<string[] | null>(null);
   const [renaming, setRenaming] = useState<{ kind: "document" | "folder"; id: string } | null>(null);
@@ -310,7 +315,7 @@ export function DocumentLibrary(props: {
     <aside className="document-library" aria-label={t("Documents", "文档库")}>
       <div className="document-library-head">
         <span className="document-library-heading">{t("Documents", "文档库")}</span>
-        <button type="button" className="document-library-icon" title={t(`New document (${MOD}N)`, `新建文档 (${MOD}N)`)} aria-label={t("New document", "新建文档")} onClick={() => actions.create(null)}>
+        <button type="button" className="document-library-icon" title={t(`New document (${MOD}N)`, `新建文档 (${MOD}N)`)} aria-label={t("New document", "新建文档")} onClick={(event) => (templates.length ? openMenu(event, "new", "") : actions.create(null))}>
           <FilePlus2 size={15} />
         </button>
         <button
@@ -580,6 +585,7 @@ export function DocumentLibrary(props: {
             icon={<FilePlus2 size={14} />}
             label={t("New document", "新建文档")}
             onClick={() => {
+              if (templates.length) return setMenu({ ...menu, kind: "new" });
               closeMenu();
               actions.create(menuFolder.id);
             }}
@@ -602,6 +608,22 @@ export function DocumentLibrary(props: {
               actions.deleteFolder(menuFolder.id);
             }}
           />
+        </Menu>
+      )}
+      {menu?.kind === "new" && (
+        <Menu target={menu} onClose={closeMenu}>
+          {[{ id: null, name: t("Built-in format", "内置格式") }, ...templates].map((template) => (
+            <MenuItem
+              key={template.id ?? ""}
+              icon={<FileText size={14} />}
+              label={template.name}
+              checked={template.id === defaultTemplate}
+              onClick={() => {
+                closeMenu();
+                actions.create(menu.id || null, template.id);
+              }}
+            />
+          ))}
         </Menu>
       )}
     </aside>

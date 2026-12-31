@@ -29,6 +29,7 @@ import type { MathEditorHandle, MathEditorInsertionTarget } from "../editor/Math
 import type { FormulaEditSource } from "../history/historyTypes";
 import { VISUALTEX_ALIGNMENT_MARKER_LATEX } from "../editor/alignmentMarkers";
 import { createSafeStorage } from "../runtime/safeStorage";
+import { emptyDocumentWith, newDocumentFormat } from "./documentTemplates";
 import { useEditorStore } from "../stores/editorStore";
 import type { LatexCommand } from "../types/command";
 import { DocumentTextToolbar } from "./DocumentControls";
@@ -448,7 +449,7 @@ export function DocumentWorkspace({ editorRef, onPasteImage, toolbarMount }: Pro
     saveNow: async (_force?: boolean): Promise<boolean> => true,
     open: async (_id: string, _reload?: boolean): Promise<boolean> => false,
     openPath: async (_path: string) => {},
-    create: async (_folder: string | null) => {},
+    create: async (_folder: string | null, _template?: string | null) => {},
     importFile: async (_file: File) => {},
     saveAs: async () => {},
     exportFile: async (_id: string, _format?: DocumentExportFormat) => {},
@@ -537,10 +538,13 @@ export function DocumentWorkspace({ editorRef, onPasteImage, toolbarMount }: Pro
         flash(t("Cannot open: ", "无法打开：") + errorText(error));
       }
     },
-    create: async (folder) => {
+    // `template`: whose format the document takes; the default one's when left out, null for the built-in format
+    create: async (folder, template) => {
       await ops.current.saveNow();
       try {
-        const entry = await api.create(folder, untitledName(isEn), "markdown", { bytes: new Uint8Array(), memory: null, assets: [] });
+        const format = newDocumentFormat(template);
+        const content = Object.keys(format).length ? asNewFile(emptyDocumentWith(format), null) : { bytes: new Uint8Array(), memory: null, assets: [] };
+        const entry = await api.create(folder, untitledName(isEn), "markdown", content);
         withEntry(entry);
         const store = useDocumentLibraryStore.getState();
         if (folder && store.collapsed.includes(folder)) store.toggleFolder(folder);
@@ -783,7 +787,7 @@ export function DocumentWorkspace({ editorRef, onPasteImage, toolbarMount }: Pro
   const isCurrent = (id: string) => id === current.current.file?.entry.id;
   const libraryActions: DocumentLibraryActions = {
     open: (id) => void ops.current.open(id),
-    create: (folder) => void ops.current.create(folder),
+    create: (folder, template) => void ops.current.create(folder, template),
     openFile: () => openFile(),
     rename: (id, title) =>
       void (async () => {

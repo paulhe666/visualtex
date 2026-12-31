@@ -42,6 +42,9 @@ import {
   Type,
   Highlighter,
   CaseSensitive,
+  LayoutTemplate,
+  Star,
+  Trash2,
 } from "lucide-react";
 import {
   FONT_SIZES,
@@ -86,6 +89,7 @@ import {
 } from "../../../visualtex-document/src/index.ts";
 import { fontLabel, PREFERRED_CJK, PREFERRED_LATIN, systemFontFamilies, type SystemFontFamily } from "./systemFonts";
 import { CitationPicker } from "./CitationPicker";
+import { applyFormat, formatOf, sameFormat, useDocumentTemplateStore, type TemplateFormat } from "./documentTemplates";
 import { useDocumentEditorStore } from "../stores/documentEditorStore";
 import { useEditorStore } from "../stores/editorStore";
 import { openDocumentFormula } from "./openDocumentFormula";
@@ -367,6 +371,72 @@ function NumberingSetup(props: { lang: Lang; settings: DocumentSettings; apply: 
         settings.headingNumbering,
         (headingNumbering) => apply({ headingNumbering }),
       )}
+    </div>
+  );
+}
+
+/** The format templates: applied to this document, taken by new ones (the star), saved from this one's format. */
+function TemplateSetup(props: { lang: Lang; format: TemplateFormat; apply: (format: TemplateFormat) => void }) {
+  const { lang, format, apply } = props;
+  const { templates, defaultId, save, remove, setDefault } = useDocumentTemplateStore();
+  const [name, setName] = useState("");
+  const saveNamed = () => {
+    if (!name.trim()) return;
+    save(name.trim(), format);
+    setName("");
+  };
+  const forNew = t(lang, "Use for new documents", "用于新建文档");
+  return (
+    <div className="document-page-setup document-templates">
+      {[{ id: null, name: t(lang, "Built-in format", "内置格式"), format: {} as TemplateFormat }, ...templates].map((template) => (
+        <div key={template.id ?? ""} className="document-template-row">
+          <button
+            type="button"
+            className={"document-menu-item" + (sameFormat(template.format, format) ? " is-current" : "")}
+            title={template.name}
+            onClick={() => apply(template.format)}
+          >
+            <span>{template.name}</span>
+          </button>
+          <button
+            type="button"
+            className={"document-template-icon" + (template.id === defaultId ? " is-on" : "")}
+            aria-pressed={template.id === defaultId}
+            aria-label={forNew}
+            title={forNew}
+            onClick={() => setDefault(template.id)}
+          >
+            <Star size={14} fill={template.id === defaultId ? "currentColor" : "none"} />
+          </button>
+          {template.id === null ? (
+            <span />
+          ) : (
+            <button type="button" className="document-template-icon" aria-label={t(lang, "Delete", "删除")} title={t(lang, "Delete", "删除")} onClick={() => remove(template.id)}>
+              <Trash2 size={14} />
+            </button>
+          )}
+        </div>
+      ))}
+      <div className="document-menu-heading">{t(lang, "Save this format", "保存当前格式")}</div>
+      <div className="document-template-save">
+        <input
+          type="text"
+          value={name}
+          maxLength={60}
+          placeholder={t(lang, "Name", "名称")}
+          aria-label={t(lang, "Template name", "模板名称")}
+          onMouseDown={letFocus}
+          onChange={(event) => setName(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+            event.preventDefault();
+            saveNamed();
+          }}
+        />
+        <button type="button" className="document-menu-item" disabled={!name.trim()} onClick={saveNamed}>
+          {t(lang, "Save", "保存")}
+        </button>
+      </div>
     </div>
   );
 }
@@ -710,6 +780,14 @@ export function DocumentTextToolbar() {
       label: t(lang, "Numbering", "编号格式"),
       icon: <Hash size={15} />,
       render: () => <NumberingSetup lang={lang} settings={settings} apply={applySettings} />,
+    },
+    { kind: "divider", id: "d2" },
+    {
+      kind: "panel",
+      id: "templates",
+      label: t(lang, "Format templates", "格式模板"),
+      icon: <LayoutTemplate size={15} />,
+      render: () => <TemplateSetup lang={lang} format={formatOf(state.doc)} apply={(format) => run(view, applyFormat(format))} />,
     },
   ];
 
