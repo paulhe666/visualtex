@@ -28,7 +28,7 @@ export async function run({ clearField, client, clickSelectorWithPointer, evalua
   // the whole source replaced by hand, then the caret back in the formula
   const writeSource = async (source, environment, kept = source) => {
     await clickSelectorWithPointer(".cm-content");
-    await key("a", "KeyA", 65, 2);
+    await key("a", "KeyA", 65, process.platform === "darwin" ? 4 : 2);
     await client.send("Input.insertText", { text: source });
     await state(`(source, value) => value.includes("begin{${environment}}")`, `${source} read as ${environment}`);
     // a real click: focusField() alone does not take the focus from the source
